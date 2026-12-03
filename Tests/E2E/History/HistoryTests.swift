@@ -1,6 +1,23 @@
 import XCTest
 
 final class HistoryTests: TruGitUITestCase {
+    func testDevinAuthorsAppearInCommitGraphAndInspector() throws {
+        for (author, subject) in [("Devin AI", "Devin display-name commit"),
+                                  ("dev-ai-integration[bot]", "Devin bot-login commit")] {
+            try repository.git("-c", "user.name=\(author)", "commit", "--allow-empty", "-m", subject)
+        }
+        launch()
+        expectText("Devin display-name commit")
+        expectText("Devin bot-login commit")
+        clickVisible(app.buttons["main, checked-out local branch"].firstMatch)
+        expectText("commit:  " + String(try repository.git("rev-parse", "HEAD").prefix(7)))
+
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "Devin aliases in commit graph and inspector"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
+
     func testGraphScrollsWithoutShiftingNeighboringColumns() throws {
         let tree = try repository.git("rev-parse", "HEAD^{tree}")
         let base = try repository.git("rev-parse", "HEAD")

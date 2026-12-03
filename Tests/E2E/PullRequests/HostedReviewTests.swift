@@ -256,7 +256,7 @@ final class HostedReviewTests: TruGitUITestCase {
             var devin = first
             devin["number"] = 88
             devin["title"] = "Update billing summary"
-            devin["user"] = ["login": "devin-ai-integration[bot]"]
+            devin["user"] = ["login": "dev-ai-integration[bot]"]
             let empty: [String: Any] = ["nodes": []]
             let pulls: [String: Any] = [
                 "pr42": ["submitted": empty, "decision": empty, "viewerLatestReviewRequest": ["id": "RR42"]],
@@ -285,7 +285,7 @@ final class HostedReviewTests: TruGitUITestCase {
         chooseReviewFilter("Approved by me")
         XCTAssertTrue(approved.waitForExistence(timeout: 10))
         XCTAssertEqual(approved.value as? String, "My review: Approved")
-        XCTAssertTrue(approved.label.contains("devin-ai-integration[bot]"))
+        XCTAssertTrue(approved.label.contains("dev-ai-integration[bot]"))
         XCTAssertFalse(requested.exists)
         let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
         screenshot.name = "TruGit inbox with Devin and review status"

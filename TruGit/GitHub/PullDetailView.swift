@@ -60,7 +60,7 @@ struct PullDetailView: View {
             if !showFiles && pull != nil {
                 Divider()
                 HStack(alignment: .bottom, spacing: 10) {
-                    PullAvatar(name: login)
+                    AuthorAvatar(name: login)
                     VStack(alignment: .leading, spacing: 5) {
                         if let commentError {
                             Text(commentError).font(.caption).foregroundStyle(theme.pull.amber).textSelection(.enabled)
@@ -281,8 +281,8 @@ struct PullDetailView: View {
     private func authorDetails(_ pull: GitHubPull) -> some View {
         let author = pull.user?.login ?? "Unknown author"
         return HStack(spacing: 6) {
-            PullAvatar(name: author, size: 20)
-            Text(PullAvatar.displayName(for: author)).font(.callout.weight(.medium)).lineLimit(1)
+            AuthorAvatar(name: author, size: 20)
+            Text(AuthorAvatar.displayName(for: author)).font(.callout.weight(.medium)).lineLimit(1)
             if let date = pull.createdAt {
                 Text("Opened \(date.formatted(date: .abbreviated, time: .omitted))")
                     .font(.caption).foregroundStyle(.secondary).fixedSize()
@@ -358,10 +358,10 @@ private struct PullActivityCard: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            PullAvatar(name: entry.user?.login ?? "GitHub")
+            AuthorAvatar(name: entry.user?.login ?? "GitHub")
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
-                    Text(PullAvatar.displayName(for: entry.user?.login ?? "GitHub")).fontWeight(.semibold)
+                    Text(AuthorAvatar.displayName(for: entry.user?.login ?? "GitHub")).fontWeight(.semibold)
                     Text(entry.title).foregroundStyle(accent).font(.callout)
                     Spacer(minLength: 4)
                     if let date = entry.date {
@@ -383,9 +383,9 @@ private struct PullActivityCard: View {
                 ForEach(replies.prefix(visibleReplies), id: \.key) { item in
                     Divider()
                     HStack(alignment: .top) {
-                        PullAvatar(name: item.user?.login ?? "GitHub", size: 20)
+                        AuthorAvatar(name: item.user?.login ?? "GitHub", size: 20)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(PullAvatar.displayName(for: item.user?.login ?? "GitHub")).font(.caption.bold())
+                            Text(AuthorAvatar.displayName(for: item.user?.login ?? "GitHub")).font(.caption.bold())
                             PullMessage(item.body ?? "")
                         }
                     }

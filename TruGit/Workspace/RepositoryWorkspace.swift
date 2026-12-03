@@ -1285,8 +1285,13 @@ private struct CommitInspector<BranchInfo: View>: View {
                     .background(theme.workspace.history.opacity(0.66), in: RoundedRectangle(cornerRadius: 3))
                     .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(theme.workspace.divider) }
                     HStack(spacing: 7) {
-                        Text(commit.authorInitials).font(.caption.bold())
-                            .frame(width: 33, height: 33).background(Color.cyan.opacity(0.55), in: RoundedRectangle(cornerRadius: 3))
+                        if AuthorBrand.isDevin(commit.author) {
+                            AuthorAvatar(name: commit.author, size: 33)
+                        } else {
+                            Text(commit.authorInitials).font(.caption.bold())
+                                .frame(width: 33, height: 33)
+                                .background(Color.cyan.opacity(0.55), in: RoundedRectangle(cornerRadius: 3))
+                        }
                         VStack(alignment: .leading, spacing: 3) {
                             Text(commit.author).font(.callout.weight(.medium))
                             if let date = commit.date {
