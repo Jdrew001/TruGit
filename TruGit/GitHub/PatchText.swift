@@ -20,6 +20,7 @@ private struct PatchEditor: View {
     let path: String
     let compact: Bool
     @AppStorage("wrapPullRequestDiffLines") private var wrap = false
+    @State private var changesOnly = false
     @State private var previous: [PatchPage.Cursor] = []
     @State private var cursor: PatchPage.Cursor?
     @State private var page: PatchPage?
@@ -79,6 +80,11 @@ private struct PatchEditor: View {
                 pagination(page)
             }
             if !compact {
+                Button("Changes only", systemImage: "line.3.horizontal.decrease") { changesOnly.toggle() }
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(changesOnly ? theme.pull.blue : Color.secondary)
+                    .help(changesOnly ? "Show surrounding lines" : "Show changed lines only")
+                    .accessibilityAddTraits(changesOnly ? .isSelected : [])
                 Button("Wrap lines", systemImage: "arrow.turn.down.left") { wrap.toggle() }
                     .labelStyle(.iconOnly)
                     .foregroundStyle(wrap ? theme.pull.blue : Color.secondary)
@@ -118,9 +124,14 @@ private struct PatchEditor: View {
     }
 
     private func rows(_ page: PatchPage) -> some View {
-        VStack(spacing: 0) {
-            ForEach(page.lines) { line in
+        let lines = changesOnly ? page.lines.filter { $0.kind != .context } : page.lines
+        return VStack(spacing: 0) {
+            ForEach(lines) { line in
                 PatchLineView(line: line, wrap: wrap && !compact)
+            }
+            if lines.isEmpty && changesOnly {
+                Text("No changed lines on this page")
+                    .font(.caption).foregroundStyle(.secondary).padding(12)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -136,18 +147,41 @@ private struct PatchLineView: View {
 
     var body: some View {
         switch line.kind {
-        case .hunk, .note:
+        case .hunk:
+            hunkHeading
+        case .note:
             Text(line.code)
-                .foregroundStyle(line.kind == .hunk ? theme.pull.blue : Color.secondary)
+                .foregroundStyle(.secondary)
                 .fixedSize(horizontal: !wrap, vertical: true)
                 .textSelection(.enabled)
                 .padding(.horizontal, 11).padding(.vertical, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(line.kind == .hunk ? theme.patch.hunk : theme.patch.gutter)
+                .background(theme.patch.gutter)
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
         case .added, .removed, .context:
             codeLine
         }
+    }
+
+    private var hunkHeading: some View {
+        let raw = String(line.code.characters)
+        let hunk = PatchHunkHeading(raw)
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(hunk?.lines ?? raw)
+                .font(.caption.weight(.semibold)).foregroundStyle(theme.pull.blue)
+                .fixedSize(horizontal: !wrap, vertical: true)
+            if let section = hunk?.section {
+                Text(section)
+                    .font(.caption.monospaced()).foregroundStyle(.secondary)
+                    .lineLimit(wrap ? 2 : 1)
+                    .fixedSize(horizontal: !wrap, vertical: true)
+            }
+        }
+        .textSelection(.enabled)
+        .padding(.horizontal, 11).padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.patch.hunk)
+        .help(raw)
     }
 
     private var codeLine: some View {
@@ -199,6 +233,35 @@ private struct PatchLineView: View {
     }
 
     private var accent: Color { line.kind == .added ? theme.patch.addition : theme.patch.deletion }
+}
+
+private struct PatchHunkHeading {
+    let lines: String
+    let section: String?
+
+    init?(_ header: String) {
+        let parts = header.split(separator: " ", maxSplits: 4)
+        guard parts.count >= 4, parts[3] == "@@",
+              let before = Self.range(parts[1]), let after = Self.range(parts[2]) else { return nil }
+        if after.isEmpty {
+            lines = Self.description(before, side: "Old")
+        } else {
+            lines = Self.description(after, side: "New")
+        }
+        section = parts.count > 4 ? String(parts[4]).trimmingCharacters(in: .whitespaces) : nil
+    }
+
+    private static func range(_ token: Substring) -> Range<Int>? {
+        let parts = token.dropFirst().split(separator: ",", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let first = parts.first, let start = Int(first), start >= 0,
+              let count = parts.count == 1 ? 1 : Int(parts[1]), count >= 0, start <= Int.max - count
+        else { return nil }
+        return start..<(start + count)
+    }
+
+    private static func description(_ range: Range<Int>, side: String) -> String {
+        range.count <= 1 ? "\(side) line \(range.lowerBound)" : "\(side) lines \(range.lowerBound)–\(range.upperBound - 1)"
+    }
 }
 
 struct PatchPage: Sendable {

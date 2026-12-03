@@ -936,6 +936,10 @@ private final class CommitCell: NSTableCellView {
         let radius: CGFloat = showsInitials ? 11 : (isMerge ? 5.5 : 4.5)
         let dot = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
         let surface = NSColor(theme.workspace.history).cgColor
+        cg.saveGState()
+        if theme.neonGlowOpacity > 0 {
+            cg.setShadow(offset: .zero, blur: head ? 5 : 3, color: tint.withAlphaComponent(theme.neonGlowOpacity).cgColor)
+        }
         cg.setLineDash(phase: 0, lengths: [])
         if head {
             let ring = dot.insetBy(dx: -2, dy: -2)
@@ -959,6 +963,7 @@ private final class CommitCell: NSTableCellView {
             cg.setFillColor(fill.cgColor)
             cg.fillEllipse(in: dot)
         }
+        cg.restoreGState()
         if showsInitials { drawInitials(at: center, radius: radius, pinned: pinned) }
     }
 

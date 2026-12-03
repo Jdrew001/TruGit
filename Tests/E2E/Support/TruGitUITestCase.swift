@@ -29,6 +29,12 @@ class TruGitUITestCase: XCTestCase {
         XCTAssertEqual(zoom.value as? String, "\(percent) percent")
     }
 
+    func openPullRequestsWithList() {
+        clickVisible(app.buttons["Pull Requests"])
+        let showList = app.buttons["Show PR List"]
+        if showList.exists { clickVisible(showList) }
+    }
+
     func enter(_ text: String, in field: XCUIElement) {
         clickVisible(field)
         field.typeKey("a", modifierFlags: .command)

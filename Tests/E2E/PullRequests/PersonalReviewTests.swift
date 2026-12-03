@@ -30,15 +30,85 @@ final class PersonalReviewTests: TruGitUITestCase {
     func testReviewAt150Percent() throws { try verifyReview(at: 150) }
     func testReviewAt175Percent() throws { try verifyReview(at: 175) }
 
+    func testLargeFileListSearchesOldNamesAndFiltersReviewedFiles() throws {
+        let source = try XCTUnwrap(app.launchEnvironment["TRUGIT_PULL_FIXTURE"])
+        var response = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: source))) as? [String: Any])
+        var files = try XCTUnwrap(response["files"] as? [[String: Any]])
+        let template = try XCTUnwrap(files.last)
+        let generated = (1...25).map { index in
+            var file = template
+            file["filename"] = "Generated/Output\(index).swift"
+            return file
+        }
+        var renamed = template
+        renamed["filename"] = "Services/InvoiceService.swift"
+        renamed["previous_filename"] = "Legacy/Invoice.swift"
+        renamed["status"] = "renamed"
+        renamed["patch"] = "@@ -0,0 +1 @@\n+struct InvoiceService {}"
+        files.append(contentsOf: generated)
+        files.append(renamed)
+        response["files"] = files
+        let fixture = repository.root.appendingPathComponent(".git/pull.json")
+        try JSONSerialization.data(withJSONObject: response).write(to: fixture)
+        app.launchEnvironment["TRUGIT_PULL_FIXTURE"] = fixture.path
+        app.launchArguments += ["-appTheme", "cyberpunk2077"]
+
+        openReview(at: 100)
+        let generatedFolder = app.buttons["Generated"]
+        XCTAssertTrue(generatedFolder.waitForExistence(timeout: 8))
+        XCTAssertTrue((generatedFolder.value as? String)?.hasPrefix("Collapsed") == true)
+        let generatedFile = app.buttons["Generated/Output1.swift"]
+        XCTAssertFalse(generatedFile.exists)
+        clickVisible(generatedFolder)
+        XCTAssertTrue(generatedFile.waitForExistence(timeout: 5))
+        clickVisible(generatedFolder)
+        XCTAssertFalse(generatedFile.exists)
+
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "Cyberpunk changed-file review"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        let search = app.textFields["Find a file"]
+        enter("Legacy/Invoice.swift", in: search)
+        clickVisible(app.buttons["Services/InvoiceService.swift"])
+        expectText("From Legacy/Invoice.swift")
+        expectText("New line 1")
+        clickVisible(app.checkBoxes["Reviewed"])
+        clickVisible(app.radioButtons["Unreviewed"])
+        expectText("No matching files")
+        expectText("1 of 29 reviewed")
+    }
+
+    func testPullRequestSidebarRetractsFromFullListAndRestoresSelectedFile() throws {
+        openReview(at: 100)
+        clickVisible(app.buttons["Sources/Bravo.swift"])
+        expectText("struct Bravo {}")
+        let code = app.staticTexts["struct Bravo {}"].firstMatch
+        let splitStart = code.frame.minX
+        clickVisible(app.buttons["Expand pull request list"])
+        expectText("Author")
+        clickVisible(app.buttons["Hide PR List"])
+        XCTAssertTrue(app.buttons["Show PR List"].waitForExistence(timeout: 5))
+        expectText("struct Bravo {}")
+        XCTAssertFalse(app.buttons["pull-request-42"].exists)
+        XCTAssertFalse(app.textFields["Search pull requests"].exists)
+        XCTAssertLessThan(code.frame.minX, splitStart)
+
+        clickVisible(app.buttons["Show PR List"])
+        XCTAssertTrue(app.buttons["pull-request-42"].waitForExistence(timeout: 5))
+        expectText("struct Bravo {}")
+        clickVisible(app.buttons["Back to graph"])
+        XCTAssertTrue(app.buttons["Hide Sidebar"].exists)
+    }
+
     private func verifyReview(at zoom: Int) throws {
         openReview(at: zoom)
         if app.buttons["Sources/Bravo.swift"].exists {
             try selectBravo()
         } else {
-            // Compact review uses a file picker in place of the file list.
-            let picker = app.popUpButtons.matching(NSPredicate(format: "value == %@", "Sources/Alpha.swift")).firstMatch
-            clickVisible(picker)
-            app.menuItems["Sources/Bravo.swift"].click()
+            clickVisible(app.buttons["Browse files"])
+            clickVisible(app.buttons["Sources/Bravo.swift"])
             expectText("Sources/Bravo.swift")
         }
         let checkbox = app.checkBoxes["Reviewed"]
@@ -54,11 +124,11 @@ final class PersonalReviewTests: TruGitUITestCase {
 
     private func openReview(at zoom: Int = 125) {
         launch(at: zoom)
-        clickVisible(app.buttons["Pull Requests"])
+        openPullRequestsWithList()
         expectText("Review navigation")
         // With a narrow workspace, hide the inbox to expose the file navigator.
         if zoom == 125 && !app.buttons["Sources/Bravo.swift"].waitForExistence(timeout: 2) {
-            clickVisible(app.buttons["Hide Sidebar"])
+            clickVisible(app.buttons["Hide PR List"])
         }
     }
 

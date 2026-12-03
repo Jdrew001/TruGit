@@ -344,7 +344,12 @@ struct PullDetailView: View {
         } label: {
             Label(name, systemImage: icon).font(.system(size: 12, weight: .semibold)).padding(.vertical, 7)
                 .foregroundStyle(active ? theme.pull.mint : .secondary)
-                .overlay(alignment: .bottom) { if active { Rectangle().fill(theme.pull.mint).frame(height: 2) } }
+                .overlay(alignment: .bottom) {
+                    if active {
+                        Rectangle().fill(theme.pull.mint).frame(height: 2)
+                            .shadow(color: theme.pull.mint.opacity(theme.neonGlowOpacity), radius: 4)
+                    }
+                }
         }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
     }
 

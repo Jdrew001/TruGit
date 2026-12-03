@@ -5,12 +5,16 @@ struct PullPrimaryButton: ButtonStyle {
     var tint: Color?
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
+        let accent = tint ?? theme.pull.mint
         configuration.label
             .font(.system(size: 12, weight: .semibold))
             .padding(.horizontal, 12).padding(.vertical, 7)
             .foregroundStyle(enabled ? theme.pull.canvas : Color.secondary)
-            .background(enabled ? (tint ?? theme.pull.mint).opacity(configuration.isPressed ? 0.7 : 1) : theme.pull.surface,
-                        in: RoundedRectangle(cornerRadius: 6))
+            .background {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(enabled ? accent.opacity(configuration.isPressed ? 0.7 : 1) : theme.pull.surface)
+                    .shadow(color: accent.opacity(enabled && !configuration.isPressed ? theme.neonGlowOpacity : 0), radius: 5)
+            }
     }
 }
 

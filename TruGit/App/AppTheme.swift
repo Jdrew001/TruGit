@@ -23,6 +23,7 @@ enum AppTheme: String, CaseIterable {
     var pull: ThemePalette.Pull { palette.pull }
     var patch: ThemePalette.Patch { palette.patch }
     var branches: ThemePalette.Branches { palette.branches }
+    var neonGlowOpacity: Double { self == .cyberpunk2077 ? 0.42 : 0 }
 }
 
 extension EnvironmentValues {

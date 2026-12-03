@@ -16,7 +16,7 @@ final class HostedReviewTests: TruGitUITestCase {
 
     private func openPR() {
         launch()
-        clickVisible(app.buttons["Pull Requests"])
+        openPullRequestsWithList()
         expectText("0 of 3 reviewed")
     }
 
@@ -28,7 +28,7 @@ final class HostedReviewTests: TruGitUITestCase {
 
         try writePages { _ in ["/user||1": ["body": ["login": "reviewer"], "delayMilliseconds": 4_500]] }
         launch()
-        clickVisible(app.buttons["Pull Requests"])
+        openPullRequestsWithList()
         let checking = app.descendants(matching: .any).matching(identifier: "github-connection-checking").firstMatch
         XCTAssertTrue(checking.waitForExistence(timeout: 5))
         XCTAssertFalse(app.secureTextFields["Personal access token"].exists)
@@ -40,7 +40,7 @@ final class HostedReviewTests: TruGitUITestCase {
         app.launchEnvironment["TRUGIT_FIXTURE_ACCOUNT_RESTORE"] = "validate"
         try writePages { _ in ["/user||1": ["status": 503, "body": ["message": "Temporarily unavailable"]]] }
         launch()
-        clickVisible(app.buttons["Pull Requests"])
+        openPullRequestsWithList()
         expectText("Couldn’t restore GitHub connection")
         XCTAssertFalse(app.secureTextFields["Personal access token"].exists)
 
@@ -52,7 +52,7 @@ final class HostedReviewTests: TruGitUITestCase {
     func testMissingSavedTokenOffersConnectionForm() {
         app.launchEnvironment["TRUGIT_FIXTURE_ACCOUNT_RESTORE"] = "missing"
         launch()
-        clickVisible(app.buttons["Pull Requests"])
+        openPullRequestsWithList()
         XCTAssertTrue(app.secureTextFields["Personal access token"].waitForExistence(timeout: 8))
     }
 
@@ -277,14 +277,49 @@ final class HostedReviewTests: TruGitUITestCase {
         XCTAssertFalse(original.exists)
     }
 
+    func testOpenLinkLoadsClosedPullRequestFromAnotherRepository() throws {
+        try writePages { data in
+            var linked = try XCTUnwrap(data["pull"] as? [String: Any])
+            linked["number"] = 99
+            linked["title"] = "Linked closed pull request"
+            linked["state"] = "closed"
+            return [
+                "/repos/other/project/pulls|open|1": ["body": []],
+                "/repos/other/project/pulls/99||1": ["body": linked],
+                "/repos/other/project/pulls/99/files||1": ["body": try XCTUnwrap(data["files"])]
+            ]
+        }
+
+        openPR()
+        clickVisible(app.buttons["Open PR Link…"])
+        let field = app.textFields["pull-request-url"]
+        let open = app.sheets.buttons["Open Pull Request"]
+        enter("https://github.com.example/other/project/pull/99", in: field)
+        XCTAssertFalse(open.isEnabled)
+        enter("https://github.com/other/project/pull/99/files#diff-42", in: field)
+        clickVisible(open)
+        expectText("Linked closed pull request")
+        expectText("#99")
+        expectText("struct Alpha {")
+        XCTAssertFalse(app.buttons["Submit review…"].isEnabled)
+    }
+
     func testDiffShowsOldAndNewCodeAndKeepsFileAcrossTabs() throws {
         openPR()
         expectText("Old")
         expectText("New")
+        expectText("New lines 24–30")
         for line in ["let size = 20", "let size = 50", "tenant.inbox"] {
             let code = app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", line, line)).firstMatch
             XCTAssertTrue(code.waitForExistence(timeout: 10))
         }
+        let context = app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@",
+                                                            "return try await cache.load", "return try await cache.load")).firstMatch
+        XCTAssertTrue(context.exists)
+        clickVisible(app.buttons["Changes only"])
+        XCTAssertFalse(context.exists)
+        clickVisible(app.buttons["Changes only"])
+        XCTAssertTrue(context.exists)
         clickVisible(app.buttons["Wrap lines"])
         clickVisible(app.buttons["Wrap lines"])
         clickVisible(app.buttons["Sources/Bravo.swift"])
@@ -403,7 +438,7 @@ final class HostedReviewTests: TruGitUITestCase {
             ["/repos/example/review/pulls|open|1": ["body": ["message": "Access denied"], "status": 403]]
         }
         launch()
-        clickVisible(app.buttons["Pull Requests"])
+        openPullRequestsWithList()
         expectText("GitHub returned 403. Access denied\nCheck the token’s repository access and organization approval.")
         try writePages { _ in [:] }
         clickVisible(app.buttons["Refresh pull requests"])

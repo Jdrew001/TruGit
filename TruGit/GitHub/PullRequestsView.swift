@@ -15,6 +15,21 @@ struct PullRequestsView: View {
     @State private var discovering = true
     @State private var discoveryError: String?
     @State private var discoveryAttempt = 0
+    @State private var linkedPull: PullRequestLink?
+    @State private var enteringLink = false
+
+    private var activeRepo: GitHubRepository? { linkedPull?.repository ?? selectedRepo }
+    private var availableRepos: [GitHubRepository] {
+        guard let activeRepo, !repos.contains(activeRepo) else { return repos }
+        return repos + [activeRepo]
+    }
+
+    private var repositorySelection: Binding<GitHubRepository?> {
+        Binding(get: { activeRepo }, set: { repo in
+            selectedRepo = repo
+            linkedPull = nil
+        })
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -24,14 +39,19 @@ struct PullRequestsView: View {
                 Divider().frame(height: 20)
                 Label("Pull requests", systemImage: "arrow.triangle.pull")
                     .font(.system(size: 16, weight: .semibold))
-                if repos.count > 1 {
-                    Picker("GitHub repository", selection: $selectedRepo) {
-                        ForEach(repos) { Text($0.id).tag(Optional($0)) }
+                if availableRepos.count > 1 {
+                    Picker("GitHub repository", selection: repositorySelection) {
+                        ForEach(availableRepos) { Text($0.id).tag(Optional($0)) }
                     }.labelsHidden().fixedSize()
-                } else if let selectedRepo {
-                    Text(selectedRepo.id).font(.callout.monospaced()).foregroundStyle(.secondary)
+                } else if let activeRepo {
+                    Text(activeRepo.id).font(.callout.monospaced()).foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
                 }
-                Spacer()
+                Spacer(minLength: 8)
+                Button("Open PR Link…", systemImage: "link") { enteringLink = true }
+                    .buttonStyle(.borderless)
+                    .help("Open a GitHub pull request from its URL")
+                    .disabled(account.client == nil)
                 Button {
                     settingsSection = .github
                     openSettings()
@@ -42,11 +62,12 @@ struct PullRequestsView: View {
             Divider()
             Group {
                 if let api = account.client {
-                    if let discoveryError {
+                    if let discoveryError, linkedPull == nil {
                         VStack { Text(discoveryError); Button("Retry") { discoveryAttempt += 1 } }
-                    } else if let selectedRepo {
-                        PullBrowser(api: api, login: account.login, repo: selectedRepo, remotes: repos, branch: branch, showsInbox: showsInbox)
-                            .id(selectedRepo.id + account.generation.uuidString)
+                    } else if let activeRepo {
+                        PullBrowser(api: api, login: account.login, repo: activeRepo, remotes: repos, branch: branch,
+                                    showsInbox: showsInbox, linkedNumber: linkedPull?.number)
+                            .id(BrowserSession(repo: activeRepo, account: account.generation, link: linkedPull?.id))
                     } else if discovering { ProgressView() }
                     else {
                         ContentUnavailableView("No GitHub Remote", systemImage: "network",
@@ -62,6 +83,14 @@ struct PullRequestsView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(theme.pull.canvas)
+        .sheet(isPresented: $enteringLink) {
+            OpenPullRequestLinkSheet { link in
+                linkedPull = PullRequestLink(repository: repos.first {
+                    $0.id.caseInsensitiveCompare(link.repository.id) == .orderedSame
+                } ?? link.repository, number: link.number)
+            }
+            .zoomAppDialog()
+        }
         .task { account.restore() }
         .task(id: Discovery(remotes: remotes, attempt: discoveryAttempt)) {
             discovering = true
@@ -76,6 +105,64 @@ struct PullRequestsView: View {
         }
     }
     private struct Discovery: Equatable { let remotes: [String]; let attempt: Int }
+    private struct BrowserSession: Hashable { let repo: GitHubRepository; let account: UUID; let link: UUID? }
+}
+
+private struct PullRequestLink {
+    let id = UUID()
+    let repository: GitHubRepository
+    let number: Int
+
+    init(repository: GitHubRepository, number: Int) {
+        self.repository = repository
+        self.number = number
+    }
+
+    init?(_ text: String) {
+        guard let url = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              url.scheme?.lowercased() == "https", url.host?.lowercased() == "github.com",
+              url.user == nil, url.password == nil, url.port == nil else { return nil }
+        let path = url.path.split(separator: "/")
+        guard path.count >= 4, path[2] == "pull", let number = Int(path[3]), number > 0,
+              let repository = GitHubRepository(remoteURL: "https://github.com/\(path[0])/\(path[1])") else { return nil }
+        self.init(repository: repository, number: number)
+    }
+}
+
+private struct OpenPullRequestLinkSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var url = ""
+    let open: (PullRequestLink) -> Void
+
+    var body: some View {
+        let link = PullRequestLink(url)
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Open Pull Request Link").font(.headline)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("GitHub pull request URL").font(.callout)
+                TextField("GitHub pull request URL", text: $url, prompt: Text("https://github.com/owner/repo/pull/123"))
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("pull-request-url")
+                if !url.isEmpty && link == nil {
+                    Text("Enter a link to a pull request on github.com.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Open Pull Request") {
+                    guard let link else { return }
+                    open(link)
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(link == nil)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+    }
 }
 
 struct PullBrowser: View {
@@ -103,6 +190,17 @@ struct PullBrowser: View {
     @State private var requestedPage: Request?
     @State private var loadedScope: Scope?
 
+    init(api: GitHubAPI, login: String, repo: GitHubRepository, remotes: [GitHubRepository], branch: String,
+         showsInbox: Bool, linkedNumber: Int?) {
+        self.api = api
+        self.login = login
+        self.repo = repo
+        self.remotes = remotes
+        self.branch = branch
+        self.showsInbox = showsInbox
+        _selected = State(initialValue: linkedNumber)
+    }
+
     private struct Scope: Equatable {
         let state: String
         let order: PullRequestOrder
@@ -127,29 +225,29 @@ struct PullBrowser: View {
     }
 
     private var visibleRows: [PullRequestSummary] { loadedScope == scope ? rows : [] }
-    private var showList: Bool { expanded || showsInbox || selected == nil }
 
     var body: some View {
         let current = request
         GeometryReader { geometry in
             let maximum = max(274, min(500, geometry.size.width - 460))
             let width = min(inboxWidth, maximum)
+            let fullList = showsInbox && expanded
             ZStack(alignment: .leading) {
                 HStack(spacing: 0) {
-                    if showsInbox || selected == nil {
+                    if showsInbox && !fullList {
                         Spacer().frame(width: width + 8)
                     }
                     detail
                 }
-                .opacity(expanded ? 0 : 1)
-                .accessibilityHidden(expanded)
-                .allowsHitTesting(!expanded)
+                .opacity(fullList ? 0 : 1)
+                .accessibilityHidden(fullList)
+                .allowsHitTesting(!fullList)
 
-                if showList {
+                if showsInbox {
                     HStack(spacing: 0) {
-                        inbox(columns: expanded)
-                            .frame(width: expanded ? geometry.size.width : width)
-                        if !expanded {
+                        inbox(columns: fullList)
+                            .frame(width: fullList ? geometry.size.width : width)
+                        if !fullList {
                             WidthDivider(label: "Pull request inbox width", width: width, limits: 274...maximum) { proposed, _ in
                                 inboxWidth = proposed
                             }
@@ -159,6 +257,7 @@ struct PullBrowser: View {
                 }
             }
         }
+        .onChange(of: showsInbox) { if !showsInbox { expanded = false } }
         .onChange(of: scope) { requestedPage = nil }
         .task(id: current) { await load(current) }
         .sheet(isPresented: $creating) {
@@ -278,8 +377,10 @@ struct PullBrowser: View {
                 revision += 1
                 detailRevision += 1
             }
-            Button { creating = true } label: { Label("New PR", systemImage: "plus") }
-                .buttonStyle(PullPrimaryButton())
+            if remotes.contains(repo) {
+                Button { creating = true } label: { Label("New PR", systemImage: "plus") }
+                    .buttonStyle(PullPrimaryButton())
+            }
         }
         .fixedSize()
     }
@@ -342,11 +443,12 @@ struct PullBrowser: View {
 
     private func load(_ request: Request) async {
         let incoming = request.scope
-        let replaced = loadedScope != incoming
+        let previousScope = loadedScope
+        let replaced = previousScope != incoming
         loading = true
         error = nil
         if replaced {
-            if loadedScope?.state != incoming.state { selected = nil }
+            if let previousScope, previousScope.state != incoming.state { selected = nil }
             rows = []
             nextPage = nil
         }
@@ -363,7 +465,7 @@ struct PullBrowser: View {
             if let preferred {
                 selected = preferred
                 self.preferred = nil
-            } else if selected == nil || (replaced && !rows.contains(where: { $0.number == selected })) {
+            } else if selected == nil || (previousScope != nil && replaced && !rows.contains(where: { $0.number == selected })) {
                 selected = rows.first?.number
             }
         } catch {

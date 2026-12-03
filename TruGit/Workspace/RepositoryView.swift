@@ -5,6 +5,7 @@ struct RepositoryView: View {
     @Bindable var model: RepositoryModel
     @AppStorage(PreferenceKey.launchAnimation) private var launchAnimation = true
     @AppStorage("repositorySidebarExpanded") private var sidebarExpanded = true
+    @AppStorage("pullRequestSidebarExpanded") private var pullRequestSidebarExpanded = true
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -84,9 +85,14 @@ struct RepositoryView: View {
     @ViewBuilder
     private var workspace: some View {
         if let tab = model.activeTab {
+            let reviewing = tab.selection == .pullRequests
+            let showsSidebar = reviewing ? pullRequestSidebarExpanded : sidebarExpanded
             VStack(spacing: 0) {
-                RepositoryTabs(model: model, sidebarExpanded: sidebarExpanded, toggleSidebar: toggleSidebar)
-                RepositoryWorkspace(tab: tab, sidebarExpanded: sidebarExpanded,
+                RepositoryTabs(model: model, sidebarExpanded: showsSidebar) {
+                    if reviewing { pullRequestSidebarExpanded.toggle() }
+                    else { sidebarExpanded.toggle() }
+                }
+                RepositoryWorkspace(tab: tab, sidebarExpanded: showsSidebar,
                                     canChangeBranch: !model.isLoading, openWorktree: { model.switchWorktree(to: $0, in: tab) }, selectTab: model.selectTab,
                                     refresh: model.refresh, repoTabs: model.tabs, openRepository: model.openRepository) { action in
                     model.performBranchAction(action, in: tab)
@@ -108,10 +114,6 @@ struct RepositoryView: View {
                 AppZoomControls()
             }
         }
-    }
-
-    private func toggleSidebar() {
-        sidebarExpanded.toggle()
     }
 }
 

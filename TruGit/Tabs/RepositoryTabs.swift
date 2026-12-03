@@ -273,12 +273,20 @@ struct RepositoryTabs: View {
 
     private var sidebarButton: some View {
         let title = sidebarExpanded ? "Hide Sidebar" : "Show Sidebar"
+        let reviewing = model.activeTab?.selection == .pullRequests
+        let listTitle = sidebarExpanded ? "Hide PR List" : "Show PR List"
         return Button(action: toggleSidebar) {
-            Image(systemName: sidebarExpanded ? "sidebar.leading" : "rectangle.leadinghalf.inset.filled.arrow.leading")
-                .frame(width: 36, height: 32).contentShape(Rectangle())
+            HStack(spacing: 6) {
+                Image(systemName: sidebarExpanded ? "sidebar.leading" : "rectangle.leadinghalf.inset.filled.arrow.leading")
+                if reviewing { Text(listTitle).font(.caption.weight(.medium)) }
+            }
+            .frame(minWidth: 36, minHeight: 32)
+            .padding(.horizontal, reviewing ? 8 : 0)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(title).help(title)
+        .accessibilityLabel(reviewing ? listTitle : title)
+        .help(reviewing ? listTitle : title)
     }
 
     private func repositoryTab(_ tab: RepositoryTab, group: RepositoryTabGroup?) -> some View {

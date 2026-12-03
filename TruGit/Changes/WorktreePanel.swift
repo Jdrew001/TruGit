@@ -152,8 +152,12 @@ struct WorktreePanel: View {
         }
         .focusedSceneValue(\.commitStagedChanges, shortcut)
         .foregroundStyle(theme.workspace.commitButtonLabel)
-        .background(theme.workspace.commitButton.opacity(actionEnabled ? 0.85 : 0.45),
-                    in: RoundedRectangle(cornerRadius: 5))
+        .background {
+            let accent = theme.workspace.commitButton
+            RoundedRectangle(cornerRadius: 5)
+                .fill(accent.opacity(actionEnabled ? 0.85 : 0.45))
+                .shadow(color: accent.opacity(actionEnabled ? theme.neonGlowOpacity : 0), radius: 5)
+        }
     }
 
     var body: some View {
