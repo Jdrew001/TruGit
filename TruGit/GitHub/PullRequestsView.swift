@@ -5,8 +5,8 @@ struct PullRequestsView: View {
     let root: URL
     let remotes: [String]
     let branch: String
-    let showsInbox: Bool
     let back: () -> Void
+    @AppStorage("pullRequestSidebarExpanded") private var showsInbox = true
     @Environment(\.openSettings) private var openSettings
     @AppStorage(PreferenceKey.settingsSection) private var settingsSection = SettingsSection.workspace
     @Environment(GitHubAccount.self) private var account
@@ -33,7 +33,9 @@ struct PullRequestsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 14) {
+            HStack(spacing: 12) {
+                inboxVisibilityButton
+                Divider().frame(height: 20)
                 Button(action: back) { Label("Back to graph", systemImage: "chevron.left") }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
                 Divider().frame(height: 20)
@@ -66,7 +68,7 @@ struct PullRequestsView: View {
                         VStack { Text(discoveryError); Button("Retry") { discoveryAttempt += 1 } }
                     } else if let activeRepo {
                         PullBrowser(api: api, login: account.login, repo: activeRepo, remotes: repos, branch: branch,
-                                    showsInbox: showsInbox, linkedNumber: linkedPull?.number)
+                                    showsInbox: $showsInbox, linkedNumber: linkedPull?.number)
                             .id(BrowserSession(repo: activeRepo, account: account.generation, link: linkedPull?.id))
                     } else if discovering { ProgressView() }
                     else {
@@ -104,6 +106,15 @@ struct PullRequestsView: View {
             if !Task.isCancelled { discovering = false }
         }
     }
+    private var inboxVisibilityButton: some View {
+        let title = showsInbox ? "Hide PR List" : "Show PR List"
+        return Button(title, systemImage: "sidebar.leading") { showsInbox.toggle() }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .fixedSize()
+            .help(title)
+    }
+
     private struct Discovery: Equatable { let remotes: [String]; let attempt: Int }
     private struct BrowserSession: Hashable { let repo: GitHubRepository; let account: UUID; let link: UUID? }
 }
@@ -172,7 +183,7 @@ struct PullBrowser: View {
     let repo: GitHubRepository
     let remotes: [GitHubRepository]
     let branch: String
-    let showsInbox: Bool
+    @Binding var showsInbox: Bool
     @State private var filter = "open"
     @State private var order = PullRequestOrder.updated
     @State private var search = ""
@@ -186,18 +197,19 @@ struct PullBrowser: View {
     @State private var creating = false
     @State private var preferred: Int?
     @State private var inboxWidth: CGFloat = 328
+    @State private var draggingInboxWidth: CGFloat?
     @State private var nextPage: Request?
     @State private var requestedPage: Request?
     @State private var loadedScope: Scope?
 
     init(api: GitHubAPI, login: String, repo: GitHubRepository, remotes: [GitHubRepository], branch: String,
-         showsInbox: Bool, linkedNumber: Int?) {
+         showsInbox: Binding<Bool>, linkedNumber: Int?) {
         self.api = api
         self.login = login
         self.repo = repo
         self.remotes = remotes
         self.branch = branch
-        self.showsInbox = showsInbox
+        _showsInbox = showsInbox
         _selected = State(initialValue: linkedNumber)
     }
 
@@ -229,8 +241,9 @@ struct PullBrowser: View {
     var body: some View {
         let current = request
         GeometryReader { geometry in
-            let maximum = max(274, min(500, geometry.size.width - 460))
-            let width = min(inboxWidth, maximum)
+            let minimum: CGFloat = 274
+            let maximum = max(minimum, min(500, geometry.size.width - 460))
+            let width = min(draggingInboxWidth ?? inboxWidth, maximum)
             let fullList = showsInbox && expanded
             ZStack(alignment: .leading) {
                 HStack(spacing: 0) {
@@ -248,16 +261,19 @@ struct PullBrowser: View {
                         inbox(columns: fullList)
                             .frame(width: fullList ? geometry.size.width : width)
                         if !fullList {
-                            WidthDivider(label: "Pull request inbox width", width: width, limits: 274...maximum) { proposed, _ in
-                                inboxWidth = proposed
-                            }
-                            .frame(width: 8)
+                            inboxDivider(width: width, limits: minimum...maximum)
+                                .frame(width: 8)
                         }
                     }
                 }
             }
         }
-        .onChange(of: showsInbox) { if !showsInbox { expanded = false } }
+        .onChange(of: showsInbox) {
+            if !showsInbox {
+                expanded = false
+                draggingInboxWidth = nil
+            }
+        }
         .onChange(of: scope) { requestedPage = nil }
         .task(id: current) { await load(current) }
         .sheet(isPresented: $creating) {
@@ -269,6 +285,17 @@ struct PullBrowser: View {
                 revision += 1
             }
             .zoomAppDialog()
+        }
+    }
+
+    private func inboxDivider(width: CGFloat, limits: ClosedRange<CGFloat>) -> some View {
+        WidthDivider(label: "Pull request inbox width", width: width, limits: limits, collapse: { showsInbox = false }) { proposed, finished in
+            if finished {
+                inboxWidth = proposed
+                draggingInboxWidth = nil
+            } else {
+                draggingInboxWidth = proposed
+            }
         }
     }
 

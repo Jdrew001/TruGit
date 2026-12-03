@@ -102,6 +102,33 @@ final class PersonalReviewTests: TruGitUITestCase {
         XCTAssertTrue(app.buttons["Hide Sidebar"].exists)
     }
 
+    func testDraggingPRDividerPastMinimumCollapsesAndKeepsWidthAt125Percent() {
+        launch(at: 125)
+        openPullRequestsWithList()
+        expectText("New lines 24–30")
+
+        let divider = app.descendants(matching: .any).matching(identifier: "Pull request inbox width").firstMatch
+        XCTAssertTrue(divider.waitForExistence(timeout: 5))
+        let originalX = divider.frame.midX
+        let handle = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        handle.click(forDuration: 0.15, thenDragTo: handle.withOffset(CGVector(dx: 38, dy: 0)))
+        let resizedX = divider.frame.midX
+        XCTAssertEqual(resizedX - originalX, 38, accuracy: 3)
+
+        let left = app.windows.firstMatch.frame.minX + 75
+        handle.click(forDuration: 0.15, thenDragTo: handle.withOffset(CGVector(dx: left - resizedX, dy: 0)))
+        let showList = app.buttons["Show PR List"]
+        XCTAssertTrue(showList.waitForExistence(timeout: 5))
+        XCTAssertFalse(divider.exists)
+        XCTAssertFalse(app.buttons["pull-request-42"].exists)
+        expectText("New lines 24–30")
+
+        clickVisible(showList)
+        XCTAssertTrue(divider.waitForExistence(timeout: 5))
+        XCTAssertEqual(divider.frame.midX, resizedX, accuracy: 3)
+        expectText("New lines 24–30")
+    }
+
     private func verifyReview(at zoom: Int) throws {
         openReview(at: zoom)
         if app.buttons["Sources/Bravo.swift"].exists {

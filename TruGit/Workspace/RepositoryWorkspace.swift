@@ -32,7 +32,7 @@ struct RepositoryWorkspace: View {
     var body: some View {
         VStack(spacing: 0) {
             if tab.selection == .pullRequests {
-                PullRequestsView(root: tab.root, remotes: snapshot.remotes, branch: snapshot.repository.branch, showsInbox: sidebarExpanded) {
+                PullRequestsView(root: tab.root, remotes: snapshot.remotes, branch: snapshot.repository.branch) {
                     tab.selection = .history
                 }
             } else {
@@ -1391,6 +1391,7 @@ struct WidthDivider: NSViewRepresentable {
     let width: CGFloat
     let limits: ClosedRange<CGFloat>
     var growsLeft = false
+    var collapse: (() -> Void)? = nil
     let resize: (CGFloat, Bool) -> Void
 
     func makeNSView(context: Context) -> Handle { Handle() }
@@ -1404,7 +1405,8 @@ struct WidthDivider: NSViewRepresentable {
         handle.width = width
         handle.limits = limits
         handle.growsLeft = growsLeft
-        handle.toolTip = label + " · Drag to resize"
+        handle.collapse = collapse
+        handle.toolTip = label + (collapse == nil ? " · Drag to resize" : " · Drag past the minimum width to hide")
         handle.setAccessibilityLabel(label)
         handle.setAccessibilityValue(NSNumber(value: Double(width)))
         handle.resize = resize
@@ -1417,6 +1419,8 @@ struct WidthDivider: NSViewRepresentable {
         var limits: ClosedRange<CGFloat> = 0...294
         var growsLeft = false
         var resize: ((CGFloat, Bool) -> Void)?
+        var collapse: (() -> Void)?
+        private static let collapseDistance: CGFloat = 44
         private var startX: CGFloat = 0
         private var startWidth: CGFloat = 0
 
@@ -1452,7 +1456,12 @@ struct WidthDivider: NSViewRepresentable {
 
         private func move(_ event: NSEvent, finished: Bool) {
             let delta = (event.locationInWindow.x - startX) / zoomScale
-            resize?(min(limits.upperBound, max(limits.lowerBound, startWidth + (growsLeft ? -delta : delta))), finished)
+            let proposed = startWidth + (growsLeft ? -delta : delta)
+            if finished, proposed <= limits.lowerBound - Self.collapseDistance, let collapse {
+                collapse()
+            } else {
+                resize?(min(limits.upperBound, max(limits.lowerBound, proposed)), finished)
+            }
         }
 
         override func accessibilityPerformIncrement() -> Bool { resize?(min(limits.upperBound, width + 32), true); return true }

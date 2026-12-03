@@ -161,7 +161,9 @@ struct RepositoryTabs: View {
         let firstMembers = Dictionary(grouping: model.tabs, by: { memberships[$0.id.path]?.id })
             .compactMapValues { $0.first?.id }
         HStack(spacing: 0) {
-            sidebarButton
+            if model.activeTab?.selection != .pullRequests {
+                sidebarButton
+            }
             AppZoomControls()
             ScrollViewReader { proxy in
                 ScrollView(.horizontal) {
@@ -273,20 +275,12 @@ struct RepositoryTabs: View {
 
     private var sidebarButton: some View {
         let title = sidebarExpanded ? "Hide Sidebar" : "Show Sidebar"
-        let reviewing = model.activeTab?.selection == .pullRequests
-        let listTitle = sidebarExpanded ? "Hide PR List" : "Show PR List"
         return Button(action: toggleSidebar) {
-            HStack(spacing: 6) {
-                Image(systemName: sidebarExpanded ? "sidebar.leading" : "rectangle.leadinghalf.inset.filled.arrow.leading")
-                if reviewing { Text(listTitle).font(.caption.weight(.medium)) }
-            }
-            .frame(minWidth: 36, minHeight: 32)
-            .padding(.horizontal, reviewing ? 8 : 0)
-            .contentShape(Rectangle())
+            Image(systemName: sidebarExpanded ? "sidebar.leading" : "rectangle.leadinghalf.inset.filled.arrow.leading")
+                .frame(width: 36, height: 32).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(reviewing ? listTitle : title)
-        .help(reviewing ? listTitle : title)
+        .accessibilityLabel(title).help(title)
     }
 
     private func repositoryTab(_ tab: RepositoryTab, group: RepositoryTabGroup?) -> some View {
