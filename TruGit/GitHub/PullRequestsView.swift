@@ -779,8 +779,8 @@ private struct PullInboxRow: View {
 
     private var author: some View {
         HStack(spacing: 6) {
-            PullAvatar(name: pull.author, size: 22)
-            Text(PullAvatar.displayName(for: pull.author)).lineLimit(1).truncationMode(.tail)
+            AuthorAvatar(name: pull.author, size: 22)
+            Text(AuthorAvatar.displayName(for: pull.author)).lineLimit(1).truncationMode(.tail)
         }
         .font(.system(size: 12, weight: .medium))
         .help(pull.author)

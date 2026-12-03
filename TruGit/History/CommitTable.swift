@@ -769,6 +769,16 @@ final class HistoryTableView: NSTableView {
 // Plain commit rows reuse the same two labels and draw their graph directly.
 // Only rows carrying interactive branch or tag badges need a hosting view.
 private final class CommitCell: NSTableCellView {
+    private static let devinGlyph: NSImage? = {
+        guard let mark = NSImage(named: AuthorBrand.devinMark) else { return nil }
+        return NSImage(size: mark.size, flipped: false) { rect in
+            mark.draw(in: rect)
+            NSColor.white.setFill()
+            rect.fill(using: .sourceIn)
+            return true
+        }
+    }()
+
     private let subject = NSTextField(labelWithString: "")
     private let author = NSTextField(labelWithString: "")
     private let date = NSTextField(labelWithString: "")
@@ -776,6 +786,7 @@ private final class CommitCell: NSTableCellView {
     private var row: CommitGraph.Row?
     private var head = false
     private var initials = ""
+    private var authorGlyph: NSImage?
     private var theme = AppTheme.trugit
     override var isFlipped: Bool { true }
 
@@ -802,6 +813,7 @@ private final class CommitCell: NSTableCellView {
         self.head = head
         self.theme = theme
         initials = row.commit.authorInitials
+        authorGlyph = AuthorBrand.isDevin(row.commit.author) ? Self.devinGlyph : nil
         if row.commit.parents.count > 1 {
             let label = NSMutableAttributedString(string: "⑂ Merge  ", attributes: [.foregroundColor: NSColor.systemMint])
             label.append(NSAttributedString(string: row.commit.mergeRoute ?? row.commit.subject))
@@ -932,8 +944,8 @@ private final class CommitCell: NSTableCellView {
     }
 
     private func drawNode(at center: CGPoint, tint: NSColor, isMerge: Bool, pinned: Bool, in cg: CGContext) {
-        let showsInitials = !isMerge && !initials.isEmpty
-        let radius: CGFloat = showsInitials ? 11 : (isMerge ? 5.5 : 4.5)
+        let showsAvatar = authorGlyph != nil || (!isMerge && !initials.isEmpty)
+        let radius: CGFloat = showsAvatar ? 11 : (isMerge ? 5.5 : 4.5)
         let dot = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
         let surface = NSColor(theme.workspace.history).cgColor
         cg.saveGState()
@@ -949,22 +961,35 @@ private final class CommitCell: NSTableCellView {
             cg.setLineWidth(1)
             cg.strokeEllipse(in: ring)
         }
+        let shade = theme == .cyberpunk2077 ? 0.08 : 0
+        let fill = showsAvatar ? tint.blended(withFraction: (pinned ? 0.56 : 0.42) + shade, of: .black) ?? tint : tint
+        cg.setFillColor(fill.cgColor)
         if isMerge {
             cg.move(to: CGPoint(x: center.x, y: center.y - radius))
             cg.addLine(to: CGPoint(x: center.x + radius, y: center.y))
             cg.addLine(to: CGPoint(x: center.x, y: center.y + radius))
             cg.addLine(to: CGPoint(x: center.x - radius, y: center.y))
             cg.closePath()
-            cg.setFillColor(tint.cgColor)
             cg.fillPath()
         } else {
-            let shadow = theme == .cyberpunk2077 ? 0.08 : 0
-            let fill = showsInitials ? tint.blended(withFraction: (pinned ? 0.56 : 0.42) + shadow, of: .black) ?? tint : tint
-            cg.setFillColor(fill.cgColor)
             cg.fillEllipse(in: dot)
         }
         cg.restoreGState()
-        if showsInitials { drawInitials(at: center, radius: radius, pinned: pinned) }
+
+        if let authorGlyph {
+            drawAuthorGlyph(authorGlyph, at: center, size: isMerge ? 10 : 13, pinned: pinned)
+        } else if showsAvatar {
+            drawInitials(at: center, radius: radius, pinned: pinned)
+        }
+    }
+
+    private func drawAuthorGlyph(_ glyph: NSImage, at center: CGPoint, size: CGFloat, pinned: Bool) {
+        let scale = size / max(glyph.size.width, glyph.size.height)
+        let width = glyph.size.width * scale
+        let height = glyph.size.height * scale
+        let rect = NSRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
+        glyph.draw(in: rect, from: .zero, operation: .sourceOver, fraction: pinned ? 0.82 : 1,
+                   respectFlipped: true, hints: nil)
     }
 
     private func drawInitials(at center: CGPoint, radius: CGFloat, pinned: Bool) {
