@@ -60,11 +60,11 @@ final class GraphReferencePreview {
     }
 
     func hover(_ badges: [GraphReferenceBadge], at id: String, anchor: NSRect, in table: NSTableView,
-               theme: AppTheme, immediately: Bool, content: @escaping () -> AnyView) {
+               theme: AppTheme, zoom: AppZoom, immediately: Bool, content: @escaping () -> AnyView) {
         guard id != commit, immediately || id != pendingCommit else { return }
         dismiss()
         if immediately {
-            present(badges, at: id, anchor: anchor, in: table, theme: theme, animate: false, content: content)
+            present(badges, at: id, anchor: anchor, in: table, theme: theme, zoom: zoom, animate: false, content: content)
             return
         }
 
@@ -76,7 +76,7 @@ final class GraphReferencePreview {
             self.pending = nil
             self.pendingCommit = nil
             guard let table, NSEvent.pressedMouseButtons == 0 else { return }
-            self.present(badges, at: id, anchor: anchor, in: table, theme: theme, animate: true, content: content)
+            self.present(badges, at: id, anchor: anchor, in: table, theme: theme, zoom: zoom, animate: true, content: content)
             if let window = table.window {
                 self.updateHighlight(at: window.mouseLocationOutsideOfEventStream, in: window)
             }
@@ -84,20 +84,20 @@ final class GraphReferencePreview {
     }
 
     private func present(_ badges: [GraphReferenceBadge], at id: String, anchor: NSRect, in table: NSTableView,
-                         theme: AppTheme, animate: Bool, content: () -> AnyView) {
+                         theme: AppTheme, zoom: AppZoom, animate: Bool, content: () -> AnyView) {
         guard table.window?.isKeyWindow == true, let clip = table.enclosingScrollView?.contentView,
               table.visibleRect.intersects(anchor) else { return }
         let available = table.convert(table.visibleRect, to: clip)
         let rect = table.convert(anchor, to: clip)
-        let naturalHeight = CGFloat(badges.count) * Self.rowHeight
-        let height = min(available.height, Self.maximumHeight, naturalHeight)
-        let width = min(available.width, Self.maximumWidth, preferredWidth(badges))
+        let naturalHeight = CGFloat(badges.count) * zoom(Self.rowHeight)
+        let height = min(available.height, zoom(Self.maximumHeight), naturalHeight)
+        let width = min(available.width, zoom(Self.maximumWidth), zoom(preferredWidth(badges)))
         guard width > 0, height > 0 else { return }
 
         commit = id
         scrolls = naturalHeight > height
-        let rows = content().environmentObject(hoverState)
-        let shape = RoundedRectangle(cornerRadius: 6)
+        let rows = content().environmentObject(hoverState).environment(\.appZoom, .constant(zoom))
+        let shape = RoundedRectangle(cornerRadius: zoom(6))
         let view = NSHostingView(rootView: Group {
             if scrolls { ScrollView { rows } } else { rows }
         }.frame(width: width, height: height, alignment: .topLeading)

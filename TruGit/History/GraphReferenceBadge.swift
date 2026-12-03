@@ -48,6 +48,7 @@ struct GraphReferenceBadge: Identifiable, Sendable {
 
 /// The branch name opens the local tip when available. Each location opens its own tip.
 struct BranchLocationLabel<MenuItems: View>: View {
+    @Environment(\.appZoomLevel) private var zoom
     let badge: GraphReferenceBadge
     let repository: URL
     var checkedOut = false
@@ -59,9 +60,9 @@ struct BranchLocationLabel<MenuItems: View>: View {
     var body: some View {
         HStack(spacing: 0) {
             target(badge.reference) {
-                HStack(spacing: 4) {
+                HStack(spacing: zoom(4)) {
                     if checkedOut {
-                        Image(systemName: "checkmark").fontWeight(.bold).frame(width: 11)
+                        Image(systemName: "checkmark").fontWeight(.bold).frame(width: zoom(11))
                     }
                     Text(verbatim: badge.name)
                         .lineLimit(1)
@@ -83,7 +84,7 @@ struct BranchLocationLabel<MenuItems: View>: View {
                     if badge.remotes.allSatisfy(\.isGitHubRemote) {
                         glyph(badge.remotes[0])
                     } else {
-                        Image(systemName: "globe").frame(width: 19)
+                        Image(systemName: "globe").frame(width: zoom(19))
                     }
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -96,7 +97,7 @@ struct BranchLocationLabel<MenuItems: View>: View {
     }
 
     private func glyph(_ ref: RepositoryReference) -> some View {
-        ReferenceLocationIcon(reference: ref).frame(width: 17, height: 17)
+        ReferenceLocationIcon(reference: ref).frame(width: zoom(17), height: zoom(17))
     }
 
     private func target(_ ref: RepositoryReference, @ViewBuilder content: () -> some View) -> some View {
@@ -114,6 +115,7 @@ struct BranchLocationLabel<MenuItems: View>: View {
 }
 
 struct ReferenceLocationIcon: View {
+    @Environment(\.appZoomLevel) private var zoom
     let reference: RepositoryReference
     var size: CGFloat = 13
 
@@ -125,7 +127,7 @@ struct ReferenceLocationIcon: View {
                 Image(systemName: symbol).resizable().scaledToFit()
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: zoom(size), height: zoom(size))
         .accessibilityHidden(true)
     }
 

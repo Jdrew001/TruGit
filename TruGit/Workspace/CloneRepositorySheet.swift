@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 
 struct CloneRepositorySheet: View {
+    @Environment(\.appZoomLevel) private var zoom
     let model: RepositoryModel
     @Environment(\.dismiss) private var dismiss
     @State private var source = ""
@@ -18,8 +19,8 @@ struct CloneRepositorySheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Clone Repository").font(.headline)
+        VStack(alignment: .leading, spacing: zoom(16)) {
+            Text("Clone Repository").font(zoom.font(.headline))
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
                 GridRow {
                     Text("Repository URL")
@@ -30,7 +31,7 @@ struct CloneRepositorySheet: View {
                     HStack {
                         Text(parent.path).lineLimit(1).truncationMode(.middle).help(parent.path)
                         Spacer()
-                        Button("Choose…", action: chooseParent)
+                        Button(zoomed: "Choose…", action: chooseParent)
                     }
                 }
                 GridRow {
@@ -46,11 +47,11 @@ struct CloneRepositorySheet: View {
                     Text("Cloning repository…").foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(cloning)
-                Button("Clone", action: clone).keyboardShortcut(.defaultAction)
+                Button(zoomed: "Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(cloning)
+                Button(zoomed: "Clone", action: clone).keyboardShortcut(.defaultAction)
                     .disabled(cloning || source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-        }.padding(20).frame(width: 490).interactiveDismissDisabled(cloning)
+        }.padding(zoom(20)).frame(width: zoom(490)).interactiveDismissDisabled(cloning)
     }
 
     private func chooseParent() {

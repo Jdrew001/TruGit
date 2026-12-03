@@ -27,6 +27,7 @@ enum SettingsSection: String, CaseIterable {
 }
 
 struct TruGitSettings: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     @Binding var selectedTheme: AppTheme
     @AppStorage(PreferenceKey.settingsSection) private var section = SettingsSection.workspace
@@ -34,36 +35,36 @@ struct TruGitSettings: View {
     var body: some View {
         let selection = section
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: zoom(4)) {
                 ForEach(SettingsSection.allCases, id: \.self) { item in
                     let selected = selection == item
                     Button { section = item } label: {
-                        HStack(spacing: 9) {
-                            Image(systemName: item.icon).frame(width: 18)
+                        HStack(spacing: zoom(9)) {
+                            Image(systemName: item.icon).frame(width: zoom(18))
                             Text(item.rawValue)
                         }
-                        .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                        .padding(.horizontal, 10).frame(maxWidth: .infinity, alignment: .leading).frame(height: 32)
+                        .font(.system(size: zoom(13), weight: selected ? .semibold : .regular))
+                        .padding(.horizontal, zoom(10)).frame(maxWidth: .infinity, alignment: .leading).frame(height: zoom(32))
                         .foregroundStyle(selected ? theme.pull.mint : .primary)
-                        .background(selected ? theme.pull.mint.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                        .background(selected ? theme.pull.mint.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: zoom(6)))
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
                 }
                 Spacer()
             }
-            .padding(12).frame(width: 145).background(theme.pull.rail)
+            .padding(zoom(12)).frame(width: zoom(145)).background(theme.pull.rail)
             Divider()
             ScrollView {
                 switch selection {
-                case .workspace: WorkspaceSettings(theme: $selectedTheme).padding(22)
-                case .avatars: AvatarSettings().padding(22)
-                case .github: GitHubAccountView().padding(16)
+                case .workspace: WorkspaceSettings(theme: $selectedTheme).padding(zoom(22))
+                case .avatars: AvatarSettings().padding(zoom(22))
+                case .github: GitHubAccountView().padding(zoom(16))
                 case .updates: UpdateSettings()
                 }
             }
             .frame(maxWidth: .infinity)
         }
-        .frame(width: 648, height: 436)
+        .frame(width: zoom(648), height: zoom(436))
         .background(theme.pull.canvas)
         .tint(theme.pull.mint)
         .preferredColorScheme(.dark)
@@ -71,6 +72,7 @@ struct TruGitSettings: View {
 }
 
 private struct WorkspaceSettings: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Binding var theme: AppTheme
     @AppStorage(PreferenceKey.launchAnimation) private var launchAnimation = true
     @AppStorage(PreferenceKey.commitAction) private var action = CommitButtonAction.commitAndPush
@@ -80,9 +82,9 @@ private struct WorkspaceSettings: View {
     @AppStorage(PreferenceKey.historyDescending) private var historyDescending = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Workspace").font(.title2.bold())
-            VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: zoom(16)) {
+            Text("Workspace").font(zoom.font(.title2).bold())
+            VStack(alignment: .leading, spacing: zoom(12)) {
                 HStack {
                     Text("Color theme")
                     Spacer()
@@ -114,22 +116,22 @@ private struct WorkspaceSettings: View {
                         }
                     }.labelsHidden().accessibilityLabel("Commit button action").pickerStyle(.menu).fixedSize()
                 }
-            }.padding(14).pullCard()
+            }.padding(zoom(14)).pullCard()
 
-            Text("File lists").font(.headline)
-            VStack(spacing: 12) {
+            Text("File lists").font(zoom.font(.headline))
+            VStack(spacing: zoom(12)) {
                 listOptions("Uncommitted changes", tree: $workingTree, descending: $workingDescending)
                 Divider()
                 listOptions("Commit history", tree: $historyTree, descending: $historyDescending)
-            }.padding(14).pullCard()
+            }.padding(zoom(14)).pullCard()
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func listOptions(_ name: String, tree: Binding<Bool>, descending: Binding<Bool>) -> some View {
-        HStack(spacing: 8) {
-            Text(name).font(.callout)
+        HStack(spacing: zoom(8)) {
+            Text(name).font(zoom.font(.callout))
             Spacer(minLength: 0)
-            HStack(spacing: 8) {
+            HStack(spacing: zoom(8)) {
                 Picker("Layout for " + name, selection: tree) {
                     Text("Path").tag(false)
                     Text("Tree").tag(true)

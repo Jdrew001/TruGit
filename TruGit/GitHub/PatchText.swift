@@ -15,6 +15,7 @@ struct PatchText: View {
 }
 
 private struct PatchEditor: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let text: String
     let path: String
@@ -43,7 +44,7 @@ private struct PatchEditor: View {
                 }
             } else {
                 ProgressView().controlSize(.small)
-                    .frame(maxWidth: .infinity).padding(16)
+                    .frame(maxWidth: .infinity).padding(zoom(16))
             }
         }
         .background(theme.patch.editor)
@@ -67,14 +68,14 @@ private struct PatchEditor: View {
     }
 
     private var toolbar: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: zoom(9)) {
             HStack(spacing: 0) {
                 Text("Old").frame(width: PatchLineView.numberWidth)
                 Text("New").frame(width: PatchLineView.numberWidth)
             }
-            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .font(.system(size: zoom(10), weight: .medium, design: .monospaced))
             .foregroundStyle(.secondary)
-            .padding(.leading, 2)
+            .padding(.leading, zoom(2))
             Spacer(minLength: 0)
             if let page, !previous.isEmpty || page.next != nil {
                 pagination(page)
@@ -99,18 +100,18 @@ private struct PatchEditor: View {
         }
         .buttonStyle(.borderless)
         .controlSize(.small)
-        .padding(.trailing, 10)
-        .frame(height: 30)
+        .padding(.trailing, zoom(10))
+        .frame(height: zoom(30))
         .background(theme.patch.gutter)
     }
 
     private func pagination(_ page: PatchPage) -> some View {
-        HStack(spacing: 6) {
+        HStack(spacing: zoom(6)) {
             Button("Previous patch page", systemImage: "chevron.left") {
                 if let last = previous.popLast() { cursor = last }
             }
             .labelStyle(.iconOnly).disabled(previous.isEmpty)
-            Text("Page \(previous.count + 1)").font(.caption.monospacedDigit())
+            Text("Page \(previous.count + 1)").font(zoom.font(.caption).monospacedDigit())
             Button("Next patch page", systemImage: "chevron.right") {
                 if let next = page.next {
                     previous.append(page.start)
@@ -131,7 +132,7 @@ private struct PatchEditor: View {
             }
             if lines.isEmpty && changesOnly {
                 Text("No changed lines on this page")
-                    .font(.caption).foregroundStyle(.secondary).padding(12)
+                    .font(zoom.font(.caption)).foregroundStyle(.secondary).padding(zoom(12))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -140,6 +141,7 @@ private struct PatchEditor: View {
 }
 
 private struct PatchLineView: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     static let numberWidth: CGFloat = 43
     let line: PatchPage.Line
@@ -154,10 +156,10 @@ private struct PatchLineView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: !wrap, vertical: true)
                 .textSelection(.enabled)
-                .padding(.horizontal, 11).padding(.vertical, 5)
+                .padding(.horizontal, zoom(11)).padding(.vertical, zoom(5))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(theme.patch.gutter)
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .font(.system(size: zoom(11), weight: .medium, design: .monospaced))
         case .added, .removed, .context:
             codeLine
         }
@@ -166,19 +168,19 @@ private struct PatchLineView: View {
     private var hunkHeading: some View {
         let raw = String(line.code.characters)
         let hunk = PatchHunkHeading(raw)
-        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+        return HStack(alignment: .firstTextBaseline, spacing: zoom(10)) {
             Text(hunk?.lines ?? raw)
-                .font(.caption.weight(.semibold)).foregroundStyle(theme.pull.blue)
+                .font(zoom.font(.caption).weight(.semibold)).foregroundStyle(theme.pull.blue)
                 .fixedSize(horizontal: !wrap, vertical: true)
             if let section = hunk?.section {
                 Text(section)
-                    .font(.caption.monospaced()).foregroundStyle(.secondary)
+                    .font(zoom.font(.caption).monospaced()).foregroundStyle(.secondary)
                     .lineLimit(wrap ? 2 : 1)
                     .fixedSize(horizontal: !wrap, vertical: true)
             }
         }
         .textSelection(.enabled)
-        .padding(.horizontal, 11).padding(.vertical, 6)
+        .padding(.horizontal, zoom(11)).padding(.vertical, zoom(6))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.patch.hunk)
         .help(raw)
@@ -190,38 +192,38 @@ private struct PatchLineView: View {
                 lineNumber(line.before)
                 lineNumber(line.after)
             }
-            .padding(.leading, 2)
+            .padding(.leading, zoom(2))
             .foregroundStyle(.secondary)
             .accessibilityHidden(true)
             Text(marker)
-                .frame(width: 22)
+                .frame(width: zoom(22))
                 .foregroundStyle(accent)
                 .accessibilityHidden(true)
             Text(line.code.characters.isEmpty ? AttributedString(" ") : line.code)
                 .foregroundStyle(theme.patch.code)
                 .fixedSize(horizontal: !wrap, vertical: true)
                 .textSelection(.enabled)
-                .padding(.trailing, 12)
+                .padding(.trailing, zoom(12))
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .font(.system(size: 12, design: .monospaced))
-        .padding(.vertical, 3)
+        .font(.system(size: zoom(12), design: .monospaced))
+        .padding(.vertical, zoom(3))
         .background(line.kind == .added ? theme.patch.added : line.kind == .removed ? theme.patch.removed : theme.patch.editor)
         .overlay(alignment: .leading) {
-            if line.kind != .context { Rectangle().fill(accent.opacity(0.65)).frame(width: 2) }
+            if line.kind != .context { Rectangle().fill(accent.opacity(0.65)).frame(width: zoom(2)) }
         }
         .overlay(alignment: .leading) {
-            Rectangle().fill(theme.pull.stroke).frame(width: 1).offset(x: Self.numberWidth * 2 + 2)
+            Rectangle().fill(theme.pull.stroke).frame(width: 1).offset(x: zoom(Self.numberWidth * 2 + 2))
                 .allowsHitTesting(false)
         }
     }
 
     private func lineNumber(_ number: Int?) -> some View {
         Text(number.map(String.init) ?? "")
-            .font(.system(size: 10, design: .monospaced))
-            .frame(width: Self.numberWidth - 7, alignment: .trailing)
-            .padding(.trailing, 7)
-            .padding(.top, 1)
+            .font(.system(size: zoom(10), design: .monospaced))
+            .frame(width: zoom(Self.numberWidth - 7), alignment: .trailing)
+            .padding(.trailing, zoom(7))
+            .padding(.top, zoom(1))
     }
 
     private var marker: String {

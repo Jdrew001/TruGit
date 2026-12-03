@@ -52,6 +52,7 @@ final class CommitBatch: Identifiable {
 }
 
 struct CommitBatchSheet: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     @Bindable var batch: CommitBatch
     let otherWorktree: (String) -> GitWorktree?
@@ -61,45 +62,45 @@ struct CommitBatchSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
+            HStack(spacing: zoom(10)) {
                 Image(systemName: batch.operation.revisionOperation.icon)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: zoom(16), weight: .semibold))
                     .foregroundStyle(theme.workspace.accent)
-                    .frame(width: 34, height: 34)
-                    .background(theme.workspace.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 8))
-                Text(batch.operation.rawValue + " commits").font(.title3.weight(.semibold))
+                    .frame(width: zoom(34), height: zoom(34))
+                    .background(theme.workspace.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: zoom(8)))
+                Text(batch.operation.rawValue + " commits").font(zoom.font(.title3).weight(.semibold))
                 Spacer()
             }
-            .padding(.horizontal, 18).padding(.vertical, 13)
+            .padding(.horizontal, zoom(18)).padding(.vertical, zoom(13))
             Divider()
-            VStack(alignment: .leading, spacing: 15) {
+            VStack(alignment: .leading, spacing: zoom(15)) {
                 HStack {
-                    Text("Onto branch").font(.callout.weight(.medium))
+                    Text("Onto branch").font(zoom.font(.callout).weight(.medium))
                     Spacer()
                     Picker("Destination branch", selection: $batch.target) {
                         ForEach(batch.localBranches) { point in
                             Label(point.name, systemImage: "arrow.triangle.branch").tag(point)
                         }
                     }
-                    .labelsHidden().fixedSize().frame(maxWidth: 330, alignment: .trailing).clipped()
+                    .labelsHidden().fixedSize().frame(maxWidth: zoom(330), alignment: .trailing).clipped()
                     .accessibilityLabel("Destination branch")
                 }
                 if let owner = otherWorktree(batch.target.name) { WorktreeLocation(owner: owner) }
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: zoom(5)) {
                     HStack {
-                        Text(batch.operation == .revert ? "Revert order" : "Apply order").font(.callout.weight(.medium))
+                        Text(batch.operation == .revert ? "Revert order" : "Apply order").font(zoom.font(.callout).weight(.medium))
                         Spacer()
                         if let last = batch.removals.last {
-                            Button("Undo remove", action: batch.undoRemoval)
-                                .buttonStyle(.link).font(.caption)
+                            Button(zoomed: "Undo remove", action: batch.undoRemoval)
+                                .buttonStyle(.link).font(zoom.font(.caption))
                                 .help("Restore “" + last.commit.subject + "”")
                         }
-                        Text(batch.countLabel).font(.caption).foregroundStyle(.secondary)
+                        Text(batch.countLabel).font(zoom.font(.caption)).foregroundStyle(.secondary)
                     }
                     if batch.commits.isEmpty {
-                        Text("No commits to apply").font(.callout).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, minHeight: 36)
-                            .background(theme.workspace.history, in: RoundedRectangle(cornerRadius: 5))
+                        Text("No commits to apply").font(zoom.font(.callout)).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, minHeight: zoom(36))
+                            .background(theme.workspace.history, in: RoundedRectangle(cornerRadius: zoom(5)))
                     } else {
                         OrderedCommitList(commits: batch.commits, operation: batch.operation, onRemove: batch.remove) { offsets, destination in
                             batch.commits.move(fromOffsets: offsets, toOffset: destination)
@@ -109,21 +110,21 @@ struct CommitBatchSheet: View {
                 }
                 if batch.operation == .revert {
                     Text("Create one revert commit for each entry on “" + batch.target.name + "”, in the order shown.")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(zoom.font(.callout)).foregroundStyle(.secondary)
                 } else {
-                    HStack(spacing: 8) {
+                    HStack(spacing: zoom(8)) {
                         modeButton("Separate commits", detail: "Keep each commit message", icon: "square.stack.3d.up", combined: false)
                         modeButton("Squash into one", detail: "Use one commit message", icon: "square.stack.3d.down.right", combined: true)
                     }
                 }
                 if batch.squash {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Squashed commit message").font(.callout.weight(.medium))
+                    VStack(alignment: .leading, spacing: zoom(5)) {
+                        Text("Squashed commit message").font(zoom.font(.callout).weight(.medium))
                         TextField("Commit message", text: Binding(get: { batch.message }, set: { batch.customMessage = $0 }), axis: .vertical)
                             .textFieldStyle(.plain).lineLimit(2...4)
-                            .padding(8)
-                            .background(theme.workspace.history, in: RoundedRectangle(cornerRadius: 5))
-                            .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(theme.workspace.divider) }
+                            .padding(zoom(8))
+                            .background(theme.workspace.history, in: RoundedRectangle(cornerRadius: zoom(5)))
+                            .overlay { RoundedRectangle(cornerRadius: zoom(5)).strokeBorder(theme.workspace.divider) }
                     }
                 }
                 if batch.hasMerge {
@@ -132,40 +133,40 @@ struct CommitBatchSheet: View {
                             ForEach(1...batch.commonParentCount, id: \.self) { Text("Parent \($0)").tag($0) }
                         }
                     } else {
-                        Text("Merge commits use their first parent as the mainline.").font(.callout).foregroundStyle(.secondary)
+                        Text("Merge commits use their first parent as the mainline.").font(zoom.font(.callout)).foregroundStyle(.secondary)
                     }
                 }
-            }.padding(.horizontal, 18).padding(.vertical, 14)
+            }.padding(.horizontal, zoom(18)).padding(.vertical, zoom(14))
             Divider()
             HStack {
                 Button("Add from graph…", systemImage: "plus") { addFromGraph(batch) }
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(batch.squash ? "Squash and cherry-pick" : batch.operation.rawValue + " " + batch.countLabel, action: apply)
+                Button(zoomed: "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(zoomed: batch.squash ? "Squash and cherry-pick" : batch.operation.rawValue + " " + batch.countLabel, action: apply)
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .disabled(batch.commits.isEmpty || (batch.squash && batch.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-            }.padding(.horizontal, 18).padding(.vertical, 11).background(theme.workspace.panel)
+            }.padding(.horizontal, zoom(18)).padding(.vertical, zoom(11)).background(theme.workspace.panel)
         }
-        .frame(width: 510).background(theme.workspace.sidebar)
+        .frame(width: zoom(510)).background(theme.workspace.sidebar)
     }
 
     private func modeButton(_ title: String, detail: String, icon: String, combined: Bool) -> some View {
         let selected = batch.squash == combined
         return Button { batch.squash = combined } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: zoom(8)) {
                 Image(systemName: icon).foregroundStyle(selected ? theme.workspace.accent : Color.secondary)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(.callout.weight(.semibold))
-                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: zoom(3)) {
+                    Text(title).font(zoom.font(.callout).weight(.semibold))
+                    Text(detail).font(zoom.font(.caption)).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(selected ? theme.workspace.accent : Color.secondary)
             }
-            .padding(9)
+            .padding(zoom(9))
             .background(selected ? theme.workspace.accent.opacity(0.10) : theme.workspace.panel,
-                        in: RoundedRectangle(cornerRadius: 6))
-            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? theme.workspace.accent.opacity(0.75) : theme.workspace.divider) }
+                        in: RoundedRectangle(cornerRadius: zoom(6)))
+            .overlay { RoundedRectangle(cornerRadius: zoom(6)).strokeBorder(selected ? theme.workspace.accent.opacity(0.75) : theme.workspace.divider) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -184,6 +185,7 @@ struct CommitBatchSheet: View {
 }
 
 struct OrderedCommitList: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let commits: [GitCommit]
     var operation: CommitBatchOperation = .cherryPick
@@ -217,26 +219,26 @@ struct OrderedCommitList: View {
                 }
             }
         }
-        .background(theme.workspace.history, in: RoundedRectangle(cornerRadius: 5))
-        .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(theme.workspace.divider).allowsHitTesting(false) }
+        .background(theme.workspace.history, in: RoundedRectangle(cornerRadius: zoom(5)))
+        .overlay { RoundedRectangle(cornerRadius: zoom(5)).strokeBorder(theme.workspace.divider).allowsHitTesting(false) }
     }
 
     private func row(_ commit: GitCommit, at index: Int) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: zoom(8)) {
             if onMove != nil {
                 Image(systemName: "line.3.horizontal")
-                    .font(.caption2).foregroundStyle(.secondary)
+                    .font(zoom.font(.caption2)).foregroundStyle(.secondary)
                     .help("Drag to change apply order").accessibilityHidden(true)
             }
-            Text(String(index + 1)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                .frame(minWidth: 16, alignment: .trailing)
-            Text(commit.shortID).font(.caption.monospaced()).foregroundStyle(theme.workspace.accent)
+            Text(String(index + 1)).font(zoom.font(.caption).monospacedDigit()).foregroundStyle(.secondary)
+                .frame(minWidth: zoom(16), alignment: .trailing)
+            Text(commit.shortID).font(zoom.font(.caption).monospaced()).foregroundStyle(theme.workspace.accent)
             Text(commit.subject).lineLimit(1).help(commit.subject)
             Spacer(minLength: 0)
             if let onRemove {
                 Button { onRemove(commit) } label: {
-                    Image(systemName: "xmark").font(.caption.weight(.medium))
-                        .frame(width: 22, height: 22).contentShape(Rectangle())
+                    Image(systemName: "xmark").font(zoom.font(.caption).weight(.medium))
+                        .frame(width: zoom(22), height: zoom(22)).contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
@@ -244,10 +246,10 @@ struct OrderedCommitList: View {
                 .accessibilityLabel("Remove " + commit.shortID + " from " + operation.gitCommand)
             }
         }
-        .font(.callout).padding(.horizontal, 8).frame(height: 29)
+        .font(zoom.font(.callout)).padding(.horizontal, zoom(8)).frame(height: zoom(29))
         .contentShape(Rectangle())
         .overlay(alignment: .bottom) {
-            if index < commits.count - 1 { Divider().padding(.horizontal, 8) }
+            if index < commits.count - 1 { Divider().padding(.horizontal, zoom(8)) }
         }
     }
 }

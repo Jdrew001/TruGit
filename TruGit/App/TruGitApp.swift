@@ -18,7 +18,7 @@ struct TruGitApp: App {
                         AppStatusBar(fetchStatus: model.activeFetchStatus) { feedback = $0 }
                     }
                     .sheet(item: $feedback) { kind in
-                        FeedbackView(kind: kind).zoomAppDialog()
+                        FeedbackView(kind: kind).appZoomTypography()
                     }
                     .environmentObject(updates)
                     .environment(github)
@@ -65,7 +65,7 @@ struct TruGitApp: App {
         }
         Settings {
             TruGitSettings(selectedTheme: $theme)
-                .zoomAppDialog()
+                .appZoomTypography()
                 .environment(\.appZoom, $zoom)
                 .environment(\.appTheme, theme)
                 .environment(github)

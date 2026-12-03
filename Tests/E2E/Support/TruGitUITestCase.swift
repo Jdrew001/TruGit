@@ -100,7 +100,9 @@ class TruGitUITestCase: XCTestCase {
                             width: width * scale, height: 180 * scale)
             .integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
         let crop = try XCTUnwrap(image.cropping(to: region))
+        // Give OCR comparable glyph sizes on standard-density and Retina displays.
         let inverted = CIImage(cgImage: crop).applyingFilter("CIColorInvert")
+            .applyingFilter("CILanczosScaleTransform", parameters: [kCIInputScaleKey: max(1, 2 / scale)])
         let input = try XCTUnwrap(CIContext().createCGImage(inverted, from: inverted.extent))
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .fast

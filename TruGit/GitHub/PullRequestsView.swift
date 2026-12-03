@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct PullRequestsView: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     @Environment(AvatarPreferences.self) private var avatars
     let root: URL
@@ -34,23 +35,23 @@ struct PullRequestsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
+            HStack(spacing: zoom(12)) {
                 inboxVisibilityButton
-                Divider().frame(height: 20)
+                Divider().frame(height: zoom(20))
                 Button(action: back) { Label("Back to graph", systemImage: "chevron.left") }
                     .buttonStyle(.plain).foregroundStyle(.secondary)
-                Divider().frame(height: 20)
+                Divider().frame(height: zoom(20))
                 Label("Pull requests", systemImage: "arrow.triangle.pull")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: zoom(16), weight: .semibold))
                 if availableRepos.count > 1 {
                     Picker("GitHub repository", selection: repositorySelection) {
                         ForEach(availableRepos) { Text($0.id).tag(Optional($0)) }
                     }.labelsHidden().fixedSize()
                 } else if let activeRepo {
-                    Text(activeRepo.id).font(.callout.monospaced()).foregroundStyle(.secondary)
+                    Text(activeRepo.id).font(zoom.font(.callout).monospaced()).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: zoom(8))
                 Button("Open PR Link…", systemImage: "link") { enteringLink = true }
                     .buttonStyle(.borderless)
                     .help("Open a GitHub pull request from its URL")
@@ -60,7 +61,7 @@ struct PullRequestsView: View {
                     openSettings()
                 } label: {
                     if !account.login.isEmpty, let preset = avatars.appearance.preset(for: .github(account.login)) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: zoom(6)) {
                             AvatarArtwork(preset: preset, size: 20)
                             Text(account.login)
                         }
@@ -68,7 +69,7 @@ struct PullRequestsView: View {
                         Label(account.login.isEmpty ? "Account" : account.login, systemImage: "person.crop.circle")
                     }
                 }.buttonStyle(.plain).help("GitHub account settings")
-            }.padding(.horizontal, 16).frame(height: 48).background(theme.pull.rail)
+            }.padding(.horizontal, zoom(16)).frame(height: zoom(48)).background(theme.pull.rail)
             Divider()
             Group {
                 if let api = account.client {
@@ -85,7 +86,7 @@ struct PullRequestsView: View {
                     }
                 } else if account.restoration == .resolved && !account.hasStoredToken {
                     ScrollView {
-                        GitHubAccountView().frame(maxWidth: .infinity).padding(.vertical, 32)
+                        GitHubAccountView().frame(maxWidth: .infinity).padding(.vertical, zoom(32))
                     }
                 } else {
                     GitHubConnectionStatus()
@@ -99,7 +100,7 @@ struct PullRequestsView: View {
                     $0.id.caseInsensitiveCompare(link.repository.id) == .orderedSame
                 } ?? link.repository, number: link.number)
             }
-            .zoomAppDialog()
+            .appZoomTypography()
         }
         .task { account.restore() }
         .task(id: Discovery(remotes: remotes, attempt: discoveryAttempt)) {
@@ -149,22 +150,23 @@ private struct PullRequestLink {
 }
 
 private struct OpenPullRequestLinkSheet: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.dismiss) private var dismiss
     @State private var url = ""
     let open: (PullRequestLink) -> Void
 
     var body: some View {
         let link = PullRequestLink(url)
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Open Pull Request Link").font(.headline)
-            VStack(alignment: .leading, spacing: 5) {
-                Text("GitHub pull request URL").font(.callout)
+        VStack(alignment: .leading, spacing: zoom(14)) {
+            Text("Open Pull Request Link").font(zoom.font(.headline))
+            VStack(alignment: .leading, spacing: zoom(5)) {
+                Text("GitHub pull request URL").font(zoom.font(.callout))
                 TextField("GitHub pull request URL", text: $url, prompt: Text("https://github.com/owner/repo/pull/123"))
                     .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("pull-request-url")
                 if !url.isEmpty && link == nil {
                     Text("Enter a link to a pull request on github.com.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(zoom.font(.caption)).foregroundStyle(.secondary)
                 }
             }
             HStack {
@@ -179,12 +181,13 @@ private struct OpenPullRequestLinkSheet: View {
                 .disabled(link == nil)
             }
         }
-        .padding(20)
-        .frame(width: 440)
+        .padding(zoom(20))
+        .frame(width: zoom(440))
     }
 }
 
 struct PullBrowser: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     @Environment(AvatarPreferences.self) private var avatars
     let api: GitHubAPI
@@ -259,13 +262,13 @@ struct PullBrowser: View {
         let current = request
         GeometryReader { geometry in
             let minimum: CGFloat = 274
-            let maximum = max(minimum, min(500, geometry.size.width - 460))
+            let maximum = max(minimum, min(500, geometry.size.width / zoom.scale - 460))
             let width = min(draggingInboxWidth ?? inboxWidth, maximum)
             let fullList = showsInbox && expanded
             ZStack(alignment: .leading) {
                 HStack(spacing: 0) {
                     if showsInbox && !fullList {
-                        Spacer().frame(width: width + 8)
+                        Spacer().frame(width: zoom(width + 8))
                     }
                     detail
                 }
@@ -276,10 +279,10 @@ struct PullBrowser: View {
                 if showsInbox {
                     HStack(spacing: 0) {
                         inbox(columns: fullList)
-                            .frame(width: fullList ? geometry.size.width : width)
+                            .frame(width: fullList ? geometry.size.width : zoom(width))
                         if !fullList {
                             inboxDivider(width: width, limits: minimum...maximum)
-                                .frame(width: 8)
+                                .frame(width: zoom(8))
                         }
                     }
                 }
@@ -295,12 +298,12 @@ struct PullBrowser: View {
         .task(id: current) { await load(current) }
         .safeAreaInset(edge: .top, spacing: 0) {
             if let closeError {
-                HStack(spacing: 8) {
-                    Text(closeError).font(.callout).foregroundStyle(theme.pull.amber).textSelection(.enabled)
-                    Spacer(minLength: 8)
+                HStack(spacing: zoom(8)) {
+                    Text(closeError).font(zoom.font(.callout)).foregroundStyle(theme.pull.amber).textSelection(.enabled)
+                    Spacer(minLength: zoom(8))
                     Button("Dismiss") { self.closeError = nil }
                 }
-                .padding(10)
+                .padding(zoom(10))
                 .background(theme.pull.inset)
             }
         }
@@ -319,7 +322,7 @@ struct PullBrowser: View {
                 expanded = false
                 revision += 1
             }
-            .zoomAppDialog()
+            .appZoomTypography()
         }
     }
 
@@ -377,8 +380,8 @@ struct PullBrowser: View {
                     }
                     listMessage
                 }
-                .padding(.horizontal, columns ? 18 : 8)
-                .padding(.vertical, 5)
+                .padding(.horizontal, zoom(columns ? 18 : 8))
+                .padding(.vertical, zoom(5))
             }
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -386,24 +389,24 @@ struct PullBrowser: View {
     }
 
     private var inboxControls: some View {
-        VStack(spacing: 9) {
-            HStack(spacing: 8) {
+        VStack(spacing: zoom(9)) {
+            HStack(spacing: zoom(8)) {
                 statePicker
                 Spacer(minLength: 0)
                 if expanded { listCount }
                 listActions
             }
-            HStack(spacing: 10) {
+            HStack(spacing: zoom(10)) {
                 searchField
                 if expanded { inboxFilters }
             }
             if !expanded { inboxFilters }
         }
-        .padding(.horizontal, 12).padding(.vertical, 11)
+        .padding(.horizontal, zoom(12)).padding(.vertical, zoom(11))
     }
 
     private var inboxFilters: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: zoom(9)) {
             reviewMenu
             Spacer(minLength: 0)
             sortMenu
@@ -424,7 +427,7 @@ struct PullBrowser: View {
             }
         } label: {
             Label(reviewFilter == .any ? "My review" : reviewFilter.title, systemImage: "line.3.horizontal.decrease")
-                .lineLimit(1).font(.caption.weight(.medium))
+                .lineLimit(1).font(zoom.font(.caption).weight(.medium))
                 .foregroundStyle(reviewFilter == .any ? Color.primary : theme.pull.blue)
         }
         .menuStyle(.borderlessButton)
@@ -438,11 +441,11 @@ struct PullBrowser: View {
             Text("Open").tag("open")
             Text("Closed").tag("closed")
         }
-        .pickerStyle(.segmented).labelsHidden().frame(width: 132)
+        .pickerStyle(.segmented).labelsHidden().frame(width: zoom(132))
     }
 
     private var searchField: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: zoom(8)) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
             TextField("Search pull requests", text: $search)
                 .textFieldStyle(.plain)
@@ -452,9 +455,9 @@ struct PullBrowser: View {
                 inboxButton("Clear search", icon: "xmark.circle.fill") { search = "" }
             }
         }
-        .padding(.horizontal, 9).padding(.vertical, 8)
-        .background(theme.pull.inset, in: RoundedRectangle(cornerRadius: 6))
-        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(theme.pull.stroke).allowsHitTesting(false) }
+        .padding(.horizontal, zoom(9)).padding(.vertical, zoom(8))
+        .background(theme.pull.inset, in: RoundedRectangle(cornerRadius: zoom(6)))
+        .overlay { RoundedRectangle(cornerRadius: zoom(6)).strokeBorder(theme.pull.stroke).allowsHitTesting(false) }
     }
 
     private var sortMenu: some View {
@@ -465,7 +468,7 @@ struct PullBrowser: View {
             .pickerStyle(.inline)
         } label: {
             Image(systemName: "arrow.up.arrow.down")
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: zoom(11), weight: .semibold))
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
         .accessibilityLabel("Sort pull requests")
@@ -473,7 +476,7 @@ struct PullBrowser: View {
     }
 
     private var listActions: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: zoom(8)) {
             inboxButton("Refresh pull requests", icon: "arrow.clockwise") {
                 revision += 1
                 detailRevision += 1
@@ -489,9 +492,9 @@ struct PullBrowser: View {
     private var listModeButton: some View {
         Button { expanded.toggle() } label: {
             if expanded {
-                Label("Split view", systemImage: "rectangle.split.2x1").font(.caption.weight(.medium))
+                Label("Split view", systemImage: "rectangle.split.2x1").font(zoom.font(.caption).weight(.medium))
             } else {
-                Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption.weight(.medium))
+                Image(systemName: "arrow.up.left.and.arrow.down.right").font(zoom.font(.caption).weight(.medium))
             }
         }
         .buttonStyle(.borderless).fixedSize()
@@ -504,7 +507,7 @@ struct PullBrowser: View {
         if !visibleRows.isEmpty {
             let count = visibleRows.count
             Text(nextPage == nil ? (count == 1 ? "1 pull request" : "\(count) pull requests") : "\(count) loaded")
-                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                .font(zoom.font(.caption).monospacedDigit()).foregroundStyle(.secondary)
                 .lineLimit(1)
         }
     }
@@ -512,48 +515,48 @@ struct PullBrowser: View {
     private func inboxButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(title, systemImage: icon, action: action)
             .labelStyle(.iconOnly).buttonStyle(.plain)
-            .foregroundStyle(.secondary).padding(2)
+            .foregroundStyle(.secondary).padding(zoom(2))
             .help(title).accessibilityLabel(title)
     }
 
     private var columnHeadings: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: zoom(16)) {
             Text("Pull request").frame(maxWidth: .infinity, alignment: .leading)
-            Text("Author").frame(width: PullInboxRow.authorWidth, alignment: .leading)
-            Text(order.dateHeading).frame(width: PullInboxRow.dateWidth, alignment: .leading)
-            Text("Status").frame(width: PullInboxRow.statusWidth, alignment: .leading)
+            Text("Author").frame(width: zoom(PullInboxRow.authorWidth), alignment: .leading)
+            Text(order.dateHeading).frame(width: zoom(PullInboxRow.dateWidth), alignment: .leading)
+            Text("Status").frame(width: zoom(PullInboxRow.statusWidth), alignment: .leading)
         }
-        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-        .padding(.horizontal, 30).padding(.vertical, 9)
+        .font(zoom.font(.caption).weight(.semibold)).foregroundStyle(.secondary)
+        .padding(.horizontal, zoom(30)).padding(.vertical, zoom(9))
         .background(theme.pull.inset)
     }
 
     @ViewBuilder
     private var listMessage: some View {
         if let error {
-            Text(error).font(.caption).foregroundStyle(theme.pull.amber)
-                .textSelection(.enabled).padding(12)
+            Text(error).font(zoom.font(.caption)).foregroundStyle(theme.pull.amber)
+                .textSelection(.enabled).padding(zoom(12))
         } else if loading {
-            ProgressView().controlSize(.small).padding(12)
+            ProgressView().controlSize(.small).padding(zoom(12))
                 .accessibilityLabel("Loading pull requests")
         } else {
             if reviewStatusUnavailable {
-                VStack(spacing: 6) {
+                VStack(spacing: zoom(6)) {
                     Text("Some review statuses are unavailable.")
-                        .font(.caption).foregroundStyle(theme.pull.amber)
+                        .font(zoom.font(.caption)).foregroundStyle(theme.pull.amber)
                     Button("Retry review status") { revision += 1 }
                         .buttonStyle(.link)
                 }
-                .padding(12)
+                .padding(zoom(12))
             }
             if let nextPage, nextPage.scope == scope, nextPage.revision == revision {
                 Button(visibleRows.isEmpty && reviewFilter != .any ? "Search more pull requests" : "Load more") {
                     requestedPage = nextPage
                 }
-                .padding(12)
+                .padding(zoom(12))
             } else if visibleRows.isEmpty && !reviewStatusUnavailable {
                 Label(emptyListTitle, systemImage: scope.search.isEmpty && reviewFilter == .any ? "tray" : "magnifyingglass")
-                    .font(.callout).foregroundStyle(.secondary).padding(.vertical, 18)
+                    .font(zoom.font(.callout)).foregroundStyle(.secondary).padding(.vertical, zoom(18))
             }
         }
     }
@@ -665,6 +668,7 @@ struct PullBrowser: View {
 }
 
 private struct PullInboxRow: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     static let authorWidth: CGFloat = 180
     static let dateWidth: CGFloat = 118
@@ -685,7 +689,7 @@ private struct PullInboxRow: View {
         }
         .buttonStyle(.plain)
         .background {
-            let shape = RoundedRectangle(cornerRadius: 7)
+            let shape = RoundedRectangle(cornerRadius: zoom(7))
             shape.fill(selected ? theme.pull.blue.opacity(0.14) : hovering ? theme.pull.surface : .clear)
             if selected {
                 shape.strokeBorder(theme.pull.blue.opacity(0.42))
@@ -693,7 +697,7 @@ private struct PullInboxRow: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if columns && !selected { Divider().padding(.horizontal, 11) }
+            if columns && !selected { Divider().padding(.horizontal, zoom(11)) }
         }
         .onHover { hovering = $0 }
         .accessibilityLabel("\(pull.title), #\(pull.number), \(pull.author), \(order.dateHeading) \(dateText), \(pull.status.rawValue)")
@@ -704,26 +708,26 @@ private struct PullInboxRow: View {
     }
 
     private var tableRow: some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 5) {
+        HStack(spacing: zoom(16)) {
+            VStack(alignment: .leading, spacing: zoom(5)) {
                 title
-                HStack(spacing: 8) {
+                HStack(spacing: zoom(8)) {
                     number
                     reviewLabels
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            author.frame(width: Self.authorWidth, alignment: .leading)
-            date.frame(width: Self.dateWidth, alignment: .leading)
-            PullStatus(status: pull.status).frame(width: Self.statusWidth, alignment: .leading)
+            author.frame(width: zoom(Self.authorWidth), alignment: .leading)
+            date.frame(width: zoom(Self.dateWidth), alignment: .leading)
+            PullStatus(status: pull.status).frame(width: zoom(Self.statusWidth), alignment: .leading)
         }
-        .padding(.horizontal, 12).padding(.vertical, 9)
+        .padding(.horizontal, zoom(12)).padding(.vertical, zoom(9))
         .contentShape(Rectangle())
     }
 
     private var compactRow: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 7) {
+        VStack(alignment: .leading, spacing: zoom(7)) {
+            HStack(spacing: zoom(7)) {
                 number
                 if pull.status != .open { PullStatus(status: pull.status) }
                 Spacer(minLength: 0)
@@ -736,7 +740,7 @@ private struct PullInboxRow: View {
                 reviewLabels
             }
         }
-        .padding(.horizontal, 11).padding(.vertical, 10)
+        .padding(.horizontal, zoom(11)).padding(.vertical, zoom(10))
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
@@ -744,7 +748,7 @@ private struct PullInboxRow: View {
     @ViewBuilder
     private var reviewLabels: some View {
         if let review {
-            HStack(spacing: 5) {
+            HStack(spacing: zoom(5)) {
                 if let outcome = review.outcome {
                     let (icon, color): (String, Color) = switch outcome {
                     case .approved: ("checkmark.circle.fill", theme.pull.mint)
@@ -764,11 +768,11 @@ private struct PullInboxRow: View {
 
     private func reviewLabel(_ title: String, icon: String, tint: Color) -> some View {
         Label(title, systemImage: icon)
-            .font(.caption2.weight(.semibold))
+            .font(zoom.font(.caption2).weight(.semibold))
             .lineLimit(1)
             .foregroundStyle(tint)
-            .padding(.horizontal, 6).padding(.vertical, 3)
-            .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+            .padding(.horizontal, zoom(6)).padding(.vertical, zoom(3))
+            .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: zoom(4)))
     }
 
     private var reviewAccessibilityValue: String {
@@ -782,21 +786,21 @@ private struct PullInboxRow: View {
 
     private var title: some View {
         Text(pull.title)
-            .font(.system(size: columns ? 15 : 14, weight: .semibold))
+            .font(.system(size: zoom(columns ? 15 : 14), weight: .semibold))
             .foregroundStyle(.primary).lineLimit(columns ? 2 : 3)
             .fixedSize(horizontal: false, vertical: true)
     }
 
     private var number: some View {
-        Text("#\(pull.number)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        Text("#\(pull.number)").font(zoom.font(.caption).monospacedDigit()).foregroundStyle(.secondary)
     }
 
     private var author: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: zoom(6)) {
             AuthorAvatar(name: pull.author, size: 22)
             Text(AuthorAvatar.displayName(for: pull.author)).lineLimit(1).truncationMode(.tail)
         }
-        .font(.system(size: 12, weight: .medium))
+        .font(.system(size: zoom(12), weight: .medium))
         .help(pull.author)
     }
 
@@ -806,7 +810,7 @@ private struct PullInboxRow: View {
 
     private var date: some View {
         Text(dateText)
-            .font(.system(size: 11, weight: .medium).monospacedDigit())
+            .font(.system(size: zoom(11), weight: .medium).monospacedDigit())
             .foregroundStyle(.secondary)
             .help(pull.date(for: order).map { order.dateHeading + " " + $0.formatted(date: .complete, time: .shortened) }
                   ?? order.dateHeading + " date unavailable")

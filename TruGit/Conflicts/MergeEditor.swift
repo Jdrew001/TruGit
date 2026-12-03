@@ -86,6 +86,7 @@ struct MergeDraft {
 
 struct MergeEditor: NSViewRepresentable {
     @Environment(\.appTheme) private var theme
+    @Environment(\.appZoomLevel) private var zoom
     let draft: MergeDraft
     let path: String
     let enabled: Bool
@@ -121,9 +122,8 @@ struct MergeEditor: NSViewRepresentable {
         view.isContinuousSpellCheckingEnabled = false
         view.isAutomaticLinkDetectionEnabled = false
         view.usesFindBar = true
-        view.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        view.applyZoom(zoom)
         view.textColor = .labelColor
-        view.textContainerInset = NSSize(width: 42, height: 6)
         view.setAccessibilityLabel("Merged result code editor")
         view.delegate = context.coordinator
         view.textStorage?.delegate = context.coordinator
@@ -132,13 +132,14 @@ struct MergeEditor: NSViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
-        proposal.replacingUnspecifiedDimensions(by: CGSize(width: 600, height: 200))
+        proposal.replacingUnspecifiedDimensions(by: CGSize(width: zoom(600), height: zoom(200)))
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let coordinator = context.coordinator
         coordinator.parent = self
         guard let view = coordinator.view else { return }
+        view.applyZoom(zoom)
         view.isEditable = enabled
         let background = NSColor(theme.workspace.history)
         if view.backgroundColor != background { view.backgroundColor = background }
@@ -150,7 +151,7 @@ struct MergeEditor: NSViewRepresentable {
             view.string = draft.string
             coordinator.undo.removeAllActions()
         }
-        (view as? NumberedCodeView)?.invalidateLines()
+        view.invalidateLines()
         coordinator.color(NSRange(location: 0, length: view.string.utf16.count))
         if let id = draft.focusedHunk {
             let region = draft.ranges[id]
@@ -163,7 +164,7 @@ struct MergeEditor: NSViewRepresentable {
         var parent: MergeEditor
         let syntax: CodeHighlighting
         let undo = UndoManager()
-        weak var view: NSTextView?
+        fileprivate weak var view: NumberedCodeView?
         var updating = false
         var revision: UUID?
         private var pendingHighlight: NSRange?
@@ -197,7 +198,7 @@ struct MergeEditor: NSViewRepresentable {
             draft.recordEdit(range: old, replacementLength: range.length, result: storage.string)
             parent = MergeEditor(draft: draft, path: parent.path, enabled: parent.enabled, edited: parent.edited)
             parent.edited(draft)
-            (view as? NumberedCodeView)?.invalidateLines()
+            view?.invalidateLines()
             // TextKit updates its temporary-attribute ranges after this callback.
             // Wait until the text view finishes the edit before changing them.
             let text = storage.string as NSString
@@ -240,6 +241,15 @@ struct MergeEditor: NSViewRepresentable {
 
 private final class NumberedCodeView: NSTextView {
     private var starts: [Int]?
+    private var zoom: AppZoom?
+
+    func applyZoom(_ zoom: AppZoom) {
+        guard self.zoom != zoom else { return }
+        self.zoom = zoom
+        font = .monospacedSystemFont(ofSize: zoom(12), weight: .regular)
+        textContainerInset = NSSize(width: zoom(42), height: zoom(6))
+        needsDisplay = true
+    }
 
     func invalidateLines() {
         starts = nil
@@ -248,7 +258,7 @@ private final class NumberedCodeView: NSTextView {
 
     override func drawBackground(in rect: NSRect) {
         super.drawBackground(in: rect)
-        guard let layout = layoutManager, let container = textContainer else { return }
+        guard let layout = layoutManager, let container = textContainer, let zoom else { return }
         let text = string as NSString
         if starts == nil {
             var offsets = [0]
@@ -263,7 +273,7 @@ private final class NumberedCodeView: NSTextView {
         let origin = textContainerOrigin
         let visible = visibleRect.offsetBy(dx: -origin.x, dy: -origin.y)
         let glyphs = layout.glyphRange(forBoundingRect: visible, in: container)
-        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular),
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: zoom(11), weight: .regular),
                                                          .foregroundColor: NSColor.secondaryLabelColor]
         let first = layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil).location
         var low = 0, high = starts.count
@@ -276,7 +286,7 @@ private final class NumberedCodeView: NSTextView {
             guard line < starts.count, layout.characterIndexForGlyph(at: range.location) == starts[line] else { return }
             let label = String(line + 1) as NSString
             let y = origin.y + rect.minY
-            label.draw(at: NSPoint(x: origin.x - label.size(withAttributes: attributes).width - 5, y: y),
+            label.draw(at: NSPoint(x: origin.x - label.size(withAttributes: attributes).width - zoom(5), y: y),
                        withAttributes: attributes)
             line += 1
         }

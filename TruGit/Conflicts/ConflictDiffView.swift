@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ConflictDiffView: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let request: DiffRequest
     let integration: GitIntegration
@@ -23,10 +24,10 @@ struct ConflictDiffView: View {
                 Button(action: close) { Image(systemName: "chevron.left") }
                     .accessibilityLabel("Back to changed files")
                 Label(request.path, systemImage: "doc")
-                    .font(.headline).lineLimit(1).truncationMode(.middle)
+                    .font(zoom.font(.headline)).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 if let document {
-                    Button("Save and Stage") {
+                    Button(zoomed: "Save and Stage") {
                         if let draft, draft.remaining == 0 {
                             if draft.hasManualEdits {
                                 save(document, .edited(Data(draft.string.utf8), side: fileChoice))
@@ -43,21 +44,21 @@ struct ConflictDiffView: View {
                     .disabled(busy || stale || !(draft.map { $0.remaining == 0 } ?? (fileChoice != nil)))
                 }
             }
-            .padding(12)
+            .padding(zoom(12))
             .background(theme.workspace.sidebar)
             if stale {
                 Text("The file changed on disk. Copy your edits before reopening it.")
-                    .foregroundStyle(.orange).padding(6)
+                    .foregroundStyle(.orange).padding(zoom(6))
             }
             if let failure, document != nil {
-                GitErrorDetails(title: "Couldn’t Refresh Conflict", message: failure).padding(8)
+                GitErrorDetails(title: "Couldn’t Refresh Conflict", message: failure).padding(zoom(8))
             }
             if let document {
                 if let text = document.text, !text.hunks.isEmpty {
                     conflictPanes(text)
                 } else {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Text("Choose the version to stage").font(.headline)
+                    VStack(alignment: .leading, spacing: zoom(12)) {
+                        Text("Choose the version to stage").font(zoom.font(.headline))
                         HStack {
                             fileOption(.left, label: document.left == nil ? "Left · Delete file" : "Left · \(leftTitle)")
                             fileOption(.right, label: document.right == nil ? "Right · Delete file" : "Right · \(rightTitle)")
@@ -66,7 +67,7 @@ struct ConflictDiffView: View {
                             .disabled(busy)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(14)
+                    .padding(zoom(14))
                     if draft != nil { editor }
                     WholeFileResult(document: document, choice: fileChoice, root: request.root,
                                     loadText: { draft = MergeDraft(file: $0) })
@@ -74,7 +75,7 @@ struct ConflictDiffView: View {
                 }
             } else if let failure {
                 GitErrorDetails(title: "Couldn’t read conflict", message: failure)
-                    .frame(maxWidth: 560).padding()
+                    .frame(maxWidth: zoom(560)).padding()
             } else {
                 ProgressView("Reading conflict…").padding()
             }
@@ -104,18 +105,18 @@ struct ConflictDiffView: View {
 
     private func conflictPanes(_ text: ConflictText) -> some View {
         GeometryReader { geometry in
-            let dividerHeight: CGFloat = 6
+            let dividerHeight = zoom(6)
             let height = max(0, geometry.size.height - dividerHeight)
-            let minimum = min(100, height / 2)
+            let minimum = min(zoom(100), height / 2)
             let topHeight = min(height - minimum, max(minimum, height * hunkPaneFraction))
             VStack(spacing: 0) {
                 WorkspaceScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
+                    LazyVStack(alignment: .leading, spacing: zoom(12)) {
                         ForEach(text.hunks) { hunk in
                             block(hunk) { choice in draft?.choose(choice, for: hunk) }
                         }
                     }
-                    .padding(12)
+                    .padding(zoom(12))
                 }
                 .frame(height: topHeight)
                 Divider()
@@ -144,13 +145,13 @@ struct ConflictDiffView: View {
         if let current = draft {
             VStack(spacing: 0) {
                 HStack {
-                    Label("Merged Result", systemImage: "pencil.line").font(.headline)
+                    Label("Merged Result", systemImage: "pencil.line").font(zoom.font(.headline))
                     Spacer()
                     Text(current.remaining == 0 ? "Ready to stage" : "\(current.remaining) unresolved")
                         .foregroundStyle(current.remaining == 0 ? Color.mint : Color.orange)
-                        .font(.caption.weight(.medium))
+                        .font(zoom.font(.caption).weight(.medium))
                 }
-                .padding(.horizontal, 12).padding(.vertical, 8)
+                .padding(.horizontal, zoom(12)).padding(.vertical, zoom(8))
                 .background(theme.workspace.panel)
                 MergeEditor(draft: current, path: request.path, enabled: !busy) { draft = $0 }
             }
@@ -165,17 +166,17 @@ struct ConflictDiffView: View {
 
     private func block(_ hunk: ConflictHunk, select: @escaping (ConflictChoice) -> Void) -> some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: zoom(8)) {
                 Image(systemName: draft?.choices[hunk.id] == nil ? "circle.dashed" : "checkmark.circle.fill")
                     .foregroundStyle(draft?.choices[hunk.id] == nil ? Color.orange : Color.mint)
-                Text("Conflict \(hunk.id + 1)").font(.callout.weight(.semibold))
-                Text("Line \(hunk.line)").font(.caption).foregroundStyle(.secondary)
+                Text("Conflict \(hunk.id + 1)").font(zoom.font(.callout).weight(.semibold))
+                Text("Line \(hunk.line)").font(zoom.font(.caption)).foregroundStyle(.secondary)
                 Spacer()
                 ForEach(ConflictChoice.allCases, id: \.self) { choice in
                     Button {
                         select(choice)
                     } label: {
-                        HStack(spacing: 3) {
+                        HStack(spacing: zoom(3)) {
                             if draft?.choices[hunk.id] == choice { Image(systemName: "checkmark") }
                             Text(choice.rawValue)
                         }
@@ -185,33 +186,33 @@ struct ConflictDiffView: View {
                     .controlSize(.small)
                 }
             }
-            .padding(8)
+            .padding(zoom(8))
             .background(theme.workspace.panel)
-            HStack(alignment: .top, spacing: 1) {
+            HStack(alignment: .top, spacing: zoom(1)) {
                 side("Left · \(leftTitle)", content: hunk.left, tint: theme.workspace.accent)
                 side("Right · \(rightTitle)", content: hunk.right, tint: .mint)
             }
         }
         .background(theme.workspace.sidebar)
-        .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(theme.workspace.divider))
+        .clipShape(RoundedRectangle(cornerRadius: zoom(6)))
+        .overlay(RoundedRectangle(cornerRadius: zoom(6)).strokeBorder(theme.workspace.divider))
     }
 
     private func side(_ title: String, content: Data, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.caption.weight(.semibold)).foregroundStyle(tint)
+        VStack(alignment: .leading, spacing: zoom(6)) {
+            Text(title).font(zoom.font(.caption).weight(.semibold)).foregroundStyle(tint)
             if content.isEmpty {
-                Text("No lines").font(.caption.italic()).foregroundStyle(.secondary)
+                Text("No lines").font(zoom.font(.caption).italic()).foregroundStyle(.secondary)
             } else {
                 let lines = String(decoding: content, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n")
                 let code = lines.hasSuffix("\n") ? String(lines.dropLast()) : lines
                 Text(CodeHighlighting(path: request.path).highlight(code))
-                    .font(.system(size: 12, design: .monospaced))
+                    .font(.system(size: zoom(12), design: .monospaced))
                     .textSelection(.enabled)
             }
         }
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-        .padding(9)
+        .padding(zoom(9))
     }
 }
 

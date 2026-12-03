@@ -16,6 +16,7 @@ enum AuthorBrand {
 }
 
 struct AuthorAvatar: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     @Environment(AvatarPreferences.self) private var avatars
     let name: String
@@ -54,13 +55,13 @@ struct AuthorAvatar: View {
         Group {
             if AuthorBrand.isDevin(name) {
                 Image(AuthorBrand.devinMark).renderingMode(.template).resizable().scaledToFit()
-                    .frame(width: size * 0.58, height: size * 0.58)
+                    .frame(width: zoom(size * 0.58), height: zoom(size * 0.58))
             } else {
                 Text(identity?.nameInitials ?? String(name.prefix(2)).uppercased())
-                    .font(.system(size: size * 0.36, weight: .bold, design: .rounded))
+                    .font(.system(size: zoom(size * 0.36), weight: .bold, design: .rounded))
             }
         }
-            .foregroundStyle(tint).frame(width: size, height: size)
+            .foregroundStyle(tint).frame(width: zoom(size), height: zoom(size))
             .background(tint.opacity(0.15), in: Circle())
             .overlay { Circle().strokeBorder(tint.opacity(0.25)) }
     }

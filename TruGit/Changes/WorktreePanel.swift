@@ -14,6 +14,7 @@ enum CommitButtonAction: String, CaseIterable {
 }
 
 struct WorktreePanel: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let repository: GitRepository
     let branchColor: Color
@@ -101,10 +102,10 @@ struct WorktreePanel: View {
 
     private var remoteSetup: some View {
         let location = remoteURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        return VStack(alignment: .leading, spacing: 12) {
-            Text("Choose a push destination").font(.headline)
+        return VStack(alignment: .leading, spacing: zoom(12)) {
+            Text("Choose a push destination").font(zoom.font(.headline))
             Text("This repository has no remote. TruGit will save this address as origin and push “" + repository.branch + "” there.")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(zoom.font(.callout)).foregroundStyle(.secondary)
             TextField("Repository URL or absolute path", text: $remoteURL)
                 .textFieldStyle(.roundedBorder)
             HStack {
@@ -119,7 +120,7 @@ struct WorktreePanel: View {
                 .disabled(!CommitPushDestination.validRemoteURL(location) || !canCommit || !canCombine)
             }
         }
-        .padding(20).frame(width: 420)
+        .padding(zoom(20)).frame(width: zoom(420))
     }
 
     private var commitActionButton: some View {
@@ -129,13 +130,13 @@ struct WorktreePanel: View {
         return HStack(spacing: 0) {
             Button(action: runSelectedAction) {
                 Text(title).fontWeight(.semibold)
-                    .frame(maxWidth: .infinity, minHeight: 26).contentShape(Rectangle())
+                    .frame(maxWidth: .infinity, minHeight: zoom(26)).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(!actionEnabled)
             .opacity(actionEnabled ? 1 : 0.55)
             .help(selectedAction == .commitAndPush ? combinedHelp : selectedAction == .push ? pushHelp : "Save staged changes locally")
-            Rectangle().fill(theme.workspace.commitButtonLabel.opacity(0.3)).frame(width: 1, height: 16)
+            Rectangle().fill(theme.workspace.commitButtonLabel.opacity(0.3)).frame(width: 1, height: zoom(16))
             Menu {
                 Picker("Default action", selection: $selectedAction) {
                     ForEach(CommitButtonAction.allCases, id: \.self) { action in
@@ -143,8 +144,8 @@ struct WorktreePanel: View {
                     }
                 }.pickerStyle(.inline)
             } label: {
-                Image(systemName: "chevron.down").font(.caption.weight(.bold))
-                    .frame(width: 30, height: 26).contentShape(Rectangle())
+                Image(systemName: "chevron.down").font(zoom.font(.caption).weight(.bold))
+                    .frame(width: zoom(30), height: zoom(26)).contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .accessibilityLabel("Choose commit action")
@@ -154,7 +155,7 @@ struct WorktreePanel: View {
         .foregroundStyle(theme.workspace.commitButtonLabel)
         .background {
             let accent = theme.workspace.commitButton
-            RoundedRectangle(cornerRadius: 5)
+            RoundedRectangle(cornerRadius: zoom(5))
                 .fill(accent.opacity(actionEnabled ? 0.85 : 0.45))
                 .shadow(color: accent.opacity(actionEnabled ? theme.neonGlowOpacity : 0), radius: 5)
         }
@@ -165,7 +166,7 @@ struct WorktreePanel: View {
         let unstaged = files.filter { $0.workingTree != nil }
         let staged = files.filter { $0.staged != nil && $0.staged != .conflict }
         VStack(spacing: 0) {
-            HStack(spacing: 7) {
+            HStack(spacing: zoom(7)) {
                 Button { discard = unstaged } label: { Image(systemName: "trash").foregroundStyle(.red) }
                     .accessibilityLabel("Discard unstaged changes").help("Discard unstaged changes")
                     .disabled(!available || unstaged.isEmpty)
@@ -173,33 +174,33 @@ struct WorktreePanel: View {
                 Text("\(files.count) file \(files.count == 1 ? "change" : "changes") on").fixedSize()
                 Text(repository.branch)
                     .lineLimit(1).truncationMode(.middle)
-                    .padding(.horizontal, 5).padding(.vertical, 2)
+                    .padding(.horizontal, zoom(5)).padding(.vertical, zoom(2))
                     .foregroundStyle(branchColor)
-                    .background(branchColor.opacity(0.16), in: RoundedRectangle(cornerRadius: 3))
+                    .background(branchColor.opacity(0.16), in: RoundedRectangle(cornerRadius: zoom(3)))
                     .help(repository.branch)
                 Spacer(minLength: 0)
             }
-            .font(.caption.weight(.medium)).padding(8)
+            .font(zoom.font(.caption).weight(.medium)).padding(zoom(8))
             Divider()
             HStack {
                 Button { descending.toggle() } label: {
                     Image(systemName: descending ? "arrow.up" : "arrow.down")
                     Text(descending ? "Z–A" : "A–Z")
                 }
-                .buttonStyle(.plain).font(.caption).help("Reverse file order")
-                Spacer(minLength: 2)
+                .buttonStyle(.plain).font(zoom.font(.caption)).help("Reverse file order")
+                Spacer(minLength: zoom(2))
                 Picker("File layout", selection: $tree) {
                     Label("Path", systemImage: "list.bullet").tag(false)
                     Label("Tree", systemImage: "list.bullet.indent").tag(true)
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize()
-                Spacer(minLength: 2)
+                Spacer(minLength: zoom(2))
             }
-            .padding(.horizontal, 10).padding(.vertical, 5)
+            .padding(.horizontal, zoom(10)).padding(.vertical, zoom(5))
             fileLists(unstaged: unstaged, staged: staged)
             Divider()
-            VStack(alignment: .leading, spacing: 6) {
-                Label("Commit", systemImage: "circle.dotted").font(.headline)
+            VStack(alignment: .leading, spacing: zoom(6)) {
+                Label("Commit", systemImage: "circle.dotted").font(zoom.font(.headline))
                 Toggle("Amend previous commit", isOn: Binding(get: { draft.amendment != nil }, set: { enabled in
                     draft.amendment = enabled ? previous : nil
                     draft.amendHead = enabled ? previousID : nil
@@ -213,18 +214,18 @@ struct WorktreePanel: View {
                     TextField("Commit summary", text: $draft.active.summary)
                         .textFieldStyle(.plain)
                     Text("\(72 - draft.active.summary.count)")
-                        .font(.caption.monospacedDigit())
+                        .font(zoom.font(.caption).monospacedDigit())
                         .foregroundStyle(draft.active.summary.count > 72 ? Color.orange : .secondary)
                         .help("Characters remaining in the suggested 72-character summary")
                 }
-                .padding(7).background(theme.workspace.history, in: RoundedRectangle(cornerRadius: 4))
+                .padding(zoom(7)).background(theme.workspace.history, in: RoundedRectangle(cornerRadius: zoom(4)))
                 TextField("Description", text: $draft.active.body, axis: .vertical)
                     .lineLimit(2...4).textFieldStyle(.plain)
-                    .padding(7).background(theme.workspace.history, in: RoundedRectangle(cornerRadius: 4))
+                    .padding(zoom(7)).background(theme.workspace.history, in: RoundedRectangle(cornerRadius: zoom(4)))
                 if selectedAction == .commitAndPush, branch?.pushUpstream == nil, canCombine, !remotes.isEmpty {
                     if let upstream = branch?.upstreamTarget, let publishRemote {
                         Text("Change upstream from " + upstream.displayName + " to " + publishRemote + "/" + repository.branch)
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(zoom.font(.caption)).foregroundStyle(.secondary)
                     }
                     Picker("Publish to", selection: Binding(get: { publishRemote }, set: { chosenRemote = $0 })) {
                         ForEach(remotes, id: \.self) { Text($0).tag(Optional($0)) }
@@ -232,14 +233,14 @@ struct WorktreePanel: View {
                 }
                 if selectedAction == .commitAndPush, canCombine, branch?.pushUpstream == nil, remotes.isEmpty {
                     Text("Choose a push destination when you continue.")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(zoom.font(.caption)).foregroundStyle(.secondary)
                 }
                 commitActionButton
             }
             .disabled(busy)
-            .font(.caption).padding(9)
+            .font(zoom.font(.caption)).padding(zoom(9))
         }
-        .sheet(isPresented: $showingRemoteSetup) { remoteSetup.zoomAppDialog() }
+        .sheet(isPresented: $showingRemoteSetup) { remoteSetup.appZoomTypography() }
         .controlSize(.small)
         .background(theme.workspace.sidebar)
         .confirmationDialog("Discard unstaged changes?", isPresented: Binding(
@@ -274,14 +275,13 @@ struct WorktreePanel: View {
             previousID = head
         }
     }
-    // Keep both lists in the zoomed SwiftUI coordinate space. VSplitView
-    // rehosts its children and offsets their mouse targets at non-default zoom.
+    // Store the split as a fraction so it follows changes in window size and zoom.
     private func fileLists(unstaged: [FileChange], staged: [FileChange]) -> some View {
         GeometryReader { geometry in
-            let canResize = !unstagedCollapsed && !stagedCollapsed
-            let dividerHeight: CGFloat = 6
+            let canResize = !unstagedCollapsed && !stagedCollapsed && !unstaged.isEmpty && !staged.isEmpty
+            let dividerHeight = zoom(6)
             let height = max(0, geometry.size.height - dividerHeight)
-            let minimum = min(46, height / 2)
+            let minimum = min(zoom(46), height / 2)
             let firstHeight = min(height - minimum, max(minimum, height * unstagedFraction))
             VStack(spacing: 0) {
                 FileSection(staged: false, files: unstaged, tree: tree, descending: descending,
@@ -309,7 +309,7 @@ struct WorktreePanel: View {
             }
             .coordinateSpace(name: "worktreeFileLists")
         }
-        .frame(minHeight: unstagedCollapsed && stagedCollapsed ? 56 : 80)
+        .frame(minHeight: zoom(unstagedCollapsed && stagedCollapsed ? 56 : 80))
     }
 
 }
@@ -373,6 +373,7 @@ struct FileHierarchy<Item: Identifiable> {
 }
 
 private struct FileSection: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let staged: Bool
     let files: [FileChange]
@@ -405,8 +406,9 @@ private struct FileSection: View {
     var body: some View {
         let hierarchy = FileHierarchy(files, path: \.path)
         let groups = hierarchy.folders
+        let showsList = !collapsed && !files.isEmpty
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
+            HStack(spacing: zoom(4)) {
                 Button { collapsed.toggle() } label: {
                     Image(systemName: collapsed ? "chevron.right" : "chevron.down")
                     Text("\(staged ? "Staged" : "Unstaged") Files (\(files.count))")
@@ -415,41 +417,41 @@ private struct FileSection: View {
                 Spacer(minLength: 0)
                 if !files.isEmpty {
                     if staged {
-                        Button("Unstage All") { changeIndex(nil) }.disabled(!available)
+                        Button(zoomed: "Unstage All") { changeIndex(nil) }.disabled(!available)
                     } else {
-                        Button("Stage All Changes") { changeIndex(nil) }
+                        Button(zoomed: "Stage All Changes") { changeIndex(nil) }
                             .keyboardShortcut("s", modifiers: [.command, .shift]).disabled(!available)
                     }
                 }
             }
-            .font(.caption.weight(.semibold)).padding(.horizontal, 8).frame(minHeight: 28)
+            .font(zoom.font(.caption).weight(.semibold)).padding(.horizontal, zoom(8)).frame(minHeight: zoom(28))
             .background(theme.workspace.panel)
             .contextMenu {
                 Button(staged ? "Unstage All" : "Stage All Changes") { changeIndex(nil) }
                     .disabled(!available || files.isEmpty)
                 Button(collapsed ? "Expand Section" : "Collapse Section") { collapsed.toggle() }
             }
-            if !collapsed {
+            if showsList {
                 WorkspaceScrollView {
-                    LazyVStack(alignment: .leading, spacing: 1) {
+                    LazyVStack(alignment: .leading, spacing: zoom(1)) {
                         if tree && !groups.isEmpty {
                             let allExpanded = Set(groups.keys).isSubset(of: expanded)
                             Button(allExpanded ? "Collapse All" : "Expand All") {
                                 expanded = allExpanded ? [] : Set(groups.keys)
                             }
-                            .buttonStyle(.plain).foregroundStyle(.secondary).padding(.vertical, 3)
+                            .buttonStyle(.plain).foregroundStyle(.secondary).padding(.vertical, zoom(3))
                         }
                         ForEach(hierarchy.rows(tree: tree, descending: descending, expanded: expanded)) { row in
                             fileRow(row)
-                                .padding(.leading, tree ? CGFloat(row.path.split(separator: "/").count - 1) * 10 : 0)
+                                .padding(.leading, tree ? zoom(CGFloat(row.path.split(separator: "/").count - 1) * 10) : 0)
                         }
-                    }.padding(.horizontal, 8).padding(.vertical, 4)
+                    }.padding(.horizontal, zoom(8)).padding(.vertical, zoom(4))
                 }
             }
         }
-        .font(.caption)
-        .frame(maxWidth: .infinity, minHeight: collapsed ? 28 : 46,
-               maxHeight: collapsed ? 28 : .infinity, alignment: .top)
+        .font(zoom.font(.caption))
+        .frame(maxWidth: .infinity, minHeight: zoom(showsList ? 46 : 28),
+               maxHeight: showsList ? .infinity : zoom(28), alignment: .top)
     }
 
     private func fileRow(_ row: FileHierarchy<FileChange>.Row) -> some View {
@@ -460,30 +462,30 @@ private struct FileSection: View {
                 } else if expanded.contains(row.path) { expanded.remove(row.path) }
                 else { expanded.insert(row.path) }
             } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: zoom(5)) {
                     Image(systemName: row.file != nil ? "doc" : expanded.contains(row.path) ? "chevron.down" : "chevron.right")
                     Text(tree ? String(row.path.split(separator: "/").last ?? "") : row.path)
                         .lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 2)
+                    Spacer(minLength: zoom(2))
                     if let file = row.file {
                         Text(status(file).rawValue).foregroundStyle(statusColor(status(file), using: theme))
                     } else {
                         let counts = Dictionary(grouping: row.files, by: status)
                         ForEach(counts.keys.sorted { $0.rawValue < $1.rawValue }, id: \.self) { state in
-                            HStack(spacing: 2) {
+                            HStack(spacing: zoom(2)) {
                                 Image(systemName: state.icon)
                                 Text("\(counts[state]?.count ?? 0)")
                             }.foregroundStyle(statusColor(state, using: theme)).help(state.rawValue)
                         }
                     }
                 }
-                .frame(minHeight: 22)
+                .frame(minHeight: zoom(22))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain).help(row.path)
             Button { changeIndex(row.files) } label: {
                 Image(systemName: staged ? "minus.circle" : "plus.circle")
-                    .frame(width: 22, height: 22)
+                    .frame(width: zoom(22), height: zoom(22))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain).foregroundStyle(staged ? Color.orange : .mint)

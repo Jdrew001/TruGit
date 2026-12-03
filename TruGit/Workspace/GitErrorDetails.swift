@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct GitErrorDetails: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let title: String
     let message: String
@@ -27,13 +28,13 @@ struct GitErrorDetails: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
+        VStack(alignment: .leading, spacing: zoom(6)) {
+            HStack(alignment: .firstTextBaseline, spacing: zoom(7)) {
                 Image(systemName: "exclamationmark.circle.fill").foregroundStyle(accent)
                     .accessibilityHidden(true)
-                Text(title).font(.subheadline.weight(.semibold))
+                Text(title).font(zoom.font(.subheadline).weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 4)
+                Spacer(minLength: zoom(4))
                 if let retry {
                     Button(action: retry) {
                         Label(retrying ? "Retrying…" : "Retry", systemImage: "arrow.clockwise")
@@ -59,26 +60,26 @@ struct GitErrorDetails: View {
             .buttonStyle(.borderless)
             .tint(.secondary)
             Text(verbatim: summary)
-                .font(.callout)
+                .font(zoom.font(.callout))
                 .lineLimit(3)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button {
                 expanded.toggle()
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: zoom(4)) {
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
+                        .font(.system(size: zoom(9), weight: .semibold))
                     Text(expanded ? "Hide details" : "Show details")
                 }
             }
             .buttonStyle(.plain)
-            .font(.caption.weight(.medium))
+            .font(zoom.font(.caption).weight(.medium))
             .foregroundStyle(theme.workspace.accent)
             if expanded {
                 WorkspaceScrollView {
                     Text(verbatim: message)
-                        .font(.system(.caption, design: .monospaced))
+                        .font(zoom.font(.caption, design: .monospaced))
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -86,14 +87,14 @@ struct GitErrorDetails: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(height: min(ceil(outputHeight), 144))
-                .padding(8)
-                .background(theme.workspace.history, in: RoundedRectangle(cornerRadius: 4))
+                .padding(zoom(8))
+                .background(theme.workspace.history, in: RoundedRectangle(cornerRadius: zoom(4)))
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .background(theme.workspace.panel, in: RoundedRectangle(cornerRadius: 6))
-        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(theme.workspace.divider) }
+        .padding(.horizontal, zoom(12))
+        .padding(.vertical, zoom(9))
+        .background(theme.workspace.panel, in: RoundedRectangle(cornerRadius: zoom(6)))
+        .overlay { RoundedRectangle(cornerRadius: zoom(6)).strokeBorder(theme.workspace.divider) }
         .onChange(of: message) { expanded = false; copied = false }
         .task(id: copied) {
             guard copied else { return }

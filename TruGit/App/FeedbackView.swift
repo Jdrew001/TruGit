@@ -46,6 +46,7 @@ enum FeedbackKind: String, CaseIterable, Identifiable {
 }
 
 struct FeedbackView: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     @Environment(GitHubAccount.self) private var account
     @Environment(\.dismiss) private var dismiss
@@ -58,8 +59,8 @@ struct FeedbackView: View {
     @State private var submissionError: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(kind.title).font(.title2.bold())
+        VStack(alignment: .leading, spacing: zoom(14)) {
+            Text(kind.title).font(zoom.font(.title2).bold())
             if let issueNumber {
                 confirmation(issueNumber)
             } else {
@@ -78,8 +79,8 @@ struct FeedbackView: View {
                 footer
             }
         }
-        .padding(22)
-        .frame(width: 490)
+        .padding(zoom(22))
+        .frame(width: zoom(490))
         .tint(theme.pull.mint)
         .background(theme.pull.canvas)
         .interactiveDismissDisabled(submitting)
@@ -87,16 +88,16 @@ struct FeedbackView: View {
     }
 
     private var form: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: zoom(8)) {
             TextField("Title", text: $title)
-            Text("Details").font(.callout.weight(.medium))
-            Text(kind.prompt).font(.caption).foregroundStyle(.secondary)
+            Text("Details").font(zoom.font(.callout).weight(.medium))
+            Text(kind.prompt).font(zoom.font(.caption)).foregroundStyle(.secondary)
             TextEditor(text: $details)
-                .frame(height: 110)
-                .padding(4)
+                .frame(height: zoom(110))
+                .padding(zoom(4))
                 .pullCard()
                 .accessibilityLabel("Details")
-            Text(AppVersion.display).font(.caption).foregroundStyle(.secondary)
+            Text(AppVersion.display).font(zoom.font(.caption)).foregroundStyle(.secondary)
             if let submissionError {
                 Text(submissionError).foregroundStyle(theme.pull.amber).textSelection(.enabled)
             }
@@ -105,13 +106,13 @@ struct FeedbackView: View {
     }
 
     private var footer: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: zoom(12)) {
             Link("Open GitHub Form", destination: kind.browserURL)
             Spacer()
             if submitting { ProgressView().controlSize(.small) }
-            Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+            Button(zoomed: "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
             if let client = account.client {
-                Button("Submit Issue") {
+                Button(zoomed: "Submit Issue") {
                     let issueTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
                     let body = kind.issueBody(details.trimmingCharacters(in: .whitespacesAndNewlines))
                     submitting = true
@@ -126,12 +127,12 @@ struct FeedbackView: View {
     }
 
     private func confirmation(_ number: Int) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: zoom(14)) {
             Text("Created TruGit issue #\(number).")
             HStack {
                 Link("View Issue", destination: FeedbackKind.repositoryURL.appending(path: "issues/\(number)"))
                 Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button(zoomed: "Done") { dismiss() }.keyboardShortcut(.defaultAction)
             }
         }
     }

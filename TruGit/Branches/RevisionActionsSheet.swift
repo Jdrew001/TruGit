@@ -26,17 +26,19 @@ struct RevisionReview: Identifiable {
 }
 
 struct WorktreeLocation: View {
+    @Environment(\.appZoomLevel) private var zoom
     let owner: GitWorktree
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Label("Worktree for “" + owner.branch + "”", systemImage: "folder").font(.callout.weight(.medium))
-            Text(owner.id.path).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+        VStack(alignment: .leading, spacing: zoom(3)) {
+            Label("Worktree for “" + owner.branch + "”", systemImage: "folder").font(zoom.font(.callout).weight(.medium))
+            Text(owner.id.path).font(zoom.font(.caption).monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
         }
     }
 }
 
 struct PublishBranchSheet: View {
+    @Environment(\.appZoomLevel) private var zoom
     let branch: RepositoryReference
     let remotes: [String]
     let publish: (String, String?) -> Void
@@ -55,8 +57,8 @@ struct PublishBranchSheet: View {
 
     var body: some View {
         let address = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Publish “" + branch.name + "”").font(.title3.bold())
+        VStack(alignment: .leading, spacing: zoom(12)) {
+            Text("Publish “" + branch.name + "”").font(zoom.font(.title3).bold())
             if remotes.isEmpty {
                 Text("Enter the remote repository address. TruGit will save it as origin.")
                 TextField("Repository URL or absolute path", text: $url).textFieldStyle(.roundedBorder)
@@ -66,25 +68,26 @@ struct PublishBranchSheet: View {
                 }.accessibilityLabel("Remote")
             }
             if let upstream = branch.upstreamTarget {
-                Text("Currently tracks " + upstream.displayName + ".").font(.callout)
+                Text("Currently tracks " + upstream.displayName + ".").font(zoom.font(.callout))
             }
             Text("Future pushes will use " + chosenRemote + "/" + branch.name + ".")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(zoom.font(.callout)).foregroundStyle(.secondary)
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Publish Branch") {
+                Button(zoomed: "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(zoomed: "Publish Branch") {
                     publish(chosenRemote, remotes.isEmpty ? address : nil)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(remotes.isEmpty ? !CommitPushDestination.validRemoteURL(address) : !remotes.contains(chosenRemote))
             }
-        }.padding(20).frame(width: 420)
+        }.padding(zoom(20)).frame(width: zoom(420))
     }
 }
 
 struct RevisionActionsSheet: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let review: RevisionReview
     let root: URL
@@ -134,9 +137,9 @@ struct RevisionActionsSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: zoom(14)) {
             HStack {
-                Text("Branch Actions").font(.title3.bold())
+                Text("Branch Actions").font(zoom.font(.title3).bold())
                 Spacer()
                 Menu("More actions") {
                     ForEach(choices.filter(\.namesRef)) { choice in
@@ -147,27 +150,27 @@ struct RevisionActionsSheet: View {
                     }
                 }.fixedSize()
             }
-            HStack(spacing: 8) {
+            HStack(spacing: zoom(8)) {
                 endpoint(review.source, caption: operation == .merge ? "Merge from" : review.changesDraggedBranch(for: operation) ? "Branch" : "Source")
                 if !operation.namesRef && operation != .checkout {
                     Image(systemName: "arrow.right").foregroundStyle(.secondary)
                     Button { filter = ""; choosingTarget = true } label: {
                         HStack {
                             endpoint(target, caption: operation == .merge ? "Into branch" : review.changesDraggedBranch(for: operation) ? "Commit" : "Target")
-                            Image(systemName: "chevron.up.chevron.down").font(.caption2)
+                            Image(systemName: "chevron.up.chevron.down").font(zoom.font(.caption2))
                         }
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Choose target, " + target.name)
-                    .popover(isPresented: $choosingTarget) { targetBrowser.zoomAppDialog() }
+                    .popover(isPresented: $choosingTarget) { targetBrowser.appZoomTypography() }
                 }
             }
-            .padding(10).background(theme.workspace.history, in: RoundedRectangle(cornerRadius: 6))
+            .padding(zoom(10)).background(theme.workspace.history, in: RoundedRectangle(cornerRadius: zoom(6)))
             if let sourceCommit {
-                Label(sourceCommit.subject, systemImage: "circle.circle").font(.callout).lineLimit(2).foregroundStyle(.secondary)
+                Label(sourceCommit.subject, systemImage: "circle.circle").font(zoom.font(.callout)).lineLimit(2).foregroundStyle(.secondary)
             }
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: zoom(6)) {
                 ForEach(choices.filter { !$0.namesRef }) { choice in
                     Button { operation = choice } label: {
                         HStack {
@@ -175,13 +178,13 @@ struct RevisionActionsSheet: View {
                             Spacer()
                             if operation == choice { Image(systemName: "checkmark") }
                         }
-                        .padding(8).contentShape(Rectangle())
-                        .background(operation == choice ? theme.workspace.selection : theme.workspace.panel, in: RoundedRectangle(cornerRadius: 5))
+                        .padding(zoom(8)).contentShape(Rectangle())
+                        .background(operation == choice ? theme.workspace.selection : theme.workspace.panel, in: RoundedRectangle(cornerRadius: zoom(5)))
                     }.buttonStyle(.plain).accessibilityAddTraits(operation == choice ? .isSelected : [])
                 }
             }
             if choices.contains(operation) {
-                Text(operation == .checkout && destinationWorktree != nil ? "Switch this tab to the worktree where the branch is checked out." : operation.explanation(points.revision, points.branch)).font(.callout)
+                Text(operation == .checkout && destinationWorktree != nil ? "Switch this tab to the worktree where the branch is checked out." : operation.explanation(points.revision, points.branch)).font(zoom.font(.callout))
                     .foregroundStyle(operation == .forcePush ? Color.orange : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
@@ -192,7 +195,7 @@ struct RevisionActionsSheet: View {
             } else if operation != .checkout,
                       let checkout = operation.checkoutBranch(source: points.revision, target: points.branch), checkout.name != current {
                 Text("TruGit will switch this worktree to “" + checkout.name + "” first.")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(zoom.font(.callout)).foregroundStyle(.secondary)
             }
             if operation.usesMainline, let parents, parents.count > 1 {
                 Picker("Mainline parent", selection: $parentIndex) {
@@ -218,7 +221,7 @@ struct RevisionActionsSheet: View {
                 Picker("Reset mode", selection: $resetMode) {
                     ForEach(BranchResetMode.allCases) { Text($0.rawValue.capitalized).tag($0) }
                 }.pickerStyle(.segmented)
-                Text(resetMode.detail).font(.callout).foregroundStyle(resetMode == .hard ? Color.orange : .secondary)
+                Text(resetMode.detail).font(zoom.font(.callout)).foregroundStyle(resetMode == .hard ? Color.orange : .secondary)
                 if resetMode == .hard {
                     Toggle("Discard changes on “" + points.branch.name + "”", isOn: $discardConfirmed).toggleStyle(.checkbox)
                 }
@@ -234,8 +237,8 @@ struct RevisionActionsSheet: View {
                     }
                 }
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(operation.rawValue) {
+                Button(zoomed: "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(zoomed: operation.rawValue) {
                     let request = RevisionAction(operation: operation, source: points.revision, target: points.branch,
                                                  mainline: operation.usesMainline && (parents?.count ?? 0) > 1 ? parentIndex : nil, reviewedWorktree: destinationWorktree?.id, resetMode: resetMode, name: refName, tagMessage: tagMessage, remoteName: remoteName)
                     dismiss()
@@ -247,7 +250,7 @@ struct RevisionActionsSheet: View {
                 .disabled((operation == .publish && remoteName.isEmpty) || (operation.namesRef && refName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) || !choices.contains(operation) || (operation.usesMainline && parents == nil) || (operation == .reset && resetMode == .hard && !discardConfirmed))
             }
         }
-        .padding(20).frame(width: 490)
+        .padding(zoom(20)).frame(width: zoom(490))
         .onChange(of: destinationWorktree?.id) { discardConfirmed = false }
         .onChange(of: resetMode) { discardConfirmed = false }
         .onChange(of: operation) { discardConfirmed = false }
@@ -271,29 +274,29 @@ struct RevisionActionsSheet: View {
     }
 
     private func endpoint(_ point: RevisionPoint, caption: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(caption + " · " + point.shortID).font(.caption.monospaced()).foregroundStyle(.secondary)
-            Label(point.name, systemImage: point.icon).font(.callout.weight(.semibold))
+        VStack(alignment: .leading, spacing: zoom(3)) {
+            Text(caption + " · " + point.shortID).font(zoom.font(.caption).monospaced()).foregroundStyle(.secondary)
+            Label(point.name, systemImage: point.icon).font(zoom.font(.callout).weight(.semibold))
                 .lineLimit(2).truncationMode(.middle)
         }.frame(maxWidth: .infinity, alignment: .leading).help(point.name)
     }
 
     private var targetBrowser: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: zoom(8)) {
             TextField("Filter branches and tags", text: $filter)
             WorkspaceScrollView {
-                LazyVStack(alignment: .leading, spacing: 2) {
+                LazyVStack(alignment: .leading, spacing: zoom(2)) {
                     ForEach(review.targets.filter { point in
                         let needsLocal = operation.isResetOrRevert && !review.changesDraggedBranch(for: operation)
                         return (!needsLocal || point.isLocal) && (filter.isEmpty || point.name.localizedCaseInsensitiveContains(filter))
                     }) { point in
                         Button { target = point; choosingTarget = false } label: {
                             Label(point.name, systemImage: point.icon)
-                                .frame(maxWidth: .infinity, alignment: .leading).padding(4).contentShape(Rectangle())
+                                .frame(maxWidth: .infinity, alignment: .leading).padding(zoom(4)).contentShape(Rectangle())
                         }.buttonStyle(.plain)
                     }
                 }
             }
-        }.padding(10).frame(width: 300, height: 250)
+        }.padding(zoom(10)).frame(width: zoom(300), height: zoom(250))
     }
 }

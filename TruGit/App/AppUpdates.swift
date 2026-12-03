@@ -186,41 +186,43 @@ private final class ReleaseRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 struct UpdateSettings: View {
+    @Environment(\.appZoomLevel) private var zoom
     @EnvironmentObject private var updates: AppUpdates
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Updates").font(.title2.bold())
+        VStack(alignment: .leading, spacing: zoom(16)) {
+            Text("Updates").font(zoom.font(.title2).bold())
             Text(AppVersion.display).foregroundStyle(.secondary)
             if updates.configured {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: zoom(12)) {
                     Toggle("Check for updates while TruGit is open", isOn: Binding(get: { updates.checksAutomatically }, set: updates.setChecks))
                     Toggle("Download and install updates automatically", isOn: Binding(get: { updates.installsAutomatically }, set: updates.setInstalls))
                         .disabled(!updates.checksAutomatically)
-                }.toggleStyle(.checkbox).padding(14).pullCard()
-                HStack(spacing: 12) {
-                    Button("Check for Updates…", action: updates.check).disabled(!updates.canCheck)
+                }.toggleStyle(.checkbox).padding(zoom(14)).pullCard()
+                HStack(spacing: zoom(12)) {
+                    Button(zoomed: "Check for Updates…", action: updates.check).disabled(!updates.canCheck)
                     if updates.status != .idle {
-                        Text(updates.status.title).font(.callout).foregroundStyle(.secondary)
+                        Text(updates.status.title).font(zoom.font(.callout)).foregroundStyle(.secondary)
                     }
                 }
             } else {
                 Text("This is a development build. Automatic updates are available in signed distribution builds.")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(zoom.font(.callout)).foregroundStyle(.secondary)
             }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(22)
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(zoom(22))
     }
 }
 
 
 struct AppStatusBar: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     @EnvironmentObject private var updates: AppUpdates
     let fetchStatus: RepositoryFetchStatus?
     let openFeedback: (FeedbackKind) -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: zoom(12)) {
             Menu {
                 ForEach(FeedbackKind.allCases) { kind in
                     Button(kind.title + "…") { openFeedback(kind) }
@@ -240,9 +242,9 @@ struct AppStatusBar: View {
                 updateStatus
             }
         }
-        .font(.caption)
-        .padding(.horizontal, 12)
-        .frame(height: 26)
+        .font(zoom.font(.caption))
+        .padding(.horizontal, zoom(12))
+        .frame(height: zoom(26))
         .background(theme.workspace.sidebar)
         .overlay(alignment: .top) { theme.workspace.divider.frame(height: 1) }
     }

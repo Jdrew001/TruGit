@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct NewPullRequestView: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let api: GitHubAPI
     let repo: GitHubRepository
@@ -27,59 +28,59 @@ struct NewPullRequestView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(repo.id).font(.caption.monospaced()).foregroundStyle(theme.pull.mint)
-                Text("Open a pull request").font(.system(size: 24, weight: .semibold))
-            }.padding(20)
+            VStack(alignment: .leading, spacing: zoom(5)) {
+                Text(repo.id).font(zoom.font(.caption).monospaced()).foregroundStyle(theme.pull.mint)
+                Text("Open a pull request").font(.system(size: zoom(24), weight: .semibold))
+            }.padding(zoom(20))
             Divider()
-            VStack(alignment: .leading, spacing: 15) {
+            VStack(alignment: .leading, spacing: zoom(15)) {
                 if repos.count > 1 {
                     Picker("Source repository", selection: $source) { ForEach(repos) { Text($0.id).tag($0) } }
                 }
-                HStack(spacing: 10) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        Label("Merge from", systemImage: "arrow.triangle.branch").font(.caption).foregroundStyle(theme.pull.blue)
+                HStack(spacing: zoom(10)) {
+                    VStack(alignment: .leading, spacing: zoom(5)) {
+                        Label("Merge from", systemImage: "arrow.triangle.branch").font(zoom.font(.caption)).foregroundStyle(theme.pull.blue)
                         Picker("Compare branch", selection: $head) {
                             Text("Choose branch").tag("")
                             ForEach(heads, id: \.self) { Text($0) }
                         }.labelsHidden()
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "arrow.right").foregroundStyle(.secondary)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Label("Into branch", systemImage: "arrow.triangle.merge").font(.caption).foregroundStyle(theme.pull.mint)
+                    VStack(alignment: .leading, spacing: zoom(5)) {
+                        Label("Into branch", systemImage: "arrow.triangle.merge").font(zoom.font(.caption)).foregroundStyle(theme.pull.mint)
                         Picker("Base branch", selection: $base) { ForEach(bases, id: \.self) { Text($0) } }.labelsHidden()
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                }.padding(12).pullCard().disabled(loading)
+                }.padding(zoom(12)).pullCard().disabled(loading)
                 if loading { ProgressView("Loading published branches…").controlSize(.small) }
                 else if !heads.contains(localBranch) {
-                    Text("Push your local branch to use it as the compare branch.").font(.caption).foregroundStyle(.secondary)
+                    Text("Push your local branch to use it as the compare branch.").font(zoom.font(.caption)).foregroundStyle(.secondary)
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Title").font(.callout.weight(.semibold))
-                    TextField("PR title", text: $title).textFieldStyle(.plain).padding(10).pullCard()
+                VStack(alignment: .leading, spacing: zoom(6)) {
+                    Text("Title").font(zoom.font(.callout).weight(.semibold))
+                    TextField("PR title", text: $title).textFieldStyle(.plain).padding(zoom(10)).pullCard()
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Description").font(.callout.weight(.semibold))
+                VStack(alignment: .leading, spacing: zoom(6)) {
+                    Text("Description").font(zoom.font(.callout).weight(.semibold))
                     TextField("Describe your changes…", text: $message, axis: .vertical)
-                        .lineLimit(4...8).textFieldStyle(.plain).padding(10).pullCard()
+                        .lineLimit(4...8).textFieldStyle(.plain).padding(zoom(10)).pullCard()
                 }
                 if let error {
-                    Text(error).font(.callout).foregroundStyle(theme.pull.amber).textSelection(.enabled)
+                    Text(error).font(zoom.font(.callout)).foregroundStyle(theme.pull.amber).textSelection(.enabled)
                     if heads.isEmpty || bases.isEmpty { Button("Reload branches") { attempt += 1 } }
                 }
-            }.padding(20)
+            }.padding(zoom(20))
             Divider()
             HStack {
                 Spacer()
                 if busy { ProgressView("Creating pull request…").controlSize(.small) }
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(zoomed: "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Create pull request") { Task { await submit() } }
                     .buttonStyle(PullPrimaryButton())
                     .disabled(loading || !heads.contains(head) || !bases.contains(base) ||
                               (repo == source && head == base) || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }.padding(14).background(theme.pull.rail)
+            }.padding(zoom(14)).background(theme.pull.rail)
         }
-        .frame(width: 480).background(theme.pull.canvas).preferredColorScheme(.dark)
+        .frame(width: zoom(480)).background(theme.pull.canvas).preferredColorScheme(.dark)
         .disabled(busy).interactiveDismissDisabled(busy)
         .task(id: BranchQuery(repo: source, attempt: attempt)) {
             loading = true; error = nil; heads = []; bases = []

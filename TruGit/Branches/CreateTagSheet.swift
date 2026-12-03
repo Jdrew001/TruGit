@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct CreateTagSheet: View {
+    @Environment(\.appZoomLevel) private var zoom
     let point: RevisionPoint
     let tags: Set<String>
     let remotes: [String]
@@ -15,25 +16,25 @@ struct CreateTagSheet: View {
     private var tagName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Label("Create Tag", systemImage: "tag").font(.title2.weight(.semibold))
+        VStack(alignment: .leading, spacing: zoom(16)) {
+            Label("Create Tag", systemImage: "tag").font(zoom.font(.title2).weight(.semibold))
             HStack {
                 Text("Commit").foregroundStyle(.secondary)
                 Text(point.shortID).monospaced()
                 if point.reference != nil { Text(point.name).lineLimit(1).truncationMode(.middle) }
             }
-            .font(.callout)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Tag name").font(.headline)
+            .font(zoom.font(.callout))
+            VStack(alignment: .leading, spacing: zoom(6)) {
+                Text("Tag name").font(zoom.font(.headline))
                 TextField("e.g. v1.0.0", text: $name).focused($editingName)
                 if tags.contains(tagName) {
-                    Text("This tag already exists in this repository.").font(.caption).foregroundStyle(.orange)
+                    Text("This tag already exists in this repository.").font(zoom.font(.caption)).foregroundStyle(.orange)
                 } else if let next = Self.nextPatch(after: tags), name.isEmpty {
-                    Button("Use " + next) { name = next }.buttonStyle(.link).font(.caption)
+                    Button("Use " + next) { name = next }.buttonStyle(.link).font(zoom.font(.caption))
                 }
             }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Annotation").font(.headline)
+            VStack(alignment: .leading, spacing: zoom(6)) {
+                Text("Annotation").font(zoom.font(.headline))
                 TextField("Optional tag message", text: $message, axis: .vertical).lineLimit(2...4)
             }
             if !remotes.isEmpty {
@@ -45,8 +46,8 @@ struct CreateTagSheet: View {
             Divider()
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(remote.isEmpty ? "Create Tag" : "Create and Push Tag") {
+                Button(zoomed: "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(zoomed: remote.isEmpty ? "Create Tag" : "Create and Push Tag") {
                     let action = RevisionAction(operation: .tag, source: point, target: point, mainline: nil,
                                                 name: tagName, tagMessage: message, pushTagTo: remote.isEmpty ? nil : remote)
                     dismiss()
@@ -56,7 +57,7 @@ struct CreateTagSheet: View {
                 .disabled(tagName.isEmpty || tags.contains(tagName))
             }
         }
-        .padding(22).frame(width: 400)
+        .padding(zoom(22)).frame(width: zoom(400))
         .onAppear { editingName = true }
     }
 

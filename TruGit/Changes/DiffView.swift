@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct DiffView: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let selection: DiffSelection
     let snapshotID: UUID
@@ -24,7 +25,7 @@ struct DiffView: View {
                                        systemImage: "doc")
             } else if let error {
                 GitErrorDetails(title: "Couldn’t read diff", message: error)
-                    .frame(maxWidth: 560).padding()
+                    .frame(maxWidth: zoom(560)).padding()
             } else {
                 ProgressView("Reading diff…")
             }
@@ -47,12 +48,12 @@ struct DiffView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: zoom(12)) {
             Button(action: close) {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: zoom(12), weight: .semibold))
                     .foregroundStyle(theme.workspace.accent)
-                    .frame(width: 25, height: 24)
+                    .frame(width: zoom(25), height: zoom(24))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -61,7 +62,7 @@ struct DiffView: View {
 
             let path = formatPath(request.path, original: request.originalPath)
             Label(path, systemImage: "doc")
-                .font(.headline)
+                .font(zoom.font(.headline))
                 .lineLimit(1)
                 .truncationMode(.middle)
                 .help(path)
@@ -78,7 +79,7 @@ struct DiffView: View {
                 .controlSize(.small)
             }
         }
-        .padding(14)
+        .padding(zoom(14))
         .background(theme.workspace.sidebar)
         .overlay(alignment: .bottom) {
             theme.workspace.divider.frame(height: 1)
@@ -87,6 +88,7 @@ struct DiffView: View {
 }
 
 private struct DiffColumns: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let diff: GitDiff
     let labels: (before: String, after: String)
@@ -102,7 +104,7 @@ private struct DiffColumns: View {
                         theme.workspace.divider.frame(width: 1)
                         columnTitle(labels.after, width: width)
                     }
-                    .frame(height: 30)
+                    .frame(height: zoom(30))
                     theme.workspace.divider.frame(height: 1)
                     WorkspaceScrollView {
                         LazyVStack(spacing: 0) {
@@ -118,9 +120,9 @@ private struct DiffColumns: View {
 
     private func columnTitle(_ title: String, width: CGFloat) -> some View {
         Text(title)
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 10)
-            .frame(width: width, height: 30, alignment: .leading)
+            .font(zoom.font(.caption).weight(.semibold))
+            .padding(.horizontal, zoom(10))
+            .frame(width: width, height: zoom(30), alignment: .leading)
             .background(theme.workspace.panel)
     }
 
@@ -129,16 +131,16 @@ private struct DiffColumns: View {
         switch row.content {
         case .hunk(let title):
             Text(title)
-                .font(.caption.monospaced())
+                .font(zoom.font(.caption).monospaced())
                 .foregroundStyle(theme.workspace.accent)
                 .lineLimit(1)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
+                .padding(.horizontal, zoom(9))
+                .padding(.vertical, zoom(4))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(theme.workspace.panel)
 
         case .lines(let before, let after):
-            HStack(alignment: .top, spacing: 1) {
+            HStack(alignment: .top, spacing: zoom(1)) {
                 DiffCodeLine(line: before, syntax: syntax)
                     .frame(width: width)
                 DiffCodeLine(line: after, syntax: syntax)
@@ -153,24 +155,25 @@ private struct DiffColumns: View {
 }
 
 private struct DiffCodeLine: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let line: GitDiff.Line?
     let syntax: CodeHighlighting
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: zoom(8)) {
             Text(line.map { String($0.number) } ?? "")
                 .foregroundStyle(.secondary)
-                .frame(width: 34, alignment: .trailing)
+                .frame(width: zoom(34), alignment: .trailing)
                 .accessibilityHidden(true)
             Text(syntax.highlight(line?.text.replacingOccurrences(of: "\t", with: "    ") ?? ""))
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
         }
-        .font(.system(size: 11, design: .monospaced))
-        .padding(.vertical, 2)
-        .padding(.trailing, 8)
-        .frame(minHeight: 18, alignment: .topLeading)
+        .font(.system(size: zoom(11), design: .monospaced))
+        .padding(.vertical, zoom(2))
+        .padding(.trailing, zoom(8))
+        .frame(minHeight: zoom(18), alignment: .topLeading)
         .background(rowColor)
     }
 

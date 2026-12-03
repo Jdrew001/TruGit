@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct PullDetailView: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     private static let threadsPerPage = 25
 
@@ -38,10 +39,10 @@ struct PullDetailView: View {
             }
             if let error {
                 HStack {
-                    Text(error).font(.callout).foregroundStyle(.orange).textSelection(.enabled)
+                    Text(error).font(zoom.font(.callout)).foregroundStyle(.orange).textSelection(.enabled)
                     Spacer()
                     Button("Reload") { revision += 1 }
-                }.padding(8)
+                }.padding(zoom(8))
             }
             if loading && pull == nil {
                 ProgressView("Loading pull request…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -59,37 +60,37 @@ struct PullDetailView: View {
             }
             if !showFiles && pull != nil {
                 Divider()
-                HStack(alignment: .bottom, spacing: 10) {
+                HStack(alignment: .bottom, spacing: zoom(10)) {
                     AuthorAvatar(name: login)
-                    VStack(alignment: .leading, spacing: 5) {
+                    VStack(alignment: .leading, spacing: zoom(5)) {
                         if let commentError {
-                            Text(commentError).font(.caption).foregroundStyle(theme.pull.amber).textSelection(.enabled)
+                            Text(commentError).font(zoom.font(.caption)).foregroundStyle(theme.pull.amber).textSelection(.enabled)
                         }
                         if let replyTo {
                             HStack {
-                                Text("Reply to " + (replyTo.user?.login ?? "thread") + " · " + (replyTo.path ?? "")).font(.caption)
+                                Text("Reply to " + (replyTo.user?.login ?? "thread") + " · " + (replyTo.path ?? "")).font(zoom.font(.caption))
                                 Spacer()
                                 Button("Cancel reply") { self.replyTo = nil }.buttonStyle(.link)
                             }
                         }
                         TextField(replyTo == nil ? "Write a comment…" : "Write a reply…", text: $message, axis: .vertical)
-                            .lineLimit(1...5).textFieldStyle(.plain).padding(9)
-                            .background(theme.pull.inset, in: RoundedRectangle(cornerRadius: 6))
-                            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(theme.pull.stroke).allowsHitTesting(false) }
+                            .lineLimit(1...5).textFieldStyle(.plain).padding(zoom(9))
+                            .background(theme.pull.inset, in: RoundedRectangle(cornerRadius: zoom(6)))
+                            .overlay { RoundedRectangle(cornerRadius: zoom(6)).strokeBorder(theme.pull.stroke).allowsHitTesting(false) }
                     }
                     Button(replyTo == nil ? "Comment" : "Send reply") { Task { await postComment() } }
                         .buttonStyle(PullPrimaryButton())
                         .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     if sending { ProgressView().controlSize(.small).accessibilityLabel("Posting comment") }
-                }.padding(12).background(theme.pull.rail).disabled(sending)
+                }.padding(zoom(12)).background(theme.pull.rail).disabled(sending)
 
             }
         }
-        .frame(minWidth: 230, maxWidth: .infinity, maxHeight: .infinity)
+        .frame(minWidth: zoom(230), maxWidth: .infinity, maxHeight: .infinity)
         .task(id: request) { await load(request) }
         .sheet(item: $reviewTarget) { reviewed in
             ReviewSheet(api: api, repo: repo, pull: reviewed, login: login, posted: showSubmittedReview)
-            .zoomAppDialog()
+            .appZoomTypography()
         }
     }
 
@@ -107,12 +108,12 @@ struct PullDetailView: View {
             }
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
+                    LazyVStack(alignment: .leading, spacing: zoom(12)) {
                         if page == 0, let body = pull?.body, !body.isEmpty {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Text("Description").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: zoom(8)) {
+                                Text("Description").font(zoom.font(.caption).weight(.semibold)).foregroundStyle(.secondary)
                                 PullMessage(body)
-                            }.padding(14).frame(maxWidth: .infinity, alignment: .leading).pullCard()
+                            }.padding(zoom(14)).frame(maxWidth: .infinity, alignment: .leading).pullCard()
                         }
                         ForEach(conversation.threads[start..<end]) { thread in
                             PullActivityCard(entry: thread.entry, replies: thread.replies, canReply: !sending) { replyTo = $0 }
@@ -125,7 +126,7 @@ struct PullDetailView: View {
                                 Text("No comments or reviews yet").foregroundStyle(.secondary)
                             }
                         }
-                    }.padding(18).frame(maxWidth: .infinity, alignment: .leading)
+                    }.padding(zoom(18)).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .accessibilityIdentifier("pull-request-conversation")
                 .onChange(of: reviewLocation, initial: true) { _, location in
@@ -180,9 +181,9 @@ struct PullDetailView: View {
     }
 
     private func conversationNavigation(range: Range<Int>, total: Int, page: Int, lastPage: Int) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: zoom(10)) {
             Text("Threads \(range.lowerBound + 1)–\(range.upperBound) of \(total)")
-                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                .font(zoom.font(.caption).monospacedDigit()).foregroundStyle(.secondary)
             Spacer(minLength: 0)
             Button("First threads", systemImage: "chevron.left.to.line") { goToConversationPage(0) }
                 .help("First threads").disabled(page == 0)
@@ -194,7 +195,7 @@ struct PullDetailView: View {
                 .help("Latest threads").disabled(page == lastPage)
         }
         .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small)
-        .padding(.horizontal, 18).padding(.vertical, 7).background(theme.pull.rail)
+        .padding(.horizontal, zoom(18)).padding(.vertical, zoom(7)).background(theme.pull.rail)
     }
 
     private func load(_ request: DetailQuery) async {
@@ -237,9 +238,9 @@ struct PullDetailView: View {
     }
 
     private func header(_ pull: GitHubPull) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text("#\(number)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: zoom(10)) {
+            HStack(spacing: zoom(8)) {
+                Text("#\(number)").font(zoom.font(.caption).monospacedDigit()).foregroundStyle(.secondary)
                 PullStatus(status: pull.status)
                 Spacer()
                 if closing || loading {
@@ -248,24 +249,24 @@ struct PullDetailView: View {
                 }
                 if pull.state == "open" {
                     Button("Close pull request…", systemImage: "xmark.circle", action: requestClose)
-                        .font(.caption).buttonStyle(.borderless)
+                        .font(zoom.font(.caption)).buttonStyle(.borderless)
                         .disabled(closing || loading || sending)
                 }
                 Link(destination: URL(string: "https://github.com/" + repo.id + "/pull/\(number)")!) {
                     Label("GitHub", systemImage: "arrow.up.right.square")
                 }
-                .font(.caption)
+                .font(zoom.font(.caption))
                 .help("Open this pull request on GitHub")
             }
             Text(pull.title)
-                .font(.system(size: 24, weight: .semibold))
+                .font(.system(size: zoom(24), weight: .semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .lineLimit(3).help(pull.title).textSelection(.enabled)
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 13) { authorDetails(pull); branchRange(pull) }
-                VStack(alignment: .leading, spacing: 6) { authorDetails(pull); branchRange(pull) }
+                HStack(spacing: zoom(13)) { authorDetails(pull); branchRange(pull) }
+                VStack(alignment: .leading, spacing: zoom(6)) { authorDetails(pull); branchRange(pull) }
             }
-            HStack(spacing: 14) {
+            HStack(spacing: zoom(14)) {
                 detailTab("Conversation", icon: "bubble.left.and.bubble.right", fileTab: false)
                 detailTab("Files changed", icon: "doc.text", fileTab: true)
                 Spacer()
@@ -273,27 +274,27 @@ struct PullDetailView: View {
                     .buttonStyle(PullPrimaryButton())
                     .disabled(pull.state != "open" || closing || loading || sending || error != nil)
             }
-            .padding(.top, 4)
+            .padding(.top, zoom(4))
         }
-        .padding(.horizontal, 20).padding(.top, 14).padding(.bottom, 7)
+        .padding(.horizontal, zoom(20)).padding(.top, zoom(14)).padding(.bottom, zoom(7))
     }
 
     private func authorDetails(_ pull: GitHubPull) -> some View {
         let author = pull.user?.login ?? "Unknown author"
-        return HStack(spacing: 6) {
+        return HStack(spacing: zoom(6)) {
             AuthorAvatar(name: author, size: 20)
-            Text(AuthorAvatar.displayName(for: author)).font(.callout.weight(.medium)).lineLimit(1)
+            Text(AuthorAvatar.displayName(for: author)).font(zoom.font(.callout).weight(.medium)).lineLimit(1)
             if let date = pull.createdAt {
                 Text("Opened \(date.formatted(date: .abbreviated, time: .omitted))")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize()
+                    .font(zoom.font(.caption)).foregroundStyle(.secondary).fixedSize()
             }
         }
     }
 
     private func branchRange(_ pull: GitHubPull) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: zoom(5)) {
             branchLabel(pull.head.label)
-            Image(systemName: "arrow.right").font(.caption2).foregroundStyle(.secondary)
+            Image(systemName: "arrow.right").font(zoom.font(.caption2)).foregroundStyle(.secondary)
                 .accessibilityLabel("Into")
             branchLabel(pull.base.label)
         }
@@ -301,9 +302,9 @@ struct PullDetailView: View {
     }
 
     private func branchLabel(_ name: String) -> some View {
-        Text(name).font(.caption.monospaced()).truncationMode(.middle).foregroundStyle(theme.pull.blue)
-            .padding(.horizontal, 6).padding(.vertical, 3)
-            .background(theme.pull.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 4)).help(name)
+        Text(name).font(zoom.font(.caption).monospaced()).truncationMode(.middle).foregroundStyle(theme.pull.blue)
+            .padding(.horizontal, zoom(6)).padding(.vertical, zoom(3))
+            .background(theme.pull.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: zoom(4))).help(name)
     }
 
     private func detailTab(_ name: String, icon: String, fileTab: Bool) -> some View {
@@ -312,11 +313,11 @@ struct PullDetailView: View {
             if fileTab { revealedReview = nil }
             showFiles = fileTab
         } label: {
-            Label(name, systemImage: icon).font(.system(size: 12, weight: .semibold)).padding(.vertical, 7)
+            Label(name, systemImage: icon).font(.system(size: zoom(12), weight: .semibold)).padding(.vertical, zoom(7))
                 .foregroundStyle(active ? theme.pull.mint : .secondary)
                 .overlay(alignment: .bottom) {
                     if active {
-                        Rectangle().fill(theme.pull.mint).frame(height: 2)
+                        Rectangle().fill(theme.pull.mint).frame(height: zoom(2))
                             .shadow(color: theme.pull.mint.opacity(theme.neonGlowOpacity), radius: 5)
                     }
                 }
@@ -340,6 +341,7 @@ struct PullDetailView: View {
 }
 
 private struct PullActivityCard: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let entry: PullActivity
     let replies: [PullActivity]
@@ -357,26 +359,26 @@ private struct PullActivityCard: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: zoom(10)) {
             AuthorAvatar(name: entry.user?.login ?? "GitHub")
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: zoom(9)) {
                 HStack {
                     Text(AuthorAvatar.displayName(for: entry.user?.login ?? "GitHub")).fontWeight(.semibold)
-                    Text(entry.title).foregroundStyle(accent).font(.callout)
-                    Spacer(minLength: 4)
+                    Text(entry.title).foregroundStyle(accent).font(zoom.font(.callout))
+                    Spacer(minLength: zoom(4))
                     if let date = entry.date {
-                        Text(date.formatted(date: .abbreviated, time: .shortened)).font(.caption2).foregroundStyle(.secondary)
+                        Text(date.formatted(date: .abbreviated, time: .shortened)).font(zoom.font(.caption2)).foregroundStyle(.secondary)
                     }
                 }
                 if let path = entry.path {
                     Label(path + (entry.line.map { ":\($0)" } ?? entry.originalLine.map { ":\($0) · outdated" } ?? ""),
                           systemImage: "chevron.left.forwardslash.chevron.right")
-                        .font(.caption.monospaced()).foregroundStyle(theme.pull.blue).textSelection(.enabled)
+                        .font(zoom.font(.caption).monospaced()).foregroundStyle(theme.pull.blue).textSelection(.enabled)
                     if let hunk = entry.diffHunk, !hunk.isEmpty {
                         DisclosureGroup("Code context", isExpanded: $expanded) {
                             if expanded { PatchText(text: hunk, path: path, compact: true) }
                         }
-                            .font(.caption)
+                            .font(zoom.font(.caption))
                     }
                 }
                 if let body = entry.body, !body.isEmpty { PullMessage(body) }
@@ -384,8 +386,8 @@ private struct PullActivityCard: View {
                     Divider()
                     HStack(alignment: .top) {
                         AuthorAvatar(name: item.user?.login ?? "GitHub", size: 20)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(AuthorAvatar.displayName(for: item.user?.login ?? "GitHub")).font(.caption.bold())
+                        VStack(alignment: .leading, spacing: zoom(4)) {
+                            Text(AuthorAvatar.displayName(for: item.user?.login ?? "GitHub")).font(zoom.font(.caption).bold())
                             PullMessage(item.body ?? "")
                         }
                     }
@@ -393,15 +395,16 @@ private struct PullActivityCard: View {
                 if replies.count > visibleReplies {
                     let remaining = replies.count - visibleReplies
                     Button("Show \(min(12, remaining)) more replies") { visibleReplies += 12 }
-                        .buttonStyle(.link).font(.caption)
+                        .buttonStyle(.link).font(zoom.font(.caption))
                 }
-                if entry.path != nil { Button("Reply") { reply(entry) }.buttonStyle(.link).font(.caption).disabled(!canReply) }
-            }.padding(12).frame(maxWidth: .infinity, alignment: .leading).pullCard()
+                if entry.path != nil { Button("Reply") { reply(entry) }.buttonStyle(.link).font(zoom.font(.caption)).disabled(!canReply) }
+            }.padding(zoom(12)).frame(maxWidth: .infinity, alignment: .leading).pullCard()
         }
     }
 }
 
 private struct ReviewSheet: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let api: GitHubAPI
     let repo: GitHubRepository
@@ -418,27 +421,27 @@ private struct ReviewSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(repo.id + "  /  #\(pull.number)").font(.caption.monospaced()).foregroundStyle(theme.pull.mint)
-                Text("Review changes").font(.system(size: 24, weight: .semibold))
-                Text(pull.title).font(.callout).foregroundStyle(.secondary).lineLimit(2)
-            }.padding(20)
+            VStack(alignment: .leading, spacing: zoom(6)) {
+                Text(repo.id + "  /  #\(pull.number)").font(zoom.font(.caption).monospaced()).foregroundStyle(theme.pull.mint)
+                Text("Review changes").font(.system(size: zoom(24), weight: .semibold))
+                Text(pull.title).font(zoom.font(.callout)).foregroundStyle(.secondary).lineLimit(2)
+            }.padding(zoom(20))
             Divider()
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: zoom(12)) {
                 if ownPR {
                     Text("You can comment on your own pull request.").foregroundStyle(.secondary)
                 } else {
                     ForEach(ReviewDecision.allCases, id: \.self) { option in decisionRow(option) }
                 }
-                Text(decision == .approve ? "Review summary (optional)" : "Review summary").font(.callout.weight(.semibold))
+                Text(decision == .approve ? "Review summary (optional)" : "Review summary").font(zoom.font(.callout).weight(.semibold))
                 TextField(decision == .changes ? "What needs to change?" : "Write your review…", text: $message, axis: .vertical)
-                    .textFieldStyle(.plain).lineLimit(3...7).padding(10).pullCard()
+                    .textFieldStyle(.plain).lineLimit(3...7).padding(zoom(10)).pullCard()
                 if let error { Text(error).foregroundStyle(theme.pull.amber).textSelection(.enabled) }
-            }.padding(20)
+            }.padding(zoom(20))
             Divider()
             HStack {
                 Label(String(pull.head.sha.prefix(8)), systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                    .font(.caption.monospaced()).foregroundStyle(.secondary)
+                    .font(zoom.font(.caption).monospaced()).foregroundStyle(.secondary)
                 Spacer()
                 if sending { ProgressView("Submitting review…").controlSize(.small) }
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -446,8 +449,8 @@ private struct ReviewSheet: View {
                     Task { await submit() }
                 }.buttonStyle(PullPrimaryButton(tint: decision == .changes ? theme.pull.amber : theme.pull.mint))
                  .disabled(decision != .approve && message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }.padding(14).background(theme.pull.rail)
-        }.frame(width: 470).background(theme.pull.canvas).preferredColorScheme(.dark)
+            }.padding(zoom(14)).background(theme.pull.rail)
+        }.frame(width: zoom(470)).background(theme.pull.canvas).preferredColorScheme(.dark)
             .disabled(sending).interactiveDismissDisabled(sending)
     }
 
@@ -458,16 +461,16 @@ private struct ReviewSheet: View {
         let explanation = option == .approve ? "Mark these changes as ready to merge." :
             option == .changes ? "Ask the author to make revisions." : "Leave feedback without an approval decision."
         return Button { decision = option } label: {
-            HStack(spacing: 12) {
-                Image(systemName: symbol).font(.title3).foregroundStyle(tint).frame(width: 22)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(option.title).font(.callout.weight(.semibold))
-                    Text(explanation).font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: zoom(12)) {
+                Image(systemName: symbol).font(zoom.font(.title3)).foregroundStyle(tint).frame(width: zoom(22))
+                VStack(alignment: .leading, spacing: zoom(3)) {
+                    Text(option.title).font(zoom.font(.callout).weight(.semibold))
+                    Text(explanation).font(zoom.font(.caption)).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(selected ? tint : .secondary)
-            }.padding(11).background(selected ? tint.opacity(0.10) : theme.pull.surface, in: RoundedRectangle(cornerRadius: 7))
-                .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(selected ? tint.opacity(0.65) : theme.pull.stroke) }
+            }.padding(zoom(11)).background(selected ? tint.opacity(0.10) : theme.pull.surface, in: RoundedRectangle(cornerRadius: zoom(7)))
+                .overlay { RoundedRectangle(cornerRadius: zoom(7)).strokeBorder(selected ? tint.opacity(0.65) : theme.pull.stroke) }
         }.buttonStyle(.plain).accessibilityLabel(option.title).accessibilityHint(explanation)
             .accessibilityAddTraits(selected ? .isSelected : [])
     }

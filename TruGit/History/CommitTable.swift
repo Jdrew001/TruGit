@@ -8,24 +8,24 @@ private enum HistoryGraphStroke {
     static let width: CGFloat = 2
     static let dash: [CGFloat] = [2, 3]
 
-    static func visibleMarkerX(_ laneX: CGFloat, in graph: CGRect) -> CGFloat {
-        min(graph.maxX - trailingLaneInset, max(graph.minX + laneInset, laneX))
+    static func visibleMarkerX(_ laneX: CGFloat, in graph: CGRect, zoom: AppZoom = .percent100) -> CGFloat {
+        min(graph.maxX - zoom(trailingLaneInset), max(graph.minX + zoom(laneInset), laneX))
     }
 
-    static func accentRect(in graph: CGRect) -> CGRect {
-        CGRect(x: graph.maxX - 4, y: graph.minY + 3, width: 2, height: max(0, graph.height - 6))
+    static func accentRect(in graph: CGRect, zoom: AppZoom = .percent100) -> CGRect {
+        CGRect(x: graph.maxX - zoom(4), y: graph.minY + zoom(3), width: zoom(2), height: max(0, graph.height - zoom(6)))
     }
 
-    static func addConnection(from start: CGPoint, to end: CGPoint, joining: Bool, in cg: CGContext) {
+    static func addConnection(from start: CGPoint, to end: CGPoint, joining: Bool, zoom: AppZoom, in cg: CGContext) {
         cg.move(to: start)
         guard start.x != end.x else {
             cg.addLine(to: end)
             return
         }
-        let radius = min(8, abs(end.x - start.x) * 0.65, (end.y - start.y) * 0.65)
+        let radius = min(zoom(8), abs(end.x - start.x) * 0.65, (end.y - start.y) * 0.65)
         if joining {
             // Meet the destination's continuous stroke just above the row boundary.
-            let join = CGPoint(x: end.x, y: end.y - 2)
+            let join = CGPoint(x: end.x, y: end.y - zoom(2))
             cg.addArc(tangent1End: CGPoint(x: start.x, y: join.y), tangent2End: join, radius: radius)
             cg.addLine(to: join)
         } else {
@@ -67,11 +67,14 @@ struct HistoryColumns: Equatable {
     private let widths: [HistoryColumn: CGFloat]
     private let lanesWidth: CGFloat
     let totalWidth: CGFloat
+    let zoom: AppZoom
 
-    init(width: CGFloat, lanes: Int, preferred: [HistoryColumn: CGFloat] = [:]) {
+    init(width viewportWidth: CGFloat, lanes: Int, preferred: [HistoryColumn: CGFloat] = [:], zoom: AppZoom = .percent100) {
+        let width = viewportWidth / zoom.scale
         let lanesWidth = HistoryGraphStroke.laneInset + HistoryGraphStroke.trailingLaneInset
             + CGFloat(max(0, lanes - 1)) * HistoryGraphStroke.laneSpacing
-        self.lanesWidth = lanesWidth
+        self.lanesWidth = zoom(lanesWidth)
+        self.zoom = zoom
         let refs = min(216, max(72, width * 0.24))
         let graph = HistoryColumn.graph.width(min(width * 0.25, max(width * 0.12, min(254, lanesWidth))))
         let author = HistoryColumn.author.width(min(192, width * 0.16))
@@ -82,13 +85,13 @@ struct HistoryColumns: Equatable {
         ]
         let widths: [HistoryColumn: CGFloat] = HistoryColumn.allCases.reduce(into: [:]) { widths, column in
             let savedWidth = preferred[column] ?? 0
-            widths[column] = column.width(savedWidth > 0 ? savedWidth : automatic[column, default: 0])
+            widths[column] = zoom(column.width(savedWidth > 0 ? savedWidth : automatic[column, default: 0]))
         }
         self.widths = widths
         totalWidth = HistoryColumn.allCases.reduce(0) { $0 + widths[$1, default: 0] }
     }
 
-    subscript(_ column: HistoryColumn) -> CGFloat { widths[column] ?? column.limits.lowerBound }
+    subscript(_ column: HistoryColumn) -> CGFloat { widths[column] ?? zoom(column.limits.lowerBound) }
     var refs: CGFloat { self[.refs] }
     var graph: CGFloat { self[.graph] }
     var message: CGFloat { self[.message] }
@@ -100,6 +103,7 @@ struct HistoryColumns: Equatable {
 }
 
 struct HistoryColumnHeader: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let columns: HistoryColumns
     let resize: (HistoryColumn, CGFloat, Bool) -> Void
@@ -110,25 +114,26 @@ struct HistoryColumnHeader: View {
                 heading(column)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading).frame(height: 24).background(theme.workspace.sidebar)
+        .frame(maxWidth: .infinity, alignment: .leading).frame(height: zoom(24)).background(theme.workspace.sidebar)
     }
 
     private func heading(_ column: HistoryColumn) -> some View {
-        Text(column.title.uppercased()).font(.system(size: 9, weight: .semibold, design: .monospaced))
-            .lineLimit(1).foregroundStyle(.secondary).padding(.leading, 6)
+        Text(column.title.uppercased()).font(.system(size: zoom(9), weight: .semibold, design: .monospaced))
+            .lineLimit(1).foregroundStyle(.secondary).padding(.leading, zoom(6))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .padding(.trailing, 8)
+            .padding(.trailing, zoom(8))
             .frame(width: columns[column])
             .clipped()
             .overlay(alignment: .trailing) {
-                WidthDivider(label: column.title + " column width", width: columns[column], limits: column.limits) {
+                WidthDivider(label: column.title + " column width", width: columns[column] / zoom.scale, limits: column.limits) {
                     resize(column, $0, $1)
-                }.frame(width: 8)
+                }.frame(width: zoom(8))
             }
     }
 }
 
 struct HistoryGraphFooter: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let columns: HistoryColumns
     @Binding var graphOffset: CGFloat
@@ -137,16 +142,17 @@ struct HistoryGraphFooter: View {
         HStack(spacing: 0) {
             Color.clear.frame(width: columns.refs)
             HistoryGraphScroller(viewportWidth: columns.graph, scrollLimit: columns.graphScrollLimit, offset: $graphOffset)
-                .padding(.horizontal, 4)
+                .padding(.horizontal, zoom(4))
                 .frame(width: columns.graph)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: 12)
+        .frame(height: zoom(12))
         .background(theme.workspace.history)
     }
 }
 
 private struct HistoryGraphScroller: NSViewRepresentable {
+    @Environment(\.appZoomLevel) private var zoom
     let viewportWidth: CGFloat
     let scrollLimit: CGFloat
     @Binding var offset: CGFloat
@@ -155,7 +161,7 @@ private struct HistoryGraphScroller: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScroller {
         let scroller = GraphScrollerControl(frame: NSRect(x: 0, y: 0, width: 100, height: 12))
-        scroller.thumbThickness = 2
+        scroller.thumbThickness = zoom(2)
         scroller.scrollerStyle = .legacy
         scroller.controlSize = .small
         scroller.target = context.coordinator
@@ -166,11 +172,12 @@ private struct HistoryGraphScroller: NSViewRepresentable {
     }
 
     func updateNSView(_ scroller: NSScroller, context: Context) {
+        (scroller as? GraphScrollerControl)?.thumbThickness = zoom(2)
         context.coordinator.scroll = { part, fraction in
             let proposed: CGFloat
             switch part {
-            case .decrementLine: proposed = offset - HistoryGraphStroke.laneSpacing
-            case .incrementLine: proposed = offset + HistoryGraphStroke.laneSpacing
+            case .decrementLine: proposed = offset - zoom(HistoryGraphStroke.laneSpacing)
+            case .incrementLine: proposed = offset + zoom(HistoryGraphStroke.laneSpacing)
             case .decrementPage: proposed = offset - viewportWidth
             case .incrementPage: proposed = offset + viewportWidth
             default: proposed = fraction * scrollLimit
@@ -200,7 +207,7 @@ private struct HistoryGraphScroller: NSViewRepresentable {
 
 struct CommitTable<Badges: View>: NSViewRepresentable {
     @Environment(\.appTheme) private var theme
-    @Environment(\.appZoom) private var zoom
+    private var zoom: AppZoom { columns.zoom }
     let graph: CommitGraph
     let columns: HistoryColumns
     let viewportWidth: CGFloat
@@ -239,7 +246,8 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         table.headerView = nil
         table.focusRingType = .none
         table.usesAutomaticRowHeights = false
-        table.rowHeight = 29
+        table.rowHeight = zoom(29)
+        table.zoom = zoom
         table.intercellSpacing = .zero
         table.applyTheme(theme)
         table.columnAutoresizingStyle = .noColumnAutoresizing
@@ -273,6 +281,9 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         let coordinator = context.coordinator
         let themeChanged = table.theme != theme
         let layoutChanged = coordinator.parent.columns != columns
+        let previousZoom = coordinator.parent.zoom
+        let zoomChanged = previousZoom != zoom
+        let scrollOrigin = scroll.contentView.bounds.origin
         let actionsChanged = coordinator.parent.canAct != canAct
         let avatarsChanged = coordinator.parent.avatarAppearance != avatarAppearance
         let offset = columns.clampGraphOffset(graphOffset)
@@ -282,6 +293,10 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             table.referencePreview.dismiss()
         }
         if themeChanged { table.applyTheme(theme) }
+        if zoomChanged {
+            table.rowHeight = zoom(29)
+            table.zoom = zoom
+        }
         coordinator.parent = self
         coordinator.displayedGraphOffset = offset
         coordinator.updating = true
@@ -304,7 +319,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                 }
             }
             table.reloadData()
-        } else if actionsChanged || themeChanged || avatarsChanged {
+        } else if actionsChanged || themeChanged || avatarsChanged || zoomChanged {
             // Hosted badges capture their colors and actions when their row is configured.
             table.reloadData()
         } else if layoutChanged || offsetChanged {
@@ -321,6 +336,11 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                     cell.rootView = content
                 }
             }
+        }
+        if zoomChanged {
+            let factor = zoom.scale / previousZoom.scale
+            scroll.contentView.scroll(to: CGPoint(x: scrollOrigin.x * factor, y: scrollOrigin.y * factor))
+            scroll.reflectScrolledClipView(scroll.contentView)
         }
         let selectedRows = coordinator.indexes(for: selection)
         if selectedRows != table.selectedRowIndexes {
@@ -373,7 +393,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             } else {
                 return false
             }
-            let movement = event.hasPreciseScrollingDeltas ? delta / parent.zoom.wrappedValue.scale : delta * 22
+            let movement = event.hasPreciseScrollingDeltas ? delta : parent.zoom(delta * 22)
             parent.graphOffset = columns.clampGraphOffset(parent.graphOffset - movement)
             return true
         }
@@ -434,7 +454,8 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             cell.graphOffset = displayedGraphOffset
             cell.configure(item, columns: parent.columns, head: item.id == parent.snapshot.repository.headID, theme: parent.theme,
                            preset: parent.avatarAppearance.preset(for: item.commit.avatarIdentity),
-                           badges: badges.isEmpty ? nil : AnyView(parent.badges(badges, item.color).id(item.id)))
+                           badges: badges.isEmpty ? nil : AnyView(parent.badges(badges, item.color)
+                            .environment(\.appZoom, .constant(parent.zoom)).id(item.id)))
             return cell
         }
 
@@ -657,6 +678,7 @@ private final class HistoryCommitScrollView: NSScrollView {
 
 final class HistoryTableView: NSTableView {
     private(set) var theme = AppTheme.trugit
+    var zoom = AppZoom.percent100
 
     func applyTheme(_ theme: AppTheme) {
         self.theme = theme
@@ -740,7 +762,7 @@ final class HistoryTableView: NSTableView {
             return
         }
         referencePreview.hover(badges, at: commitID, anchor: convert(anchor, from: cell), in: self,
-                               theme: theme, immediately: immediately, content: content)
+                               theme: theme, zoom: zoom, immediately: immediately, content: content)
         referencePreview.updateHighlight(at: windowPoint, in: window)
     }
 
@@ -810,12 +832,10 @@ private final class CommitCell: NSTableCellView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        subject.font = .systemFont(ofSize: 12, weight: .medium)
         subject.lineBreakMode = .byTruncatingTail
         subject.maximumNumberOfLines = 1
         addSubview(subject)
         for field in [author, date] {
-            field.font = .systemFont(ofSize: 11)
             field.textColor = .secondaryLabelColor
             field.lineBreakMode = .byTruncatingTail
             field.maximumNumberOfLines = 1
@@ -834,9 +854,14 @@ private final class CommitCell: NSTableCellView {
         initials = row.commit.authorInitials
         customAvatar = preset.flatMap { NSImage(named: $0.assetName) }
         authorGlyph = AuthorBrand.isDevin(row.commit.author) ? Self.devinGlyph : nil
+        let subjectFont = NSFont.systemFont(ofSize: zoom(12), weight: .medium)
+        subject.font = subjectFont
+        author.font = .systemFont(ofSize: zoom(11))
+        date.font = author.font
         if row.commit.parents.count > 1 {
             let label = NSMutableAttributedString(string: "⑂ Merge  ", attributes: [.foregroundColor: NSColor.systemMint])
             label.append(NSAttributedString(string: row.commit.mergeRoute ?? row.commit.subject))
+            label.addAttribute(.font, value: subjectFont, range: NSRange(location: 0, length: label.length))
             subject.attributedStringValue = label
         } else {
             subject.stringValue = row.commit.subject
@@ -867,6 +892,8 @@ private final class CommitCell: NSTableCellView {
         }
     }
 
+    private var zoom: AppZoom { columns.zoom }
+
     var graphOffset: CGFloat = 0 {
         didSet { if oldValue != graphOffset { needsDisplay = true } }
     }
@@ -874,12 +901,13 @@ private final class CommitCell: NSTableCellView {
     override func layout() {
         super.layout()
         let c = columns
-        let y = (bounds.height - 16) / 2
+        let textHeight = zoom(16)
+        let y = (bounds.height - textHeight) / 2
         let messageX = c.refs + c.graph
-        host?.frame = CGRect(x: 5, y: 3, width: max(0, c.refs - 10), height: bounds.height - 6)
-        subject.frame = CGRect(x: messageX + 5, y: y, width: max(0, c.message - 10), height: 16)
-        author.frame = CGRect(x: messageX + c.message + 4, y: y, width: max(0, c.author - 8), height: 16)
-        date.frame = CGRect(x: messageX + c.message + c.author + 4, y: y, width: max(0, c.date - 8), height: 16)
+        host?.frame = CGRect(x: zoom(5), y: zoom(3), width: max(0, c.refs - zoom(10)), height: bounds.height - zoom(6))
+        subject.frame = CGRect(x: messageX + zoom(5), y: y, width: max(0, c.message - zoom(10)), height: textHeight)
+        author.frame = CGRect(x: messageX + c.message + zoom(4), y: y, width: max(0, c.author - zoom(8)), height: textHeight)
+        date.frame = CGRect(x: messageX + c.message + c.author + zoom(4), y: y, width: max(0, c.date - zoom(8)), height: textHeight)
     }
 
     private var graphBounds: CGRect {
@@ -887,14 +915,14 @@ private final class CommitCell: NSTableCellView {
     }
 
     private func graphX(lane: Int) -> CGFloat {
-        columns.refs + HistoryGraphStroke.laneInset + CGFloat(lane) * HistoryGraphStroke.laneSpacing - graphOffset
+        columns.refs + zoom(HistoryGraphStroke.laneInset + CGFloat(lane) * HistoryGraphStroke.laneSpacing) - graphOffset
     }
 
     func hoverAnchor(at location: NSPoint) -> NSRect? {
         guard let host, let row else { return nil }
         if host.frame.contains(location) { return host.frame }
-        let markerX = HistoryGraphStroke.visibleMarkerX(graphX(lane: row.column), in: graphBounds)
-        let node = NSRect(x: markerX - 11, y: bounds.midY - 11, width: 22, height: 22)
+        let markerX = HistoryGraphStroke.visibleMarkerX(graphX(lane: row.column), in: graphBounds, zoom: zoom)
+        let node = NSRect(x: markerX - zoom(11), y: bounds.midY - zoom(11), width: zoom(22), height: zoom(22))
         return node.contains(location) ? host.frame : nil
     }
 
@@ -902,7 +930,7 @@ private final class CommitCell: NSTableCellView {
         super.draw(dirtyRect)
         guard let row, let cg = NSGraphicsContext.current?.cgContext else { return }
         let laneX = graphX(lane: row.column)
-        let markerX = HistoryGraphStroke.visibleMarkerX(laneX, in: graphBounds)
+        let markerX = HistoryGraphStroke.visibleMarkerX(laneX, in: graphBounds, zoom: zoom)
         let marker = CGPoint(x: markerX, y: bounds.midY)
         let pinned = markerX != laneX
         let tint = BranchColors.graph(row.color, using: theme)
@@ -911,9 +939,9 @@ private final class CommitCell: NSTableCellView {
         defer { cg.restoreGState() }
         cg.setShouldAntialias(true)
         cg.setLineJoin(.round)
-        cg.setLineWidth(HistoryGraphStroke.width)
+        cg.setLineWidth(zoom(HistoryGraphStroke.width))
         drawBranchLeader(tint, to: marker, in: cg)
-        let accent = HistoryGraphStroke.accentRect(in: graphBounds)
+        let accent = HistoryGraphStroke.accentRect(in: graphBounds, zoom: zoom)
         drawRowTint(tint, markerX: markerX, pinned: pinned, endingAt: accent, in: cg)
         cg.clip(to: CGRect(x: graphBounds.minX, y: 0, width: accent.maxX - graphBounds.minX, height: bounds.height))
         drawLanes(of: row, in: cg)
@@ -923,7 +951,7 @@ private final class CommitCell: NSTableCellView {
     }
 
     private func drawRowTint(_ tint: NSColor, markerX: CGFloat, pinned: Bool, endingAt accent: CGRect, in cg: CGContext) {
-        let start = max(graphBounds.minX, markerX - (pinned ? HistoryGraphStroke.laneInset : 0))
+        let start = max(graphBounds.minX, markerX - (pinned ? zoom(HistoryGraphStroke.laneInset) : 0))
         cg.setFillColor(tint.withAlphaComponent(0.10).cgColor)
         cg.fill(CGRect(x: start, y: accent.minY, width: accent.maxX - start, height: accent.height))
     }
@@ -931,7 +959,7 @@ private final class CommitCell: NSTableCellView {
     private func drawBranchLeader(_ tint: NSColor, to center: CGPoint, in cg: CGContext) {
         guard let host else { return }
         cg.setFillColor(tint.withAlphaComponent(0.32).cgColor)
-        cg.fill(CGRect(x: host.frame.maxX, y: center.y - 0.5, width: max(0, center.x - host.frame.maxX), height: 1))
+        cg.fill(CGRect(x: host.frame.maxX, y: center.y - zoom(0.5), width: max(0, center.x - host.frame.maxX), height: zoom(1)))
     }
 
     private func drawLanes(of row: CommitGraph.Row, in cg: CGContext) {
@@ -957,15 +985,15 @@ private final class CommitCell: NSTableCellView {
         let color = segment.isWorkingTree ? theme.branches.workingTree
             : BranchColors.graph(colorIndex, using: theme).withAlphaComponent(0.94)
         cg.setLineCap(segment.isWorkingTree ? .round : .butt)
-        cg.setLineDash(phase: 0, lengths: segment.isWorkingTree ? HistoryGraphStroke.dash : [])
+        cg.setLineDash(phase: 0, lengths: segment.isWorkingTree ? HistoryGraphStroke.dash.map { zoom($0) } : [])
         cg.setStrokeColor(color.cgColor)
-        HistoryGraphStroke.addConnection(from: start, to: end, joining: joining, in: cg)
+        HistoryGraphStroke.addConnection(from: start, to: end, joining: joining, zoom: zoom, in: cg)
         cg.strokePath()
     }
 
     private func drawNode(at center: CGPoint, tint: NSColor, isMerge: Bool, pinned: Bool, in cg: CGContext) {
         let showsAvatar = customAvatar != nil || authorGlyph != nil || (!isMerge && !initials.isEmpty)
-        let radius: CGFloat = showsAvatar ? 11 : (isMerge ? 5.5 : 4.5)
+        let radius = zoom(showsAvatar ? 11 : (isMerge ? 5.5 : 4.5))
         let dot = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
         let surface = NSColor(theme.workspace.history).cgColor
         cg.saveGState()
@@ -974,11 +1002,11 @@ private final class CommitCell: NSTableCellView {
         }
         cg.setLineDash(phase: 0, lengths: [])
         if head {
-            let ring = dot.insetBy(dx: -2, dy: -2)
+            let ring = dot.insetBy(dx: -zoom(2), dy: -zoom(2))
             cg.setFillColor(surface)
             cg.fillEllipse(in: ring)
             cg.setStrokeColor(tint.cgColor)
-            cg.setLineWidth(1)
+            cg.setLineWidth(zoom(1))
             cg.strokeEllipse(in: ring)
         }
         let shade = theme == .cyberpunk2077 ? 0.08 : 0
@@ -997,9 +1025,9 @@ private final class CommitCell: NSTableCellView {
         cg.restoreGState()
 
         if let customAvatar {
-            drawCustomAvatar(customAvatar, at: center, radius: isMerge ? 7 : 10, in: cg)
+            drawCustomAvatar(customAvatar, at: center, radius: zoom(isMerge ? 7 : 10), in: cg)
         } else if let authorGlyph {
-            drawAuthorGlyph(authorGlyph, at: center, size: isMerge ? 10 : 13, pinned: pinned)
+            drawAuthorGlyph(authorGlyph, at: center, size: zoom(isMerge ? 10 : 13), pinned: pinned)
         } else if showsAvatar {
             drawInitials(at: center, radius: radius, pinned: pinned)
         }
@@ -1025,12 +1053,12 @@ private final class CommitCell: NSTableCellView {
 
     private func drawInitials(at center: CGPoint, radius: CGFloat, pinned: Bool) {
         let label = initials as NSString
-        let pointSize = min(10.5, radius)
+        let pointSize = min(zoom(10.5), radius)
         var attributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: pointSize, weight: .bold),
             .foregroundColor: NSColor.white.withAlphaComponent(pinned ? 0.82 : 1)
         ]
-        let availableWidth = radius * 2 - 3
+        let availableWidth = radius * 2 - zoom(3)
         let labelWidth = label.size(withAttributes: attributes).width
         if labelWidth > availableWidth {
             attributes[.font] = NSFont.systemFont(ofSize: pointSize * availableWidth / labelWidth, weight: .bold)
@@ -1089,6 +1117,7 @@ private struct WorkingTreeRow: View {
     let theme: AppTheme
 
     private var rowAccent: Color { theme == .trugit ? .teal : theme.pull.blue }
+    private var zoom: AppZoom { columns.zoom }
 
     var body: some View {
         let c = columns
@@ -1096,30 +1125,31 @@ private struct WorkingTreeRow: View {
             Color.clear.frame(width: c.refs)
             Canvas { context, size in
                 let graphBounds = CGRect(origin: .zero, size: size)
-                let laneX = HistoryGraphStroke.laneInset - graphOffset
-                let center = CGPoint(x: HistoryGraphStroke.visibleMarkerX(laneX, in: graphBounds), y: size.height / 2)
-                let stroke = StrokeStyle(lineWidth: HistoryGraphStroke.width, lineCap: .round, dash: HistoryGraphStroke.dash)
+                let laneX = zoom(HistoryGraphStroke.laneInset) - graphOffset
+                let center = CGPoint(x: HistoryGraphStroke.visibleMarkerX(laneX, in: graphBounds, zoom: zoom), y: size.height / 2)
+                let stroke = StrokeStyle(lineWidth: zoom(HistoryGraphStroke.width), lineCap: .round,
+                                         dash: HistoryGraphStroke.dash.map { zoom($0) })
                 let color = Color(nsColor: theme.branches.workingTree)
                 if hasParent {
                     var stem = Path()
-                    stem.move(to: CGPoint(x: laneX, y: center.y + 7))
+                    stem.move(to: CGPoint(x: laneX, y: center.y + zoom(7)))
                     stem.addLine(to: CGPoint(x: laneX, y: size.height))
                     context.stroke(stem, with: .color(color), style: stroke)
                 }
-                let ring = CGRect(x: center.x - 7, y: center.y - 7, width: 14, height: 14)
+                let ring = CGRect(x: center.x - zoom(7), y: center.y - zoom(7), width: zoom(14), height: zoom(14))
                 context.stroke(Path(ellipseIn: ring), with: .color(color), style: stroke)
-                context.fill(Path(HistoryGraphStroke.accentRect(in: graphBounds)), with: .color(color))
+                context.fill(Path(HistoryGraphStroke.accentRect(in: graphBounds, zoom: zoom)), with: .color(color))
             }
             .frame(width: c.graph)
             .clipped()
             Text("// WIP")
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                .padding(.horizontal, 7).padding(.vertical, 2)
-                .background(rowAccent.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
-            .padding(.horizontal, 5)
+                .font(.system(size: zoom(11), weight: .semibold, design: .monospaced))
+                .padding(.horizontal, zoom(7)).padding(.vertical, zoom(2))
+                .background(rowAccent.opacity(0.15), in: RoundedRectangle(cornerRadius: zoom(4)))
+            .padding(.horizontal, zoom(5))
             ForEach(WorkingChangeCounts.Kind.allCases, id: \.self) { kind in
                 if let count = counts.values[kind] {
-                    HStack(spacing: 3) {
+                    HStack(spacing: zoom(3)) {
                         Image(systemName: kind.symbol).foregroundStyle(kind.tint)
                         Text(count, format: .number)
                     }
@@ -1129,7 +1159,7 @@ private struct WorkingTreeRow: View {
             }
             Spacer(minLength: 0)
         }
-        .font(.system(size: 11, weight: .medium))
+        .font(.system(size: zoom(11), weight: .medium))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(rowAccent.opacity(0.07))
         .accessibilityElement(children: .ignore)

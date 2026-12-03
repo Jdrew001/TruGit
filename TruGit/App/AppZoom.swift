@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum AppZoom: Int {
@@ -14,6 +15,28 @@ enum AppZoom: Int {
     var scale: CGFloat { CGFloat(rawValue) / 100 }
     var smaller: Self? { Self(rawValue: rawValue - 25) }
     var larger: Self? { Self(rawValue: rawValue + 25) }
+
+    // Resolve sizes in layout so text and symbols draw at the window's backing resolution.
+    func callAsFunction(_ points: CGFloat) -> CGFloat { points * scale }
+
+    func font(_ style: Font.TextStyle, design: Font.Design = .default) -> Font {
+        if self == .percent100 { return .system(style, design: design) }
+        let textStyle: NSFont.TextStyle = switch style {
+        case .largeTitle: .largeTitle
+        case .title: .title1
+        case .title2: .title2
+        case .title3: .title3
+        case .headline: .headline
+        case .subheadline: .subheadline
+        case .callout: .callout
+        case .caption: .caption1
+        case .caption2: .caption2
+        case .footnote: .footnote
+        default: .body
+        }
+        let size = NSFont.preferredFont(forTextStyle: textStyle, options: [:]).pointSize
+        return .system(size: self(size), weight: style == .headline ? .semibold : .regular, design: design)
+    }
 }
 
 private struct AppZoomKey: EnvironmentKey {
@@ -25,29 +48,28 @@ extension EnvironmentValues {
         get { self[AppZoomKey.self] }
         set { self[AppZoomKey.self] = newValue }
     }
+
+    var appZoomLevel: AppZoom { appZoom.wrappedValue }
 }
 
 struct AppZoomViewport<Content: View>: View {
     @Environment(\.appTheme) private var theme
-    @Environment(\.appZoom) private var zoom
+    @Environment(\.appZoomLevel) private var zoom
     @ViewBuilder let content: () -> Content
 
     private let minimumSize = CGSize(width: 860, height: 480)
 
     var body: some View {
         GeometryReader { geometry in
-            let scale = zoom.wrappedValue.scale
             // Keep the scroll view inside the safe area when overflow enables scrolling.
             let topGap: CGFloat = 1
             let available = CGSize(width: geometry.size.width, height: max(0, geometry.size.height - topGap))
-            let width = max(minimumSize.width, available.width / scale)
-            let height = max(minimumSize.height, available.height / scale)
-            let axes = overflow(in: available, scale: scale)
-            ScrollView(axes) {
+            let width = max(zoom(minimumSize.width), available.width)
+            let height = max(zoom(minimumSize.height), available.height)
+            ScrollView(overflow(in: available)) {
                 content()
+                    .appZoomTypography()
                     .frame(width: width, height: height)
-                    .scaleEffect(scale, anchor: .topLeading)
-                    .frame(width: width * scale, height: height * scale, alignment: .topLeading)
             }
             .scrollBounceBehavior(.basedOnSize)
             .padding(.top, topGap)
@@ -56,10 +78,10 @@ struct AppZoomViewport<Content: View>: View {
         .background(theme.workspace.history.ignoresSafeArea())
     }
 
-    private func overflow(in available: CGSize, scale: CGFloat) -> Axis.Set {
+    private func overflow(in available: CGSize) -> Axis.Set {
         var axes: Axis.Set = []
-        if minimumSize.width * scale > available.width { axes.insert(.horizontal) }
-        if minimumSize.height * scale > available.height { axes.insert(.vertical) }
+        if zoom(minimumSize.width) > available.width { axes.insert(.horizontal) }
+        if zoom(minimumSize.height) > available.height { axes.insert(.vertical) }
         return axes
     }
 }
@@ -69,7 +91,7 @@ struct AppZoomControls: View {
 
     var body: some View {
         let zoom = binding.wrappedValue
-        HStack(spacing: 6) {
+        HStack(spacing: zoom(6)) {
             Button("Zoom Out", systemImage: "minus.magnifyingglass") {
                 if let smaller = zoom.smaller { binding.wrappedValue = smaller }
             }
@@ -90,7 +112,7 @@ struct AppZoomControls: View {
         }
         .buttonStyle(.borderless)
         .controlSize(.small)
-        .padding(.horizontal, 8)
+        .padding(.horizontal, zoom(8))
         .fixedSize()
     }
 }
@@ -113,33 +135,35 @@ struct AppZoomCommands: Commands {
 }
 
 extension View {
-    func zoomAppDialog() -> some View { modifier(AppZoomDialog()) }
+    func appZoomTypography() -> some View { modifier(AppZoomTypography()) }
 }
 
-private struct AppZoomDialog: ViewModifier {
-    @Environment(\.appZoom) private var zoom
+private struct AppZoomTypography: ViewModifier {
+    @Environment(\.appZoomLevel) private var zoom
 
     func body(content: Content) -> some View {
-        let scale = zoom.wrappedValue.scale
-        AppZoomDialogLayout(scale: scale) {
-            content.scaleEffect(scale, anchor: .topLeading)
+        content.transformEnvironment(\.font) { font in
+            if zoom != .percent100 { font = zoom.font(.body) }
         }
     }
 }
 
-private struct AppZoomDialogLayout: Layout {
-    let scale: CGFloat
+struct AppZoomButtonLabel: View {
+    @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.font) private var font
+    let title: Text
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let size = subviews[0].sizeThatFits(unscaled(proposal))
-        return CGSize(width: size.width * scale, height: size.height * scale)
+    var body: some View {
+        title.font(zoom == .percent100 ? nil : font ?? zoom.font(.body))
+    }
+}
+
+extension Button where Label == AppZoomButtonLabel {
+    init(zoomed title: LocalizedStringKey, action: @escaping () -> Void) {
+        self.init(action: action) { AppZoomButtonLabel(title: Text(title)) }
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews[0].place(at: bounds.origin, anchor: .topLeading, proposal: unscaled(ProposedViewSize(bounds.size)))
-    }
-
-    private func unscaled(_ proposal: ProposedViewSize) -> ProposedViewSize {
-        ProposedViewSize(width: proposal.width.map { $0 / scale }, height: proposal.height.map { $0 / scale })
+    init<S: StringProtocol>(zoomed title: S, action: @escaping () -> Void) {
+        self.init(action: action) { AppZoomButtonLabel(title: Text(title)) }
     }
 }

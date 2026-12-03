@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct GraphBranchInspector: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let reference: RepositoryReference
     let atCommit: [RepositoryReference]
@@ -18,39 +19,39 @@ struct GraphBranchInspector: View {
         let local = snapshot.checkoutBranch(for: reference)
         let remote = reference.kind == .remote ? reference : snapshot.remoteBranch(for: reference)
         let range = local.flatMap { branch in remote.map { branch.commitID + "..." + $0.commitID } }
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: zoom(7)) {
             HStack {
                 Text(reference.kind == .tag ? "Tag" : reference.kind.label + " branch")
-                    .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                    .font(zoom.font(.caption).weight(.medium)).foregroundStyle(.secondary)
                 Spacer()
                 if atCommit.count > 1 {
                     Menu("At this commit (\(atCommit.count))") {
                         ForEach(atCommit) { ref in
                             Button(ref.kind.label + " · " + ref.name) { select(ref) }
                         }
-                    }.fixedSize().font(.caption)
+                    }.fixedSize().font(zoom.font(.caption))
                 }
             }
             Label { Text(verbatim: reference.name) } icon: { ReferenceLocationIcon(reference: reference, size: 15) }
-                .font(.headline)
+                .font(zoom.font(.headline))
                 .foregroundStyle(snapshot.colors.color(for: reference, using: theme))
                 .lineLimit(2).truncationMode(.middle).help(reference.name)
             if let local, snapshot.isCheckedOut(local) {
                 Label(reference.kind == .remote ? "Checked out locally as " + local.name : "Checked out in this worktree",
                       systemImage: "checkmark.circle.fill")
-                    .font(.callout)
+                    .font(zoom.font(.callout))
             }
             if let local, let remote {
                 Text(tipSummary(local, remote))
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(zoom.font(.callout)).foregroundStyle(.secondary)
             } else if reference.kind == .remote {
                 Text("Create a local branch at this commit to work on " + reference.name + ".")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(zoom.font(.callout)).foregroundStyle(.secondary)
             }
             if let local, let owner = snapshot.otherWorktree(for: local.name) {
                 Label(owner.isPrunable ? "Unavailable worktree: " + owner.id.lastPathComponent : "Checked out in " + owner.id.lastPathComponent,
                       systemImage: owner.isPrunable ? "exclamationmark.triangle" : "folder")
-                    .font(.callout).lineLimit(2).truncationMode(.middle).help(owner.id.path)
+                    .font(zoom.font(.callout)).lineLimit(2).truncationMode(.middle).help(owner.id.path)
             }
             if reference.kind != .tag {
                 ViewThatFits(in: .horizontal) {
@@ -59,13 +60,13 @@ struct GraphBranchInspector: View {
                 }
                 .controlSize(.small)
                 if reference.kind == .remote, let local, local.commitID != reference.commitID {
-                    Button("Create a local branch at the remote tip…") { track(reference) }
-                        .buttonStyle(.link).font(.callout).disabled(!canAct)
+                    Button(zoomed: "Create a local branch at the remote tip…") { track(reference) }
+                        .buttonStyle(.link).font(zoom.font(.callout)).disabled(!canAct)
                 }
             }
         }
-        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.workspace.panel, in: RoundedRectangle(cornerRadius: 5))
+        .padding(zoom(10)).frame(maxWidth: .infinity, alignment: .leading)
+        .background(theme.workspace.panel, in: RoundedRectangle(cornerRadius: zoom(5)))
         .task(id: range) {
             guard let local, let remote, let range, local.commitID != remote.commitID else { return }
             guard let data = try? await GitRepository.git(["rev-list", "--left-right", "--count", range, "--"], in: snapshot.repository.root),
@@ -101,10 +102,10 @@ struct GraphBranchInspector: View {
                 .buttonStyle(.borderedProminent).disabled(!canAct)
         }
         if reference.kind == .local && reference.pushUpstream == nil {
-            Button("Publish Branch") { push(reference) }.disabled(!canAct)
+            Button(zoomed: "Publish Branch") { push(reference) }.disabled(!canAct)
         }
         if snapshot.canMergeBranches(from: reference) {
-            Button("Merge into…") { merge(reference) }.disabled(!canAct)
+            Button(zoomed: "Merge into…") { merge(reference) }.disabled(!canAct)
         }
     }
 }

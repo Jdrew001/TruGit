@@ -148,6 +148,7 @@ private extension TabGroupColor {
 }
 
 struct RepositoryTabs: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let model: RepositoryModel
     let sidebarExpanded: Bool
@@ -178,7 +179,7 @@ struct RepositoryTabs: View {
                             }
                         }
                         addRepositoryButton.id("addRepository")
-                    }.padding(.leading, 2)
+                    }.padding(.leading, zoom(2))
                 }
                 .scrollIndicators(.hidden)
                 .onChange(of: model.activeID, initial: true) {
@@ -189,36 +190,36 @@ struct RepositoryTabs: View {
                 }
             }
             SettingsLink {
-                Image(systemName: "gearshape").frame(width: 32, height: 32).contentShape(Rectangle())
+                Image(systemName: "gearshape").frame(width: zoom(32), height: zoom(32)).contentShape(Rectangle())
             }
             .buttonStyle(.plain).accessibilityLabel("Settings").help("Settings (⌘,)")
         }
-        .padding(.horizontal, 6)
-        .frame(height: 36)
+        .padding(.horizontal, zoom(6))
+        .frame(height: zoom(36))
         .background(theme.workspace.sidebar)
         .overlay(alignment: .bottom) { theme.workspace.divider.frame(height: 1) }
         .sheet(item: $editingAlias) { tab in
             TabAliasEditor(tab: tab) { name in model.setAlias(name, for: tab) }
-                .zoomAppDialog()
+                .appZoomTypography()
         }
         .sheet(item: $groupEditor) { editor in
             GroupNameEditor(editor: editor) { model.organizeTabs(editor.change($0)) }
-                .zoomAppDialog()
+                .appZoomTypography()
         }
     }
 
     private func groupHeader(_ group: RepositoryTabGroup) -> some View {
         let active = group.collapsed && model.activeID.map { group.members.contains($0.path) } == true
         return Button { model.organizeTabs(.toggle(group.id)) } label: {
-            HStack(spacing: 5) {
-                Image(systemName: group.collapsed ? "chevron.right" : "chevron.down").font(.caption2)
+            HStack(spacing: zoom(5)) {
+                Image(systemName: group.collapsed ? "chevron.right" : "chevron.down").font(zoom.font(.caption2))
                 Text(group.name).lineLimit(1).truncationMode(.tail)
                 if group.collapsed { Text(group.members.count, format: .number).monospacedDigit() }
             }
-            .font(.caption.weight(.semibold)).foregroundStyle(group.color.tint)
-            .padding(.horizontal, 7).frame(height: 22)
-            .background(group.color.tint.opacity(active ? 0.27 : 0.13), in: RoundedRectangle(cornerRadius: 5))
-            .padding(.horizontal, 4).frame(maxWidth: 185, minHeight: 34)
+            .font(zoom.font(.caption).weight(.semibold)).foregroundStyle(group.color.tint)
+            .padding(.horizontal, zoom(7)).frame(height: zoom(22))
+            .background(group.color.tint.opacity(active ? 0.27 : 0.13), in: RoundedRectangle(cornerRadius: zoom(5)))
+            .padding(.horizontal, zoom(4)).frame(maxWidth: zoom(185), minHeight: zoom(34))
             .fixedSize(horizontal: true, vertical: false).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -253,7 +254,7 @@ struct RepositoryTabs: View {
         HStack(spacing: 0) {
             Button(action: model.openRepository) {
                 Image(systemName: "plus")
-                    .frame(width: 28, height: 34).contentShape(Rectangle())
+                    .frame(width: zoom(28), height: zoom(34)).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Add repository")
@@ -263,8 +264,8 @@ struct RepositoryTabs: View {
                 Button("Add Local Repositories…", action: model.openRepository)
                 Button("Clone Repository…", action: model.showCloneSheet)
             } label: {
-                Image(systemName: "chevron.down").font(.caption2)
-                    .frame(width: 18, height: 34).contentShape(Rectangle())
+                Image(systemName: "chevron.down").font(zoom.font(.caption2))
+                    .frame(width: zoom(18), height: zoom(34)).contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .accessibilityLabel("Repository options").help("Repository options")
@@ -277,7 +278,7 @@ struct RepositoryTabs: View {
         let title = sidebarExpanded ? "Hide Sidebar" : "Show Sidebar"
         return Button(action: toggleSidebar) {
             Image(systemName: sidebarExpanded ? "sidebar.leading" : "rectangle.leadinghalf.inset.filled.arrow.leading")
-                .frame(width: 36, height: 32).contentShape(Rectangle())
+                .frame(width: zoom(36), height: zoom(32)).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title).help(title)
@@ -285,13 +286,13 @@ struct RepositoryTabs: View {
 
     private func repositoryTab(_ tab: RepositoryTab, group: RepositoryTabGroup?) -> some View {
         let isSelected = tab.id == model.activeID
-        return HStack(spacing: 5) {
+        return HStack(spacing: zoom(5)) {
             Button { model.selectTab(tab.id) } label: {
                 Label(tab.title, systemImage: "arrow.triangle.branch")
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .padding(.leading, 8)
-                    .frame(maxWidth: 148, minHeight: 34, alignment: .leading)
+                    .padding(.leading, zoom(8))
+                    .frame(maxWidth: zoom(148), minHeight: zoom(34), alignment: .leading)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -300,18 +301,18 @@ struct RepositoryTabs: View {
 
             Button { model.closeTab(tab.id) } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 8, weight: .semibold))
+                    .font(.system(size: zoom(8), weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 22, height: 25).contentShape(Rectangle())
+                    .frame(width: zoom(22), height: zoom(25)).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Close \(tab.title)").help("Close tab")
         }
         .fixedSize(horizontal: true, vertical: false)
-        .font(.callout.weight(isSelected ? .semibold : .medium))
+        .font(zoom.font(.callout).weight(isSelected ? .semibold : .medium))
         .background(isSelected ? theme.workspace.panel : theme.workspace.sidebar)
         .overlay(alignment: .trailing) { theme.workspace.divider.frame(width: 1) }
-        .overlay(alignment: .bottom) { if let group { group.color.tint.frame(height: 2) } }
+        .overlay(alignment: .bottom) { if let group { group.color.tint.frame(height: zoom(2)) } }
         .contextMenu {
             Menu("Move Tab to Group") {
                 Button("New Group…") { groupEditor = .create(tab) }
@@ -332,6 +333,7 @@ struct RepositoryTabs: View {
 }
 
 private struct GroupNameEditor: View {
+    @Environment(\.appZoomLevel) private var zoom
     let editor: GroupEditor
     let save: (String) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -345,8 +347,8 @@ private struct GroupNameEditor: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(editor.initialName.isEmpty ? "New Tab Group" : "Rename Tab Group").font(.headline)
+        VStack(alignment: .leading, spacing: zoom(12)) {
+            Text(editor.initialName.isEmpty ? "New Tab Group" : "Rename Tab Group").font(zoom.font(.headline))
             TextField("Group name", text: $name).textFieldStyle(.roundedBorder).focused($focused)
             HStack {
                 Spacer()
@@ -354,12 +356,13 @@ private struct GroupNameEditor: View {
                 Button("Save") { save(name); dismiss() }.keyboardShortcut(.defaultAction)
                     .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-        }.padding(20).frame(width: 320)
+        }.padding(zoom(20)).frame(width: zoom(320))
         .onAppear { focused = true }
     }
 }
 
 private struct TabAliasEditor: View {
+    @Environment(\.appZoomLevel) private var zoom
     let tab: RepositoryTab
     let save: (String) -> Void
     @Environment(\.dismiss) private var dismiss
@@ -373,9 +376,9 @@ private struct TabAliasEditor: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Edit Tab Alias").font(.headline)
-            Text(tab.id.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+        VStack(alignment: .leading, spacing: zoom(12)) {
+            Text("Edit Tab Alias").font(zoom.font(.headline))
+            Text(tab.id.path).font(zoom.font(.caption)).foregroundStyle(.secondary).textSelection(.enabled)
             TextField(tab.folderName, text: $name).textFieldStyle(.roundedBorder)
                 .accessibilityLabel("Tab alias").focused($focused)
             HStack {
@@ -383,7 +386,7 @@ private struct TabAliasEditor: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") { save(name); dismiss() }.keyboardShortcut(.defaultAction)
             }
-        }.padding(20).frame(width: 360)
+        }.padding(zoom(20)).frame(width: zoom(360))
         .onAppear { focused = true }
     }
 }

@@ -21,6 +21,7 @@ struct BranchMergeReview: Identifiable {
 }
 
 struct MergeBranchesSheet: View {
+    @Environment(\.appZoomLevel) private var zoom
     @State var review: BranchMergeReview
     let root: URL
     let current: String
@@ -38,8 +39,8 @@ struct MergeBranchesSheet: View {
         let canConfirm = canMerge && ((try? incoming?.get()) ?? 0) > 0
         let local = review.branches.filter { $0.kind == .local }
         let sources = local.count == 1 ? review.branches.filter { $0.kind == .remote } : review.branches
-        VStack(alignment: .leading, spacing: 16) {
-            Label("Merge Branches", systemImage: RevisionOperation.merge.icon).font(.title3.bold())
+        VStack(alignment: .leading, spacing: zoom(16)) {
+            Label("Merge Branches", systemImage: RevisionOperation.merge.icon).font(zoom.font(.title3).bold())
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
                 branchPicker("Merge from", selection: $review.source, branches: sources)
                 branchPicker("Into branch", selection: $review.destination,
@@ -56,7 +57,7 @@ struct MergeBranchesSheet: View {
                         WorktreeLocation(owner: owner)
                     } else if action.target.name != current {
                         Text("TruGit will switch this worktree to “" + action.target.name + "” before merging.")
-                            .font(.callout).foregroundStyle(.secondary)
+                            .font(zoom.font(.callout)).foregroundStyle(.secondary)
                     }
                 case .failure(let error):
                     GitErrorDetails(title: "Couldn’t compare branches", message: error.localizedDescription)
@@ -70,8 +71,8 @@ struct MergeBranchesSheet: View {
             Divider()
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Merge") {
+                Button(zoomed: "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(zoomed: "Merge") {
                     guard canConfirm, let action else { return }
                     dismiss()
                     run(action)
@@ -80,7 +81,7 @@ struct MergeBranchesSheet: View {
                 .disabled(!canConfirm)
             }
         }
-        .padding(20).frame(width: 450)
+        .padding(zoom(20)).frame(width: zoom(450))
         .onChange(of: review.source?.id) {
             if review.source?.id == review.destination?.id { review.destination = nil }
         }
@@ -100,7 +101,7 @@ struct MergeBranchesSheet: View {
     private func branchPicker(_ title: String, selection: Binding<RepositoryReference?>,
                               branches: [RepositoryReference]) -> some View {
         GridRow {
-            Text(title).font(.callout.weight(.semibold))
+            Text(title).font(zoom.font(.callout).weight(.semibold))
             Picker(title, selection: selection) {
                 Text("Choose a branch…").tag(nil as RepositoryReference?)
                 ForEach(branches) { branch in

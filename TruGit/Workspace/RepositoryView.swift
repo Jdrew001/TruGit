@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct RepositoryView: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     @Environment(AvatarPreferences.self) private var avatars
     @Bindable var model: RepositoryModel
@@ -34,12 +35,12 @@ struct RepositoryView: View {
                 } icon: {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                 }
-                .font(.callout.weight(.medium))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                .font(zoom.font(.callout).weight(.medium))
+                .padding(.horizontal, zoom(14))
+                .padding(.vertical, zoom(10))
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: zoom(10)))
                 .shadow(color: .black.opacity(0.15), radius: 5, y: 2)
-                .padding(12)
+                .padding(zoom(12))
                 .allowsHitTesting(false)
                 .task(id: success.id) {
                     AccessibilityNotification.Announcement(success.message).post()
@@ -56,17 +57,17 @@ struct RepositoryView: View {
         .task(id: model.activeTab?.root) { await updateAvatarIdentity(for: model.activeTab?.root) }
         .sheet(item: $avatars.editing) { target in
             AvatarPicker(target: target, initial: avatars.preset(for: target))
-                .zoomAppDialog()
+                .appZoomTypography()
         }
         .onChange(of: repositoryReadyForFetch, initial: true) { _, repository in
             if repository != nil { model.fetchActiveRepositoryInBackground() }
         }
-        .sheet(isPresented: $model.showingClone) { CloneRepositorySheet(model: model).zoomAppDialog() }
+        .sheet(isPresented: $model.showingClone) { CloneRepositorySheet(model: model).appZoomTypography() }
         .sheet(item: $model.initialization) { review in
             InitializationSheet(review: review, cancel: { model.initialization = nil }) { selected in
                 model.initializeRepositories(review, selected: selected)
             }
-            .zoomAppDialog()
+            .appZoomTypography()
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if let failure = model.failure, !model.isLaunching {
@@ -79,9 +80,9 @@ struct RepositoryView: View {
                                     retry: canRetry ? { model.retryFailure(failure.id) } : nil,
                                     retryDisabled: model.isLoading, retrying: model.retryingFailureID == failure.id,
                                     dismiss: { model.failure = nil })
-                        .frame(maxWidth: 850)
+                        .frame(maxWidth: zoom(850))
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(8)
+                        .padding(zoom(8))
                 }
                 .background(theme.workspace.sidebar)
             }
@@ -116,9 +117,9 @@ struct RepositoryView: View {
             } description: {
                 Text("Choose an existing repository or initialize a folder with Git.")
             } actions: {
-                Button("Add Repository…", action: model.openRepository)
+                Button(zoomed: "Add Repository…", action: model.openRepository)
                     .buttonStyle(.borderedProminent)
-                Button("Clone Repository…", action: model.showCloneSheet)
+                Button(zoomed: "Clone Repository…", action: model.showCloneSheet)
                 SettingsLink { Label("Settings", systemImage: "gearshape") }
                 AppZoomControls()
             }
@@ -127,6 +128,7 @@ struct RepositoryView: View {
 }
 
 private struct InitializationSheet: View {
+    @Environment(\.appZoomLevel) private var zoom
     let review: RepositoryModel.InitializationReview
     let cancel: () -> Void
     let initialize: (Set<URL>) -> Void
@@ -141,11 +143,11 @@ private struct InitializationSheet: View {
 
     var body: some View {
         let multiple = review.folders.count > 1
-        VStack(alignment: .leading, spacing: 14) {
-            Text(multiple ? "Initialize Git Repositories?" : "Initialize Git Repository?").font(.headline)
+        VStack(alignment: .leading, spacing: zoom(14)) {
+            Text(multiple ? "Initialize Git Repositories?" : "Initialize Git Repository?").font(zoom.font(.headline))
             Text(multiple ? "Choose which folders to initialize and open in tabs." : "TruGit will initialize this folder and open it in a tab.")
             WorkspaceScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: zoom(12)) {
                     ForEach(review.folders) { request in
                         if multiple {
                             Toggle(isOn: Binding(
@@ -167,22 +169,22 @@ private struct InitializationSheet: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .frame(height: min(300, CGFloat(review.folders.count) * 46 + (review.openErrors.isEmpty ? 0 : 90)))
+            .frame(height: zoom(min(300, CGFloat(review.folders.count) * 46 + (review.openErrors.isEmpty ? 0 : 90))))
             HStack {
                 Spacer()
-                Button("Cancel", action: cancel).keyboardShortcut(.cancelAction)
-                Button(selected.count > 1 ? "Initialize \(selected.count) Repositories" : "Initialize Repository") {
+                Button(zoomed: "Cancel", action: cancel).keyboardShortcut(.cancelAction)
+                Button(zoomed: selected.count > 1 ? "Initialize \(selected.count) Repositories" : "Initialize Repository") {
                     initialize(selected)
                 }.keyboardShortcut(.defaultAction).disabled(selected.isEmpty)
             }
-        }.padding(20).frame(width: 480)
+        }.padding(zoom(20)).frame(width: zoom(480))
     }
 
     private func folderLabel(_ request: GitRepository.Initialization) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(request.folder.path).font(.callout.monospaced())
+        VStack(alignment: .leading, spacing: zoom(3)) {
+            Text(request.folder.path).font(zoom.font(.callout).monospaced())
             if let parent = request.enclosingRepository {
-                Text("Creates a separate repository inside " + parent.path + ".").font(.caption).foregroundStyle(.secondary)
+                Text("Creates a separate repository inside " + parent.path + ".").font(zoom.font(.caption)).foregroundStyle(.secondary)
             }
         }
     }

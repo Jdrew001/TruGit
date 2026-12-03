@@ -11,13 +11,14 @@ struct PullMessage: View {
 }
 
 private struct MarkdownMessage: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let source: String
     @State private var pages: [[MarkdownBlock]]?
     @State private var visiblePages = 1
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: 8) {
+        LazyVStack(alignment: .leading, spacing: zoom(8)) {
             if let pages {
                 ForEach(pages.prefix(visiblePages).indices, id: \.self) { page in
                     ForEach(pages[page].indices, id: \.self) { index in
@@ -26,10 +27,10 @@ private struct MarkdownMessage: View {
                 }
                 if visiblePages < pages.count {
                     Button("Show more of message") { visiblePages += 1 }
-                        .buttonStyle(.link).font(.caption)
+                        .buttonStyle(.link).font(zoom.font(.caption))
                 }
             } else if !source.isEmpty {
-                Color.clear.frame(height: 17).accessibilityHidden(true)
+                Color.clear.frame(height: zoom(17)).accessibilityHidden(true)
             }
         }
         .task {
@@ -40,18 +41,18 @@ private struct MarkdownMessage: View {
     }
 
     private func row(_ block: MarkdownBlock) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
+        HStack(alignment: .firstTextBaseline, spacing: zoom(6)) {
             if let marker = block.marker {
                 listMarker(marker)
-                    .frame(minWidth: 16, alignment: .trailing)
+                    .frame(minWidth: zoom(16), alignment: .trailing)
             }
             content(block.content)
         }
-        .padding(.leading, block.quote ? 12 : 0)
+        .padding(.leading, block.quote ? zoom(12) : 0)
         .overlay(alignment: .leading) {
             if block.quote {
-                RoundedRectangle(cornerRadius: 1)
-                    .fill(theme.pull.blue.opacity(0.5)).frame(width: 2)
+                RoundedRectangle(cornerRadius: zoom(1))
+                    .fill(theme.pull.blue.opacity(0.5)).frame(width: zoom(2))
                     .accessibilityHidden(true)
             }
         }
@@ -77,23 +78,23 @@ private struct MarkdownMessage: View {
         switch content {
         case .prose(let text, let heading):
             if let heading {
-                messageText(text).font(heading <= 2 ? .title3.weight(.semibold) : .headline)
-                    .accessibilityAddTraits(.isHeader).padding(.top, 3)
+                messageText(text).font(heading <= 2 ? zoom.font(.title3).weight(.semibold) : zoom.font(.headline))
+                    .accessibilityAddTraits(.isHeader).padding(.top, zoom(3))
             } else {
                 messageText(text)
             }
         case .code(let text, let language):
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: zoom(6)) {
                 if let language {
-                    Text(language).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                    Text(language).font(zoom.font(.caption2).monospaced()).foregroundStyle(.secondary)
                 }
-                messageText(text).font(.callout.monospaced())
+                messageText(text).font(zoom.font(.callout).monospaced())
             }
-            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.pull.inset, in: RoundedRectangle(cornerRadius: 6))
-            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(theme.pull.stroke).allowsHitTesting(false) }
+            .padding(zoom(10)).frame(maxWidth: .infinity, alignment: .leading)
+            .background(theme.pull.inset, in: RoundedRectangle(cornerRadius: zoom(6)))
+            .overlay { RoundedRectangle(cornerRadius: zoom(6)).strokeBorder(theme.pull.stroke).allowsHitTesting(false) }
         case .rule:
-            Divider().padding(.vertical, 3)
+            Divider().padding(.vertical, zoom(3))
         case .table(let table):
             ScrollView(.horizontal) {
                 Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 1) {
@@ -101,9 +102,9 @@ private struct MarkdownMessage: View {
                         GridRow {
                             ForEach(0..<table.columns, id: \.self) { column in
                                 messageText(row.cells[column] ?? AttributedString())
-                                    .font(row.header ? .callout.weight(.semibold) : .callout)
-                                    .padding(8)
-                                    .frame(width: 150, alignment: .leading)
+                                    .font(row.header ? zoom.font(.callout).weight(.semibold) : zoom.font(.callout))
+                                    .padding(zoom(8))
+                                    .frame(width: zoom(150), alignment: .leading)
                                     .frame(maxHeight: .infinity, alignment: .topLeading)
                                     .background(row.header ? theme.pull.rail : theme.pull.inset)
                             }
@@ -111,7 +112,7 @@ private struct MarkdownMessage: View {
                     }
                 }
                 .background(theme.pull.stroke)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .clipShape(RoundedRectangle(cornerRadius: zoom(6)))
             }
             .scrollBounceBehavior(.basedOnSize)
         }

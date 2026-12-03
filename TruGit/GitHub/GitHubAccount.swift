@@ -145,19 +145,20 @@ final class GitHubAccount {
 }
 
 struct GitHubConnectionStatus: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(GitHubAccount.self) private var account
 
     var body: some View {
         if account.restoration == .failed {
-            VStack(alignment: .leading, spacing: 9) {
+            VStack(alignment: .leading, spacing: zoom(9)) {
                 Label("Couldn’t restore GitHub connection", systemImage: "exclamationmark.circle")
-                    .font(.headline)
+                    .font(zoom.font(.headline))
                 if let error = account.error {
-                    Text(error).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                    Text(error).font(zoom.font(.callout)).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 Button("Retry connection", action: account.retryRestore)
             }
-            .padding(18)
+            .padding(zoom(18))
         } else {
             ProgressView("Checking GitHub connection…")
                 .accessibilityIdentifier("github-connection-checking")
@@ -166,6 +167,7 @@ struct GitHubConnectionStatus: View {
 }
 
 struct GitHubAccountView: View {
+    @Environment(\.appZoomLevel) private var zoom
     @Environment(AvatarPreferences.self) private var avatars
     @Environment(\.appTheme) private var theme
     @Environment(GitHubAccount.self) private var account
@@ -177,7 +179,7 @@ struct GitHubAccountView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: zoom(16)) {
             if account.restoration == .checking {
                 GitHubConnectionStatus().frame(maxWidth: .infinity)
             } else {
@@ -186,25 +188,25 @@ struct GitHubAccountView: View {
                 accountControls
             }
         }
-        .padding(22).frame(width: 440).background(theme.pull.rail, in: RoundedRectangle(cornerRadius: 10))
+        .padding(zoom(22)).frame(width: zoom(440)).background(theme.pull.rail, in: RoundedRectangle(cornerRadius: zoom(10)))
         .preferredColorScheme(.dark)
         .task { account.restore() }
     }
 
     private var accountHeader: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: zoom(12)) {
             if account.client != nil, let preset = avatars.appearance.preset(for: .github(account.login)) {
                 AvatarArtwork(preset: preset, size: 42)
             } else {
                 Image(systemName: account.client == nil ? "key.fill" : "person.crop.circle.badge.checkmark")
-                    .font(.system(size: 21)).foregroundStyle(theme.pull.mint).frame(width: 42, height: 42)
-                    .background(theme.pull.mint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                    .font(.system(size: zoom(21))).foregroundStyle(theme.pull.mint).frame(width: zoom(42), height: zoom(42))
+                    .background(theme.pull.mint.opacity(0.12), in: RoundedRectangle(cornerRadius: zoom(10)))
             }
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: zoom(3)) {
                 Text(showsTokenEditor && !account.hasStoredToken ? "Connect to GitHub" : "GitHub account")
-                    .font(.title2.bold())
+                    .font(zoom.font(.title2).bold())
                 Text(account.client == nil ? "Create and review pull requests from TruGit." : "Connected as @" + account.login)
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(zoom.font(.callout)).foregroundStyle(.secondary)
             }
         }
     }
@@ -217,7 +219,7 @@ struct GitHubAccountView: View {
             GitHubConnectionStatus()
         } else {
             Label("Token saved in your macOS Keychain", systemImage: "lock")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(zoom.font(.caption)).foregroundStyle(.secondary)
         }
         if let error = account.error, showsTokenEditor || account.restoration == .resolved {
             Text(error).foregroundStyle(theme.pull.amber).textSelection(.enabled)
@@ -248,24 +250,24 @@ struct GitHubAccountView: View {
     }
 
     private var tokenEditor: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: zoom(16)) {
+            VStack(alignment: .leading, spacing: zoom(7)) {
                 HStack {
-                    Text("Personal access token").font(.callout.weight(.semibold))
+                    Text("Personal access token").font(zoom.font(.callout).weight(.semibold))
                     Spacer()
                     Link("Create token ↗", destination: URL(string: "https://github.com/settings/personal-access-tokens/new")!)
-                        .font(.caption).foregroundStyle(theme.pull.mint)
+                        .font(zoom.font(.caption)).foregroundStyle(theme.pull.mint)
                 }
                 SecureField("Paste your token", text: $token)
-                    .textFieldStyle(.plain).padding(10).pullCard().accessibilityLabel("Personal access token")
-                Label("Saved in your macOS Keychain", systemImage: "lock").font(.caption).foregroundStyle(.secondary)
+                    .textFieldStyle(.plain).padding(zoom(10)).pullCard().accessibilityLabel("Personal access token")
+                Label("Saved in your macOS Keychain", systemImage: "lock").font(zoom.font(.caption)).foregroundStyle(.secondary)
             }
-            VStack(alignment: .leading, spacing: 7) {
-                Text("Fine-grained token access").font(.callout.weight(.semibold))
-                Text("Select the repositories you want to use.").font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: zoom(7)) {
+                Text("Fine-grained token access").font(zoom.font(.callout).weight(.semibold))
+                Text("Select the repositories you want to use.").font(zoom.font(.caption)).foregroundStyle(.secondary)
                 HStack { Text("Pull requests"); Spacer(); Text("Read and write").foregroundStyle(.secondary) }
                 HStack { Text("Contents"); Spacer(); Text("Read").foregroundStyle(.secondary) }
-            }.font(.callout).padding(12).pullCard()
+            }.font(zoom.font(.callout)).padding(zoom(12)).pullCard()
         }
     }
 
