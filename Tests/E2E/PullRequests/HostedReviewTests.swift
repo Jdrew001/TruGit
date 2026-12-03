@@ -82,7 +82,8 @@ final class HostedReviewTests: TruGitUITestCase {
         clickVisible(app.buttons["Cancel"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: receipt.path))
 
-        clickVisible(close)
+        app.buttons["pull-request-42"].rightClick()
+        app.menuItems["Close pull request…"].click()
         clickVisible(app.buttons["Close Pull Request"])
         try checkRequest("pulls/42", method: "PATCH", fields: ["state": "closed"])
         expectText("No open pull requests")
@@ -247,6 +248,77 @@ final class HostedReviewTests: TruGitUITestCase {
         var data = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any])
         data["pages"] = try make(data)
         try JSONSerialization.data(withJSONObject: data).write(to: fixture, options: .atomic)
+    }
+
+    func testMyReviewFiltersAcrossPagesAndShowsDevin() throws {
+        try writePages { data in
+            let first = try XCTUnwrap(data["pull"] as? [String: Any])
+            var devin = first
+            devin["number"] = 88
+            devin["title"] = "Update billing summary"
+            devin["user"] = ["login": "devin-ai-integration[bot]"]
+            let empty: [String: Any] = ["nodes": []]
+            let pulls: [String: Any] = [
+                "pr42": ["submitted": empty, "decision": empty, "viewerLatestReviewRequest": ["id": "RR42"]],
+                "pr88": [
+                    "submitted": ["nodes": [["state": "COMMENTED"]]],
+                    "decision": ["nodes": [["state": "APPROVED"]]],
+                    "viewerLatestReviewRequest": NSNull()
+                ]
+            ]
+            return [
+                "/repos/example/review/pulls|open|1": [
+                    "body": [first], "headers": ["Link": "<https://api.github.com/next>; rel=\"next\""]
+                ],
+                "/repos/example/review/pulls|open|2": ["body": [devin]],
+                "/graphql||1": ["body": ["data": ["repository": pulls]]]
+            ]
+        }
+
+        app.launchArguments += ["-appTheme", "cyberpunk2077"]
+        openPR()
+        let requested = app.buttons["pull-request-42"]
+        let approved = app.buttons["pull-request-88"]
+        XCTAssertEqual(requested.value as? String, "Review requested from me")
+        XCTAssertFalse(approved.exists)
+
+        chooseReviewFilter("Approved by me")
+        XCTAssertTrue(approved.waitForExistence(timeout: 10))
+        XCTAssertEqual(approved.value as? String, "My review: Approved")
+        XCTAssertTrue(approved.label.contains("devin-ai-integration[bot]"))
+        XCTAssertFalse(requested.exists)
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "TruGit inbox with Devin and review status"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        chooseReviewFilter("Requested from me")
+        XCTAssertTrue(requested.waitForExistence(timeout: 10))
+        XCTAssertFalse(approved.exists)
+    }
+
+    func testUnavailableReviewStatusIsNotTreatedAsUnreviewed() throws {
+        try writePages { _ in
+            ["/graphql||1": ["body": ["errors": [["message": "Access denied"]]]]]
+        }
+        openPR()
+        let pull = app.buttons["pull-request-42"]
+        XCTAssertEqual(pull.value as? String, "My review status unavailable")
+
+        chooseReviewFilter("No review from me")
+        expectText("Some review statuses are unavailable.")
+        XCTAssertFalse(pull.exists)
+
+        try writePages { _ in [:] }
+        clickVisible(app.links["Retry review status"])
+        XCTAssertTrue(pull.waitForExistence(timeout: 10))
+        XCTAssertEqual(pull.value as? String, "No review from me")
+    }
+
+    private func chooseReviewFilter(_ title: String) {
+        let menu = app.descendants(matching: .any).matching(identifier: "My review").firstMatch
+        clickVisible(menu)
+        app.menuItems[title].click()
     }
 
     func testExpandedInboxShowsMetadataAndFindsAPullOutsideTheList() throws {

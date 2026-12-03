@@ -88,6 +88,58 @@ struct PullRequestSummary: Decodable, Identifiable, Sendable {
     func date(for order: PullRequestOrder) -> Date? { order == .updated ? updatedAt : createdAt }
 }
 
+struct PersonalPullReview: Sendable {
+    enum Outcome: String, Decodable, Sendable {
+        case approved = "APPROVED"
+        case changesRequested = "CHANGES_REQUESTED"
+        case commented = "COMMENTED"
+        case dismissed = "DISMISSED"
+
+        var title: String {
+            switch self {
+            case .approved: "Approved"
+            case .changesRequested: "Changes requested"
+            case .commented: "Commented"
+            case .dismissed: "Dismissed"
+            }
+        }
+    }
+
+    let outcome: Outcome?
+    let requested: Bool
+}
+
+enum PullReviewFilter: String, CaseIterable {
+    case any, reviewed, approved, changesRequested, commented, dismissed, requested, unreviewed
+
+    var title: String {
+        switch self {
+        case .any: "Any review status"
+        case .reviewed: "Reviewed by me"
+        case .approved: "Approved by me"
+        case .changesRequested: "Changes requested by me"
+        case .commented: "Commented review"
+        case .dismissed: "Dismissed review"
+        case .requested: "Requested from me"
+        case .unreviewed: "No review from me"
+        }
+    }
+
+    func includes(_ review: PersonalPullReview?) -> Bool {
+        guard let review else { return self == .any }
+        switch self {
+        case .any: return true
+        case .reviewed: return review.outcome != nil
+        case .approved: return review.outcome == .approved
+        case .changesRequested: return review.outcome == .changesRequested
+        case .commented: return review.outcome == .commented
+        case .dismissed: return review.outcome == .dismissed
+        case .requested: return review.requested
+        case .unreviewed: return review.outcome == nil
+        }
+    }
+}
+
 struct GitHubPull: Decodable, Identifiable, Sendable {
     struct Branch: Decodable, Sendable { let label: String; let sha: String }
     let number: Int

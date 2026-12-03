@@ -186,6 +186,9 @@ struct PullBrowser: View {
     @Binding var showsInbox: Bool
     @State private var filter = "open"
     @State private var order = PullRequestOrder.updated
+    @State private var reviewFilter = PullReviewFilter.any
+    @State private var reviews: [Int: PersonalPullReview] = [:]
+    @State private var reviewStatusUnavailable = false
     @State private var search = ""
     @State private var expanded = false
     @State private var rows: [PullRequestSummary] = []
@@ -201,6 +204,9 @@ struct PullBrowser: View {
     @State private var nextPage: Request?
     @State private var requestedPage: Request?
     @State private var loadedScope: Scope?
+    @State private var closeTarget: Int?
+    @State private var closingNumber: Int?
+    @State private var closeError: String?
 
     init(api: GitHubAPI, login: String, repo: GitHubRepository, remotes: [GitHubRepository], branch: String,
          showsInbox: Binding<Bool>, linkedNumber: Int?) {
@@ -217,6 +223,7 @@ struct PullBrowser: View {
         let state: String
         let order: PullRequestOrder
         let search: String
+        let review: PullReviewFilter
     }
 
     private struct Request: Equatable {
@@ -228,7 +235,8 @@ struct PullBrowser: View {
     }
 
     private var scope: Scope {
-        Scope(state: filter, order: order, search: String(search.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160)))
+        Scope(state: filter, order: order,
+              search: String(search.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160)), review: reviewFilter)
     }
 
     private var request: Request {
@@ -276,10 +284,28 @@ struct PullBrowser: View {
         }
         .onChange(of: scope) { requestedPage = nil }
         .task(id: current) { await load(current) }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if let closeError {
+                HStack(spacing: 8) {
+                    Text(closeError).font(.callout).foregroundStyle(theme.pull.amber).textSelection(.enabled)
+                    Spacer(minLength: 8)
+                    Button("Dismiss") { self.closeError = nil }
+                }
+                .padding(10)
+                .background(theme.pull.inset)
+            }
+        }
+        .alert("Close pull request #\(closeTarget ?? 0)?", isPresented: confirmingClose, presenting: closeTarget) { number in
+            Button("Cancel", role: .cancel) {}
+            Button("Close Pull Request", role: .destructive) { Task { await closePull(number) } }
+        } message: { _ in
+            Text("GitHub will close this pull request without merging it.")
+        }
         .sheet(isPresented: $creating) {
             NewPullRequestView(api: api, repo: repo, repos: remotes, localBranch: branch) { created in
                 preferred = created.number
                 filter = "open"
+                reviewFilter = .any
                 search = ""
                 expanded = false
                 revision += 1
@@ -302,11 +328,10 @@ struct PullBrowser: View {
     @ViewBuilder
     private var detail: some View {
         if let selected {
-            PullDetailView(api: api, repo: repo, number: selected, login: login, refresh: detailRevision) { number in
-                if filter == "open" { rows.removeAll { $0.number == number } }
-                revision += 1
-            }
-            .id(selected)
+            PullDetailView(api: api, repo: repo, number: selected, login: login, refresh: detailRevision,
+                           closing: closingNumber == selected, didSubmitReview: { revision += 1 },
+                           requestClose: { requestClosing(selected) })
+                .id(selected)
         } else {
             ContentUnavailableView("Select a pull request", systemImage: "arrow.triangle.pull",
                                    description: Text("Open a pull request to review its code and conversation."))
@@ -320,11 +345,20 @@ struct PullBrowser: View {
             Divider()
             if columns { columnHeadings }
             ScrollView {
-                LazyVStack(spacing: 0) {
+                LazyVStack(spacing: columns ? 0 : 4) {
                     ForEach(visibleRows) { pull in
-                        PullInboxRow(pull: pull, order: order, columns: columns, selected: selected == pull.number) {
+                        PullInboxRow(pull: pull, review: reviews[pull.number], order: order, columns: columns,
+                                     selected: selected == pull.number, closing: closingNumber == pull.number) {
                             selected = pull.number
                             expanded = false
+                        }
+                        .contextMenu {
+                            if pull.state == "open" {
+                                Button(role: .destructive) { requestClosing(pull.number) } label: {
+                                    Label("Close pull request…", systemImage: "xmark.circle")
+                                }
+                                .disabled(closingNumber != nil)
+                            }
                         }
                     }
                     listMessage
@@ -337,35 +371,52 @@ struct PullBrowser: View {
         .background(theme.pull.rail)
     }
 
-    @ViewBuilder
     private var inboxControls: some View {
-        if expanded {
-            HStack(spacing: 12) {
+        VStack(spacing: 9) {
+            HStack(spacing: 8) {
                 statePicker
-                searchField.frame(maxWidth: 360)
-                sortPicker.fixedSize()
-                Spacer(minLength: 4)
-                listCount
-                listModeButton
+                Spacer(minLength: 0)
+                if expanded { listCount }
                 listActions
             }
-            .padding(.horizontal, 19).padding(.vertical, 12)
-        } else {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    statePicker
-                    Spacer(minLength: 0)
-                    listActions
-                }
+            HStack(spacing: 10) {
                 searchField
-                HStack {
-                    listModeButton
-                    Spacer(minLength: 4)
-                    sortPicker
+                if expanded { inboxFilters }
+            }
+            if !expanded { inboxFilters }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 11)
+    }
+
+    private var inboxFilters: some View {
+        HStack(spacing: 9) {
+            reviewMenu
+            Spacer(minLength: 0)
+            sortMenu
+            listModeButton
+        }
+        .fixedSize(horizontal: expanded, vertical: false)
+    }
+
+    private var reviewMenu: some View {
+        Menu {
+            ForEach(PullReviewFilter.allCases, id: \.self) { filter in
+                Button {
+                    reviewFilter = filter
+                } label: {
+                    if filter == reviewFilter { Label(filter.title, systemImage: "checkmark") }
+                    else { Text(filter.title) }
                 }
             }
-            .padding(12)
+        } label: {
+            Label(reviewFilter == .any ? "My review" : reviewFilter.title, systemImage: "line.3.horizontal.decrease")
+                .lineLimit(1).font(.caption.weight(.medium))
+                .foregroundStyle(reviewFilter == .any ? Color.primary : theme.pull.blue)
         }
+        .menuStyle(.borderlessButton)
+        .accessibilityLabel("My review")
+        .accessibilityValue(reviewFilter.title)
+        .help("Filter by your GitHub reviews")
     }
 
     private var statePicker: some View {
@@ -379,9 +430,10 @@ struct PullBrowser: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search title, @author, or #number", text: $search)
+            TextField("Search pull requests", text: $search)
                 .textFieldStyle(.plain)
                 .accessibilityLabel("Search pull requests")
+                .help("Search titles, @author, or #number")
             if !search.isEmpty {
                 inboxButton("Clear search", icon: "xmark.circle.fill") { search = "" }
             }
@@ -391,11 +443,19 @@ struct PullBrowser: View {
         .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(theme.pull.stroke).allowsHitTesting(false) }
     }
 
-    private var sortPicker: some View {
-        Picker("Sort pull requests", selection: $order) {
-            ForEach(PullRequestOrder.allCases, id: \.self) { Text($0.title).tag($0) }
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort pull requests", selection: $order) {
+                ForEach(PullRequestOrder.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+                .font(.system(size: 11, weight: .semibold))
         }
-        .labelsHidden().controlSize(.small)
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .accessibilityLabel("Sort pull requests")
+        .help("Sort · \(order.title)")
     }
 
     private var listActions: some View {
@@ -414,12 +474,15 @@ struct PullBrowser: View {
 
     private var listModeButton: some View {
         Button { expanded.toggle() } label: {
-            Label(expanded ? "Split view" : "Full list",
-                  systemImage: expanded ? "rectangle.split.2x1" : "arrow.up.left.and.arrow.down.right")
-                .font(.caption.weight(.medium))
+            if expanded {
+                Label("Split view", systemImage: "rectangle.split.2x1").font(.caption.weight(.medium))
+            } else {
+                Image(systemName: "arrow.up.left.and.arrow.down.right").font(.caption.weight(.medium))
+            }
         }
         .buttonStyle(.borderless).fixedSize()
         .accessibilityLabel(expanded ? "Return to split view" : "Expand pull request list")
+        .help(expanded ? "Return to split view" : "Expand pull request list")
     }
 
     @ViewBuilder
@@ -458,14 +521,61 @@ struct PullBrowser: View {
                 .textSelection(.enabled).padding(12)
         } else if loading {
             ProgressView().controlSize(.small).padding(12)
-        } else if visibleRows.isEmpty {
-            Label(scope.search.isEmpty ? "No \(filter) pull requests" : "No matching \(filter) pull requests",
-                  systemImage: scope.search.isEmpty ? "tray" : "magnifyingglass")
-                .font(.callout).foregroundStyle(.secondary).padding(.vertical, 18)
-        } else if let nextPage, nextPage.scope == scope, nextPage.revision == revision {
-            Button("Load more") { requestedPage = nextPage }
+                .accessibilityLabel("Loading pull requests")
+        } else {
+            if reviewStatusUnavailable {
+                VStack(spacing: 6) {
+                    Text("Some review statuses are unavailable.")
+                        .font(.caption).foregroundStyle(theme.pull.amber)
+                    Button("Retry review status") { revision += 1 }
+                        .buttonStyle(.link)
+                }
                 .padding(12)
+            }
+            if let nextPage, nextPage.scope == scope, nextPage.revision == revision {
+                Button(visibleRows.isEmpty && reviewFilter != .any ? "Search more pull requests" : "Load more") {
+                    requestedPage = nextPage
+                }
+                .padding(12)
+            } else if visibleRows.isEmpty && !reviewStatusUnavailable {
+                Label(emptyListTitle, systemImage: scope.search.isEmpty && reviewFilter == .any ? "tray" : "magnifyingglass")
+                    .font(.callout).foregroundStyle(.secondary).padding(.vertical, 18)
+            }
         }
+    }
+
+    private var emptyListTitle: String {
+        if reviewFilter != .any { return "No pull requests match your review filter" }
+        return scope.search.isEmpty ? "No \(filter) pull requests" : "No matching \(filter) pull requests"
+    }
+
+    private struct InboxPage {
+        let items: [PullRequestSummary]
+        let reviews: [Int: PersonalPullReview]
+        let reviewStatusUnavailable: Bool
+        let next: Request?
+    }
+
+    private func fetchInboxPage(_ first: Request) async throws -> InboxPage {
+        // A filter can exclude an entire page. Check the next few pages before asking to continue.
+        var page = try await fetchPage(first)
+        for _ in 0..<2 {
+            guard page.items.isEmpty, !page.reviewStatusUnavailable, let next = page.next else { break }
+            page = try await fetchPage(next)
+        }
+        return page
+    }
+
+    private func fetchPage(_ request: Request) async throws -> InboxPage {
+        let incoming = request.scope
+        let result = try await api.pulls(repo, state: incoming.state, order: incoming.order,
+                                         search: incoming.search, page: request.page)
+        let numbers = Set(result.items.map(\.number)).sorted()
+        let reviewStatus = (try? await api.personalReviews(repo, numbers: numbers, login: login)) ?? [:]
+        try Task.checkCancellation()
+        let matches = result.items.filter { incoming.review.includes(reviewStatus[$0.number]) }
+        return InboxPage(items: matches, reviews: reviewStatus, reviewStatusUnavailable: reviewStatus.count != numbers.count,
+                         next: result.more ? request.next() : nil)
     }
 
     private func load(_ request: Request) async {
@@ -474,33 +584,70 @@ struct PullBrowser: View {
         let replaced = previousScope != incoming
         loading = true
         error = nil
+        defer { if !Task.isCancelled { loading = false } }
         if replaced {
             if let previousScope, previousScope.state != incoming.state { selected = nil }
             rows = []
             nextPage = nil
+            reviews = [:]
+            reviewStatusUnavailable = false
         }
         do {
-            if replaced && !incoming.search.isEmpty { try await Task.sleep(for: .milliseconds(350)) }
-            let result = try await api.pulls(repo, state: incoming.state, order: incoming.order,
-                                             search: incoming.search, page: request.page)
-            try Task.checkCancellation()
-            var existing = request.page == 1 ? [] : Set(rows.map(\.number))
-            let newRows = result.items.filter { existing.insert($0.number).inserted }
-            rows = request.page == 1 ? newRows : rows + newRows
-            loadedScope = incoming
-            nextPage = result.more ? request.next() : nil
-            if let preferred {
-                selected = preferred
-                self.preferred = nil
-            } else if selected == nil || (previousScope != nil && replaced && !rows.contains(where: { $0.number == selected })) {
-                selected = rows.first?.number
+            if previousScope?.search != incoming.search && !incoming.search.isEmpty {
+                try await Task.sleep(for: .milliseconds(350))
             }
+            let result = try await fetchInboxPage(request)
+            try Task.checkCancellation()
+            let replacingRows = request.page == 1
+            var existing = replacingRows ? [] : Set(rows.map(\.number))
+            let newRows = result.items.filter { existing.insert($0.number).inserted }
+            rows = replacingRows ? newRows : rows + newRows
+            reviews = replacingRows ? result.reviews : reviews.merging(result.reviews) { _, latest in latest }
+            reviewStatusUnavailable = result.reviewStatusUnavailable || (!replacingRows && reviewStatusUnavailable)
+            loadedScope = incoming
+            nextPage = result.next
+            updateSelection(previousScope: previousScope, incoming: incoming)
         } catch {
-            guard !Task.isCancelled else { return }
-            self.error = error.localizedDescription
+            if !Task.isCancelled { self.error = error.localizedDescription }
         }
-        if !Task.isCancelled { loading = false }
     }
+
+    private func updateSelection(previousScope: Scope?, incoming: Scope) {
+        if let preferred {
+            selected = preferred
+            self.preferred = nil
+        } else if selected == nil {
+            selected = rows.first?.number
+        } else if let previousScope, previousScope.search != incoming.search,
+                  !rows.contains(where: { $0.number == selected }) {
+            selected = rows.first?.number
+        }
+    }
+
+    private var confirmingClose: Binding<Bool> {
+        Binding(get: { closeTarget != nil }, set: { if !$0 { closeTarget = nil } })
+    }
+
+    private func requestClosing(_ number: Int) {
+        guard closingNumber == nil else { return }
+        closeTarget = number
+    }
+
+    private func closePull(_ number: Int) async {
+        guard closingNumber == nil else { return }
+        closingNumber = number
+        closeError = nil
+        defer { closingNumber = nil }
+        do {
+            _ = try await api.closePull(repo, number)
+            if filter == "open" { rows.removeAll { $0.number == number } }
+            if selected == number { detailRevision += 1 }
+            revision += 1
+        } catch {
+            closeError = error.localizedDescription
+        }
+    }
+
 }
 
 private struct PullInboxRow: View {
@@ -510,9 +657,11 @@ private struct PullInboxRow: View {
     static let statusWidth: CGFloat = 74
 
     let pull: PullRequestSummary
+    let review: PersonalPullReview?
     let order: PullRequestOrder
     let columns: Bool
     let selected: Bool
+    let closing: Bool
     let action: () -> Void
     @State private var hovering = false
 
@@ -521,17 +670,21 @@ private struct PullInboxRow: View {
             if columns { tableRow } else { compactRow }
         }
         .buttonStyle(.plain)
-        .background(selected ? theme.pull.blue.opacity(0.13) : hovering ? theme.pull.surface : .clear,
-                    in: RoundedRectangle(cornerRadius: 6))
-        .overlay(alignment: .leading) {
-            if selected { Capsule().fill(theme.pull.blue).frame(width: 3).padding(.vertical, 7) }
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 7)
+            shape.fill(selected ? theme.pull.blue.opacity(0.14) : hovering ? theme.pull.surface : .clear)
+            if selected {
+                shape.strokeBorder(theme.pull.blue.opacity(0.42))
+                    .shadow(color: theme.pull.blue.opacity(theme.neonGlowOpacity * 0.55), radius: 4)
+            }
         }
         .overlay(alignment: .bottom) {
-            if !selected { Divider().padding(.horizontal, 11) }
+            if columns && !selected { Divider().padding(.horizontal, 11) }
         }
         .onHover { hovering = $0 }
         .accessibilityLabel("\(pull.title), #\(pull.number), \(pull.author), \(order.dateHeading) \(dateText), \(pull.status.rawValue)")
         .accessibilityIdentifier("pull-request-\(pull.number)")
+        .accessibilityValue(reviewAccessibilityValue)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(pull.title)
     }
@@ -540,7 +693,10 @@ private struct PullInboxRow: View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 5) {
                 title
-                number
+                HStack(spacing: 8) {
+                    number
+                    reviewLabels
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             author.frame(width: Self.authorWidth, alignment: .leading)
@@ -552,21 +708,62 @@ private struct PullInboxRow: View {
     }
 
     private var compactRow: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            title
-            HStack(spacing: 6) {
-                author
-                Spacer(minLength: 0)
-                date.fixedSize()
-            }
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 7) {
                 number
-                PullStatus(status: pull.status)
+                if pull.status != .open { PullStatus(status: pull.status) }
+                Spacer(minLength: 0)
+                if closing { ProgressView().controlSize(.small).accessibilityHidden(true) }
+                date.fixedSize()
+            }
+            title
+            author
+            if review?.outcome != nil || review?.requested == true {
+                reviewLabels
             }
         }
-        .padding(.horizontal, 11).padding(.vertical, 8)
+        .padding(.horizontal, 11).padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private var reviewLabels: some View {
+        if let review {
+            HStack(spacing: 5) {
+                if let outcome = review.outcome {
+                    let (icon, color): (String, Color) = switch outcome {
+                    case .approved: ("checkmark.circle.fill", theme.pull.mint)
+                    case .changesRequested: ("exclamationmark.bubble.fill", theme.pull.amber)
+                    case .commented: ("text.bubble.fill", theme.pull.blue)
+                    case .dismissed: ("arrow.uturn.backward.circle", Color.secondary)
+                    }
+                    reviewLabel(outcome.title, icon: icon, tint: color)
+                }
+                if review.requested {
+                    reviewLabel("Requested", icon: "bell", tint: theme.pull.violet)
+                        .help("GitHub has requested your review")
+                }
+            }
+        }
+    }
+
+    private func reviewLabel(_ title: String, icon: String, tint: Color) -> some View {
+        Label(title, systemImage: icon)
+            .font(.caption2.weight(.semibold))
+            .lineLimit(1)
+            .foregroundStyle(tint)
+            .padding(.horizontal, 6).padding(.vertical, 3)
+            .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 4))
+    }
+
+    private var reviewAccessibilityValue: String {
+        if closing { return "Closing pull request" }
+        guard let review else { return "My review status unavailable" }
+        let outcome = review.outcome.map { "My review: \($0.title)" }
+        let requested = review.requested ? "Review requested from me" : nil
+        let labels = [outcome, requested].compactMap { $0 }
+        return labels.isEmpty ? "No review from me" : labels.joined(separator: ", ")
     }
 
     private var title: some View {
@@ -582,8 +779,8 @@ private struct PullInboxRow: View {
 
     private var author: some View {
         HStack(spacing: 6) {
-            PullAvatar(name: pull.author, size: 18)
-            Text(pull.author).lineLimit(1).truncationMode(.tail)
+            PullAvatar(name: pull.author, size: 22)
+            Text(PullAvatar.displayName(for: pull.author)).lineLimit(1).truncationMode(.tail)
         }
         .font(.system(size: 12, weight: .medium))
         .help(pull.author)
