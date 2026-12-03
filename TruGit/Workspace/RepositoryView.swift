@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RepositoryView: View {
     @Environment(\.appTheme) private var theme
+    @Environment(AvatarPreferences.self) private var avatars
     @Bindable var model: RepositoryModel
     @AppStorage(PreferenceKey.launchAnimation) private var launchAnimation = true
     @AppStorage("repositorySidebarExpanded") private var sidebarExpanded = true
@@ -15,6 +16,7 @@ struct RepositoryView: View {
     }
 
     var body: some View {
+        @Bindable var avatars = avatars
         ZStack {
             if model.isLaunching && launchAnimation {
                 LaunchSplash().transition(.opacity)
@@ -51,6 +53,11 @@ struct RepositoryView: View {
             model.restoreSession(minimumDisplayTime: launchAnimation ? duration : .zero)
         }
         .task(id: model.activeTab?.root) { await model.observeActiveRepository() }
+        .task(id: model.activeTab?.root) { await updateAvatarIdentity(for: model.activeTab?.root) }
+        .sheet(item: $avatars.editing) { target in
+            AvatarPicker(target: target, initial: avatars.preset(for: target))
+                .zoomAppDialog()
+        }
         .onChange(of: repositoryReadyForFetch, initial: true) { _, repository in
             if repository != nil { model.fetchActiveRepositoryInBackground() }
         }
@@ -79,6 +86,14 @@ struct RepositoryView: View {
                 .background(theme.workspace.sidebar)
             }
         }
+    }
+
+    private func updateAvatarIdentity(for root: URL?) async {
+        avatars.gitAuthor = nil
+        guard let root else { return }
+        let author = await AvatarIdentity.configuredGitAuthor(in: root)
+        guard !Task.isCancelled else { return }
+        avatars.gitAuthor = author
     }
 
     @ViewBuilder

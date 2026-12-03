@@ -205,6 +205,8 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
     let columns: HistoryColumns
     let viewportWidth: CGFloat
     @Binding var graphOffset: CGFloat
+    let avatarAppearance: AvatarAppearance
+    let assignAvatar: (AvatarIdentity) -> Void
     let historyScrolled: (CGFloat) -> Void
     let snapshot: RepositorySnapshot
     @Binding var selection: HistorySelection?
@@ -272,6 +274,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         let themeChanged = table.theme != theme
         let layoutChanged = coordinator.parent.columns != columns
         let actionsChanged = coordinator.parent.canAct != canAct
+        let avatarsChanged = coordinator.parent.avatarAppearance != avatarAppearance
         let offset = columns.clampGraphOffset(graphOffset)
         let offsetChanged = coordinator.displayedGraphOffset != offset
         updateColumnLayout(in: scroll, table: table)
@@ -301,7 +304,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                 }
             }
             table.reloadData()
-        } else if actionsChanged || themeChanged {
+        } else if actionsChanged || themeChanged || avatarsChanged {
             // Hosted badges capture their colors and actions when their row is configured.
             table.reloadData()
         } else if layoutChanged || offsetChanged {
@@ -430,6 +433,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             let badges = badgesByCommit[item.id] ?? []
             cell.graphOffset = displayedGraphOffset
             cell.configure(item, columns: parent.columns, head: item.id == parent.snapshot.repository.headID, theme: parent.theme,
+                           preset: parent.avatarAppearance.preset(for: item.commit.avatarIdentity),
                            badges: badges.isEmpty ? nil : AnyView(parent.badges(badges, item.color).id(item.id)))
             return cell
         }
@@ -574,7 +578,20 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                 item.isEnabled = !choices.isEmpty
                 menu.addItem(item)
             }
+            if clicked == nil, let index = parent.graph.indexByID[point.oid] {
+                let identity = parent.graph.rows[index].commit.avatarIdentity
+                menu.addItem(.separator())
+                let avatar = NSMenuItem(title: "Assign avatar…", action: #selector(openAvatarPicker(_:)), keyEquivalent: "")
+                avatar.target = self
+                avatar.representedObject = identity
+                menu.addItem(avatar)
+            }
             return menu
+        }
+
+        @objc private func openAvatarPicker(_ item: NSMenuItem) {
+            guard let identity = item.representedObject as? AvatarIdentity else { return }
+            parent.assignAvatar(identity)
         }
 
         @objc private func switchBranch(_ item: NSMenuItem) {
@@ -787,6 +804,7 @@ private final class CommitCell: NSTableCellView {
     private var head = false
     private var initials = ""
     private var authorGlyph: NSImage?
+    private var customAvatar: NSImage?
     private var theme = AppTheme.trugit
     override var isFlipped: Bool { true }
 
@@ -807,12 +825,14 @@ private final class CommitCell: NSTableCellView {
 
     required init?(coder: NSCoder) { nil }
 
-    func configure(_ row: CommitGraph.Row, columns: HistoryColumns, head: Bool, theme: AppTheme, badges: AnyView?) {
+    func configure(_ row: CommitGraph.Row, columns: HistoryColumns, head: Bool, theme: AppTheme,
+                   preset: AvatarPreset?, badges: AnyView?) {
         self.columns = columns
         self.row = row
         self.head = head
         self.theme = theme
         initials = row.commit.authorInitials
+        customAvatar = preset.flatMap { NSImage(named: $0.assetName) }
         authorGlyph = AuthorBrand.isDevin(row.commit.author) ? Self.devinGlyph : nil
         if row.commit.parents.count > 1 {
             let label = NSMutableAttributedString(string: "⑂ Merge  ", attributes: [.foregroundColor: NSColor.systemMint])
@@ -944,7 +964,7 @@ private final class CommitCell: NSTableCellView {
     }
 
     private func drawNode(at center: CGPoint, tint: NSColor, isMerge: Bool, pinned: Bool, in cg: CGContext) {
-        let showsAvatar = authorGlyph != nil || (!isMerge && !initials.isEmpty)
+        let showsAvatar = customAvatar != nil || authorGlyph != nil || (!isMerge && !initials.isEmpty)
         let radius: CGFloat = showsAvatar ? 11 : (isMerge ? 5.5 : 4.5)
         let dot = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
         let surface = NSColor(theme.workspace.history).cgColor
@@ -976,11 +996,22 @@ private final class CommitCell: NSTableCellView {
         }
         cg.restoreGState()
 
-        if let authorGlyph {
+        if let customAvatar {
+            drawCustomAvatar(customAvatar, at: center, radius: isMerge ? 7 : 10, in: cg)
+        } else if let authorGlyph {
             drawAuthorGlyph(authorGlyph, at: center, size: isMerge ? 10 : 13, pinned: pinned)
         } else if showsAvatar {
             drawInitials(at: center, radius: radius, pinned: pinned)
         }
+    }
+
+    private func drawCustomAvatar(_ avatar: NSImage, at center: CGPoint, radius: CGFloat, in cg: CGContext) {
+        let rect = NSRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+        cg.saveGState()
+        cg.addEllipse(in: rect)
+        cg.clip()
+        avatar.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        cg.restoreGState()
     }
 
     private func drawAuthorGlyph(_ glyph: NSImage, at center: CGPoint, size: CGFloat, pinned: Bool) {

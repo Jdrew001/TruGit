@@ -17,8 +17,10 @@ enum AuthorBrand {
 
 struct AuthorAvatar: View {
     @Environment(\.appTheme) private var theme
+    @Environment(AvatarPreferences.self) private var avatars
     let name: String
     var size: CGFloat = 27
+    var identity: AvatarIdentity?
     static func displayName(for login: String) -> String {
         AuthorBrand.isDevin(login) ? "Devin" : login
     }
@@ -31,6 +33,24 @@ struct AuthorAvatar: View {
     }
 
     var body: some View {
+        let author = identity ?? .github(name)
+        Group {
+            if let preset = avatars.appearance.preset(for: author) {
+                AvatarArtwork(preset: preset, size: size)
+                    .overlay { Circle().strokeBorder(theme.pull.stroke) }
+            } else {
+                defaultArtwork
+            }
+        }
+        .contextMenu {
+            if name != "GitHub" && name != "Unknown author" {
+                Button("Assign avatar…") { avatars.editing = avatars.target(for: author) }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    private var defaultArtwork: some View {
         Group {
             if AuthorBrand.isDevin(name) {
                 Image(AuthorBrand.devinMark).renderingMode(.template).resizable().scaledToFit()
@@ -42,6 +62,6 @@ struct AuthorAvatar: View {
         }
             .foregroundStyle(tint).frame(width: size, height: size)
             .background(tint.opacity(0.15), in: Circle())
-            .overlay { Circle().strokeBorder(tint.opacity(0.25)) }.accessibilityHidden(true)
+            .overlay { Circle().strokeBorder(tint.opacity(0.25)) }
     }
 }

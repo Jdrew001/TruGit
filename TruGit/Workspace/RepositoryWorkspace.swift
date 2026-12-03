@@ -920,6 +920,7 @@ private enum BranchDraft {
 }
 
 private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: View {
+    @Environment(AvatarPreferences.self) private var avatars
     @Environment(\.appTheme) private var theme
     private struct LoadRequest: Equatable {
         let snapshot: UUID
@@ -1128,6 +1129,7 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
 
     private func historyTable(_ graph: CommitGraph, columns: HistoryColumns, viewportWidth: CGFloat) -> some View {
         CommitTable(graph: graph, columns: columns, viewportWidth: viewportWidth, graphOffset: $graphOffset,
+                    avatarAppearance: avatars.appearance, assignAvatar: { avatars.editing = avatars.target(for: $0) },
                     historyScrolled: { historyOffset = $0 }, snapshot: snapshot, selection: $selection, jump: scrollRequest,
                     deletionChoices: deletionChoices, requestDelete: requestDelete, checkout: onCheckout,
                     openActions: openActions, openBatch: openBatch, createTag: createTag, canAct: canAct,
@@ -1285,13 +1287,7 @@ private struct CommitInspector<BranchInfo: View>: View {
                     .background(theme.workspace.history.opacity(0.66), in: RoundedRectangle(cornerRadius: 3))
                     .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(theme.workspace.divider) }
                     HStack(spacing: 7) {
-                        if AuthorBrand.isDevin(commit.author) {
-                            AuthorAvatar(name: commit.author, size: 33)
-                        } else {
-                            Text(commit.authorInitials).font(.caption.bold())
-                                .frame(width: 33, height: 33)
-                                .background(Color.cyan.opacity(0.55), in: RoundedRectangle(cornerRadius: 3))
-                        }
+                        AuthorAvatar(name: commit.author, size: 33, identity: commit.avatarIdentity)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(commit.author).font(.callout.weight(.medium))
                             if let date = commit.date {

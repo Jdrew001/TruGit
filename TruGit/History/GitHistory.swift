@@ -52,6 +52,7 @@ struct GitCommit: Identifiable, Hashable, Sendable {
     let id: String
     let parents: [String]
     let author: String
+    let authorEmail: String
     let date: Date?
     let subject: String
     let message: String
@@ -62,6 +63,8 @@ struct GitCommit: Identifiable, Hashable, Sendable {
         guard names.count == 2 else { return nil }
         return "\(names[0]) → \(names[1])"
     }
+
+    var avatarIdentity: AvatarIdentity { .commit(name: author, email: authorEmail) }
 
     var authorInitials: String { author.split(whereSeparator: \.isWhitespace).compactMap(\.first).prefix(2).map { String($0).uppercased() }.joined() }
 
@@ -192,7 +195,7 @@ enum GitHistory {
         }
     }
 
-    private static let commitFormat = "--format=%H%x00%P%x00%an%x00%aI%x00%s%x00%b"
+    private static let commitFormat = "--format=%H%x00%P%x00%an%x00%ae%x00%aI%x00%s%x00%b"
 
     static func commit(in root: URL, id: String) async throws -> GitCommit {
         let data = try await GitRepository.git(["log", "-1", "--no-notes", "--no-show-signature", "--no-patch", "-z", commitFormat, id, "--"], in: root)
@@ -211,7 +214,7 @@ enum GitHistory {
     private static func parseCommits(_ output: Data) throws -> [GitCommit] {
         guard !output.isEmpty else { return [] }
         let fields = output.dropLast().split(separator: 0, omittingEmptySubsequences: false)
-        guard output.last == 0, fields.count.isMultiple(of: 6) else {
+        guard output.last == 0, fields.count.isMultiple(of: 7) else {
             throw RepositoryReadError.invalidOutput
         }
 
@@ -219,13 +222,13 @@ enum GitHistory {
         func field(_ index: Int) -> String {
             String(decoding: fields[index], as: UTF8.self)
         }
-        return stride(from: 0, to: fields.count, by: 6).map { index in
-            let subject = field(index + 4)
+        return stride(from: 0, to: fields.count, by: 7).map { index in
+            let subject = field(index + 5)
             return GitCommit(
                 id: field(index), parents: field(index + 1).split(separator: " ").map(String.init),
-                author: field(index + 2), date: dates.date(from: field(index + 3)),
+                author: field(index + 2), authorEmail: field(index + 3), date: dates.date(from: field(index + 4)),
                 subject: subject.isEmpty ? "No commit message" : subject,
-                message: field(index + 5).trimmingCharacters(in: .newlines)
+                message: field(index + 6).trimmingCharacters(in: .newlines)
             )
         }
     }

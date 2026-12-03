@@ -6,6 +6,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0D9B19E511BD4888B9660E14 /* AvatarSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D9B19E511BD4888B9660E13 /* AvatarSettings.swift */; };
+		0D9B19E511BD4888B9660E12 /* AvatarPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D9B19E511BD4888B9660E11 /* AvatarPreferences.swift */; };
 		ACAE00000000000000000001 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = ACAE00000000000000000002 /* Sparkle */; };
 		A10000000000000000000001 /* TruGitApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* TruGitApp.swift */; };
 		74683CD637B14F3B99103C44 /* AppZoom.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74683CD637B14F3B99103C45 /* AppZoom.swift */; };
@@ -125,6 +127,8 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		0D9B19E511BD4888B9660E13 /* AvatarSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvatarSettings.swift; sourceTree = "<group>"; };
+		0D9B19E511BD4888B9660E11 /* AvatarPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvatarPreferences.swift; sourceTree = "<group>"; };
 		A10000000000000000000002 /* TruGitApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TruGitApp.swift; sourceTree = "<group>"; };
 		74683CD637B14F3B99103C45 /* AppZoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppZoom.swift; sourceTree = "<group>"; };
 		5D0EC540654A4F9897E77049 /* AuthorAvatar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthorAvatar.swift; sourceTree = "<group>"; };
@@ -322,6 +326,8 @@
 				74683CD637B14F3B99103C45 /* AppZoom.swift */,
 				74683CD637B14F3B99103C47 /* AppTheme.swift */,
 				5D0EC540654A4F9897E77049 /* AuthorAvatar.swift */,
+				0D9B19E511BD4888B9660E13 /* AvatarSettings.swift */,
+				0D9B19E511BD4888B9660E11 /* AvatarPreferences.swift */,
 				000000000000000000000051 /* LaunchSplash.swift */,
 				AB43EF100000000000000002 /* TruGitSettings.swift */,
 				ACAE00000000000000000012 /* AppUpdates.swift */,
@@ -659,6 +665,8 @@
 				74683CD637B14F3B99103C44 /* AppZoom.swift in Sources */,
 				74683CD637B14F3B99103C46 /* AppTheme.swift in Sources */,
 				5D0EC540654A4F9897E77048 /* AuthorAvatar.swift in Sources */,
+				0D9B19E511BD4888B9660E14 /* AvatarSettings.swift in Sources */,
+				0D9B19E511BD4888B9660E12 /* AvatarPreferences.swift in Sources */,
 				A10000000000000000000010 /* GitRepository.swift in Sources */,
 				A00000000000000000000124 /* BranchDrag.swift in Sources */,
 				000000000000000000000068 /* RevisionAction.swift in Sources */,

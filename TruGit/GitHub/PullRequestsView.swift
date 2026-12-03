@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PullRequestsView: View {
     @Environment(\.appTheme) private var theme
+    @Environment(AvatarPreferences.self) private var avatars
     let root: URL
     let remotes: [String]
     let branch: String
@@ -58,7 +59,14 @@ struct PullRequestsView: View {
                     settingsSection = .github
                     openSettings()
                 } label: {
-                    Label(account.login.isEmpty ? "Account" : account.login, systemImage: "person.crop.circle")
+                    if !account.login.isEmpty, let preset = avatars.appearance.preset(for: .github(account.login)) {
+                        HStack(spacing: 6) {
+                            AvatarArtwork(preset: preset, size: 20)
+                            Text(account.login)
+                        }
+                    } else {
+                        Label(account.login.isEmpty ? "Account" : account.login, systemImage: "person.crop.circle")
+                    }
                 }.buttonStyle(.plain).help("GitHub account settings")
             }.padding(.horizontal, 16).frame(height: 48).background(theme.pull.rail)
             Divider()
@@ -178,6 +186,7 @@ private struct OpenPullRequestLinkSheet: View {
 
 struct PullBrowser: View {
     @Environment(\.appTheme) private var theme
+    @Environment(AvatarPreferences.self) private var avatars
     let api: GitHubAPI
     let login: String
     let repo: GitHubRepository
@@ -353,6 +362,11 @@ struct PullBrowser: View {
                             expanded = false
                         }
                         .contextMenu {
+                            if let login = pull.user?.login {
+                                Button("Assign avatar…", systemImage: "person.crop.circle") {
+                                    avatars.editing = avatars.target(for: .github(login))
+                                }
+                            }
                             if pull.state == "open" {
                                 Button(role: .destructive) { requestClosing(pull.number) } label: {
                                     Label("Close pull request…", systemImage: "xmark.circle")

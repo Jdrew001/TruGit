@@ -4,6 +4,7 @@ import SwiftUI
 struct TruGitApp: App {
     @StateObject private var updates = AppUpdates()
     @State private var github = GitHubAccount()
+    @State private var avatars = AvatarPreferences()
     @State private var model = RepositoryModel()
     @State private var feedback: FeedbackKind?
     @AppStorage("appZoom") private var zoom = AppZoom.initialValue
@@ -21,6 +22,10 @@ struct TruGitApp: App {
                     }
                     .environmentObject(updates)
                     .environment(github)
+                    .environment(avatars)
+                    .onChange(of: github.login, initial: true) { _, login in
+                        avatars.githubAuthor = login.isEmpty ? nil : .github(login)
+                    }
             }
             .environment(\.appZoom, $zoom)
             .environment(\.appTheme, theme)
@@ -64,6 +69,7 @@ struct TruGitApp: App {
                 .environment(\.appZoom, $zoom)
                 .environment(\.appTheme, theme)
                 .environment(github)
+                .environment(avatars)
                 .environmentObject(updates)
         }
     }
