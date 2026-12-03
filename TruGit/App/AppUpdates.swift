@@ -214,6 +214,7 @@ struct UpdateSettings: View {
 
 
 struct AppStatusBar: View {
+    @Environment(\.appTheme) private var theme
     @EnvironmentObject private var updates: AppUpdates
     let fetchStatus: RepositoryFetchStatus?
     let openFeedback: (FeedbackKind) -> Void
@@ -242,8 +243,8 @@ struct AppStatusBar: View {
         .font(.caption)
         .padding(.horizontal, 12)
         .frame(height: 26)
-        .background(WorkspaceColors.sidebar)
-        .overlay(alignment: .top) { WorkspaceColors.divider.frame(height: 1) }
+        .background(theme.workspace.sidebar)
+        .overlay(alignment: .top) { theme.workspace.divider.frame(height: 1) }
     }
 
     @ViewBuilder
@@ -253,7 +254,7 @@ struct AppStatusBar: View {
             Button(action: updates.check) {
                 Label(updates.status.title, systemImage: "arrow.down.circle.fill")
                     .fontWeight(.semibold)
-                    .foregroundStyle(PullStyle.mint)
+                    .foregroundStyle(theme.pull.mint)
             }
             .buttonStyle(.plain)
             .disabled(!updates.canCheck)

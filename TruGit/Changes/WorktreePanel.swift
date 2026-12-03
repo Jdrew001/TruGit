@@ -14,6 +14,7 @@ enum CommitButtonAction: String, CaseIterable {
 }
 
 struct WorktreePanel: View {
+    @Environment(\.appTheme) private var theme
     let repository: GitRepository
     let branchColor: Color
     @Binding var draft: CommitDraft
@@ -134,7 +135,7 @@ struct WorktreePanel: View {
             .disabled(!actionEnabled)
             .opacity(actionEnabled ? 1 : 0.55)
             .help(selectedAction == .commitAndPush ? combinedHelp : selectedAction == .push ? pushHelp : "Save staged changes locally")
-            Rectangle().fill(.white.opacity(0.3)).frame(width: 1, height: 16)
+            Rectangle().fill(theme.workspace.commitButtonLabel.opacity(0.3)).frame(width: 1, height: 16)
             Menu {
                 Picker("Default action", selection: $selectedAction) {
                     ForEach(CommitButtonAction.allCases, id: \.self) { action in
@@ -150,8 +151,9 @@ struct WorktreePanel: View {
             .help("Choose the default action")
         }
         .focusedSceneValue(\.commitStagedChanges, shortcut)
-        .foregroundStyle(.white)
-        .background(Color.teal.opacity(actionEnabled ? 0.85 : 0.45), in: RoundedRectangle(cornerRadius: 5))
+        .foregroundStyle(theme.workspace.commitButtonLabel)
+        .background(theme.workspace.commitButton.opacity(actionEnabled ? 0.85 : 0.45),
+                    in: RoundedRectangle(cornerRadius: 5))
     }
 
     var body: some View {
@@ -211,10 +213,10 @@ struct WorktreePanel: View {
                         .foregroundStyle(draft.active.summary.count > 72 ? Color.orange : .secondary)
                         .help("Characters remaining in the suggested 72-character summary")
                 }
-                .padding(7).background(WorkspaceColors.history, in: RoundedRectangle(cornerRadius: 4))
+                .padding(7).background(theme.workspace.history, in: RoundedRectangle(cornerRadius: 4))
                 TextField("Description", text: $draft.active.body, axis: .vertical)
                     .lineLimit(2...4).textFieldStyle(.plain)
-                    .padding(7).background(WorkspaceColors.history, in: RoundedRectangle(cornerRadius: 4))
+                    .padding(7).background(theme.workspace.history, in: RoundedRectangle(cornerRadius: 4))
                 if selectedAction == .commitAndPush, branch?.pushUpstream == nil, canCombine, !remotes.isEmpty {
                     if let upstream = branch?.upstreamTarget, let publishRemote {
                         Text("Change upstream from " + upstream.displayName + " to " + publishRemote + "/" + repository.branch)
@@ -235,7 +237,7 @@ struct WorktreePanel: View {
         }
         .sheet(isPresented: $showingRemoteSetup) { remoteSetup.zoomAppDialog() }
         .controlSize(.small)
-        .background(WorkspaceColors.sidebar)
+        .background(theme.workspace.sidebar)
         .confirmationDialog("Discard unstaged changes?", isPresented: Binding(
             get: { discard != nil }, set: { if !$0 { discard = nil } }), titleVisibility: .visible,
                             presenting: discard) { files in
@@ -367,6 +369,7 @@ struct FileHierarchy<Item: Identifiable> {
 }
 
 private struct FileSection: View {
+    @Environment(\.appTheme) private var theme
     let staged: Bool
     let files: [FileChange]
     let tree: Bool
@@ -416,7 +419,7 @@ private struct FileSection: View {
                 }
             }
             .font(.caption.weight(.semibold)).padding(.horizontal, 8).frame(minHeight: 28)
-            .background(WorkspaceColors.panel)
+            .background(theme.workspace.panel)
             .contextMenu {
                 Button(staged ? "Unstage All" : "Stage All Changes") { changeIndex(nil) }
                     .disabled(!available || files.isEmpty)
@@ -459,14 +462,14 @@ private struct FileSection: View {
                         .lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 2)
                     if let file = row.file {
-                        Text(status(file).rawValue).foregroundStyle(statusColor(status(file)))
+                        Text(status(file).rawValue).foregroundStyle(statusColor(status(file), using: theme))
                     } else {
                         let counts = Dictionary(grouping: row.files, by: status)
                         ForEach(counts.keys.sorted { $0.rawValue < $1.rawValue }, id: \.self) { state in
                             HStack(spacing: 2) {
                                 Image(systemName: state.icon)
                                 Text("\(counts[state]?.count ?? 0)")
-                            }.foregroundStyle(statusColor(state)).help(state.rawValue)
+                            }.foregroundStyle(statusColor(state, using: theme)).help(state.rawValue)
                         }
                     }
                 }

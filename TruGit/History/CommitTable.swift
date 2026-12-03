@@ -7,7 +7,6 @@ private enum HistoryGraphStroke {
     static let laneSpacing: CGFloat = 25
     static let width: CGFloat = 2
     static let dash: [CGFloat] = [2, 3]
-    static let workingTree = NSColor.systemTeal.withAlphaComponent(0.86)
 
     static func visibleMarkerX(_ laneX: CGFloat, in graph: CGRect) -> CGFloat {
         min(graph.maxX - trailingLaneInset, max(graph.minX + laneInset, laneX))
@@ -101,6 +100,7 @@ struct HistoryColumns: Equatable {
 }
 
 struct HistoryColumnHeader: View {
+    @Environment(\.appTheme) private var theme
     let columns: HistoryColumns
     let resize: (HistoryColumn, CGFloat, Bool) -> Void
 
@@ -110,7 +110,7 @@ struct HistoryColumnHeader: View {
                 heading(column)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading).frame(height: 24).background(WorkspaceColors.sidebar)
+        .frame(maxWidth: .infinity, alignment: .leading).frame(height: 24).background(theme.workspace.sidebar)
     }
 
     private func heading(_ column: HistoryColumn) -> some View {
@@ -129,6 +129,7 @@ struct HistoryColumnHeader: View {
 }
 
 struct HistoryGraphFooter: View {
+    @Environment(\.appTheme) private var theme
     let columns: HistoryColumns
     @Binding var graphOffset: CGFloat
 
@@ -141,7 +142,7 @@ struct HistoryGraphFooter: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .frame(height: 12)
-        .background(WorkspaceColors.history)
+        .background(theme.workspace.history)
     }
 }
 
@@ -198,6 +199,7 @@ private struct HistoryGraphScroller: NSViewRepresentable {
 }
 
 struct CommitTable<Badges: View>: NSViewRepresentable {
+    @Environment(\.appTheme) private var theme
     @Environment(\.appZoom) private var zoom
     let graph: CommitGraph
     let columns: HistoryColumns
@@ -237,7 +239,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         table.usesAutomaticRowHeights = false
         table.rowHeight = 29
         table.intercellSpacing = .zero
-        table.backgroundColor = NSColor(WorkspaceColors.history)
+        table.applyTheme(theme)
         table.columnAutoresizingStyle = .noColumnAutoresizing
         table.setAccessibilityLabel("Commit history")
         let column = NSTableColumn(identifier: .init("commit"))
@@ -265,16 +267,18 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        guard let table = scroll.documentView as? NSTableView else { return }
+        guard let table = scroll.documentView as? HistoryTableView else { return }
         let coordinator = context.coordinator
+        let themeChanged = table.theme != theme
         let layoutChanged = coordinator.parent.columns != columns
         let actionsChanged = coordinator.parent.canAct != canAct
         let offset = columns.clampGraphOffset(graphOffset)
         let offsetChanged = coordinator.displayedGraphOffset != offset
         updateColumnLayout(in: scroll, table: table)
-        if actionsChanged || layoutChanged || offsetChanged || coordinator.graphID != graph.id || coordinator.snapshotID != snapshot.id {
-            (table as? HistoryTableView)?.referencePreview.dismiss()
+        if themeChanged || actionsChanged || layoutChanged || offsetChanged || coordinator.graphID != graph.id || coordinator.snapshotID != snapshot.id {
+            table.referencePreview.dismiss()
         }
+        if themeChanged { table.applyTheme(theme) }
         coordinator.parent = self
         coordinator.displayedGraphOffset = offset
         coordinator.updating = true
@@ -297,8 +301,8 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                 }
             }
             table.reloadData()
-        } else if actionsChanged {
-            // Hosted badges capture their checkout and menu actions when their row is configured.
+        } else if actionsChanged || themeChanged {
+            // Hosted badges capture their colors and actions when their row is configured.
             table.reloadData()
         } else if layoutChanged || offsetChanged {
             table.enumerateAvailableRowViews { rowView, _ in
@@ -407,7 +411,8 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                 let identifier = NSUserInterfaceItemIdentifier("workingTreeCell")
                 let content = WorkingTreeRow(counts: counts, columns: parent.columns,
                                              graphOffset: displayedGraphOffset,
-                                             hasParent: parent.snapshot.repository.headID != nil)
+                                             hasParent: parent.snapshot.repository.headID != nil,
+                                             theme: parent.theme)
                 if let cell = table.makeView(withIdentifier: identifier, owner: self) as? NSHostingView<WorkingTreeRow> {
                     cell.rootView = content
                     return cell
@@ -424,7 +429,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             let item = graph.rows[row - commitOffset]
             let badges = badgesByCommit[item.id] ?? []
             cell.graphOffset = displayedGraphOffset
-            cell.configure(item, columns: parent.columns, head: item.id == parent.snapshot.repository.headID,
+            cell.configure(item, columns: parent.columns, head: item.id == parent.snapshot.repository.headID, theme: parent.theme,
                            badges: badges.isEmpty ? nil : AnyView(parent.badges(badges, item.color).id(item.id)))
             return cell
         }
@@ -634,6 +639,12 @@ private final class HistoryCommitScrollView: NSScrollView {
 }
 
 final class HistoryTableView: NSTableView {
+    private(set) var theme = AppTheme.trugit
+
+    func applyTheme(_ theme: AppTheme) {
+        self.theme = theme
+        backgroundColor = NSColor(theme.workspace.history)
+    }
     private static let tables = NSHashTable<HistoryTableView>.weakObjects()
     var root: URL?
     var draggedCommits: BranchDrag?
@@ -712,7 +723,7 @@ final class HistoryTableView: NSTableView {
             return
         }
         referencePreview.hover(badges, at: commitID, anchor: convert(anchor, from: cell), in: self,
-                               immediately: immediately, content: content)
+                               theme: theme, immediately: immediately, content: content)
         referencePreview.updateHighlight(at: windowPoint, in: window)
     }
 
@@ -765,6 +776,7 @@ private final class CommitCell: NSTableCellView {
     private var row: CommitGraph.Row?
     private var head = false
     private var initials = ""
+    private var theme = AppTheme.trugit
     override var isFlipped: Bool { true }
 
     override init(frame: CGRect) {
@@ -784,10 +796,11 @@ private final class CommitCell: NSTableCellView {
 
     required init?(coder: NSCoder) { nil }
 
-    func configure(_ row: CommitGraph.Row, columns: HistoryColumns, head: Bool, badges: AnyView?) {
+    func configure(_ row: CommitGraph.Row, columns: HistoryColumns, head: Bool, theme: AppTheme, badges: AnyView?) {
         self.columns = columns
         self.row = row
         self.head = head
+        self.theme = theme
         initials = row.commit.authorInitials
         if row.commit.parents.count > 1 {
             let label = NSMutableAttributedString(string: "⑂ Merge  ", attributes: [.foregroundColor: NSColor.systemMint])
@@ -860,7 +873,7 @@ private final class CommitCell: NSTableCellView {
         let markerX = HistoryGraphStroke.visibleMarkerX(laneX, in: graphBounds)
         let marker = CGPoint(x: markerX, y: bounds.midY)
         let pinned = markerX != laneX
-        let tint = BranchColors.graph(row.color)
+        let tint = BranchColors.graph(row.color, using: theme)
 
         cg.saveGState()
         defer { cg.restoreGState() }
@@ -909,8 +922,8 @@ private final class CommitCell: NSTableCellView {
     private func drawSegment(_ segment: CommitGraph.Segment, colorIndex: Int, joining: Bool, in cg: CGContext) {
         let start = CGPoint(x: graphX(lane: segment.fromLane), y: bounds.height * segment.fromHeight)
         let end = CGPoint(x: graphX(lane: segment.toLane), y: bounds.height * segment.toHeight)
-        let color = segment.isWorkingTree ? HistoryGraphStroke.workingTree
-            : BranchColors.graph(colorIndex).withAlphaComponent(0.94)
+        let color = segment.isWorkingTree ? theme.branches.workingTree
+            : BranchColors.graph(colorIndex, using: theme).withAlphaComponent(0.94)
         cg.setLineCap(segment.isWorkingTree ? .round : .butt)
         cg.setLineDash(phase: 0, lengths: segment.isWorkingTree ? HistoryGraphStroke.dash : [])
         cg.setStrokeColor(color.cgColor)
@@ -922,7 +935,7 @@ private final class CommitCell: NSTableCellView {
         let showsInitials = !isMerge && !initials.isEmpty
         let radius: CGFloat = showsInitials ? 11 : (isMerge ? 5.5 : 4.5)
         let dot = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
-        let surface = NSColor(WorkspaceColors.history).cgColor
+        let surface = NSColor(theme.workspace.history).cgColor
         cg.setLineDash(phase: 0, lengths: [])
         if head {
             let ring = dot.insetBy(dx: -2, dy: -2)
@@ -941,7 +954,8 @@ private final class CommitCell: NSTableCellView {
             cg.setFillColor(tint.cgColor)
             cg.fillPath()
         } else {
-            let fill = showsInitials ? tint.blended(withFraction: pinned ? 0.56 : 0.42, of: .black) ?? tint : tint
+            let shadow = theme == .cyberpunk2077 ? 0.08 : 0
+            let fill = showsInitials ? tint.blended(withFraction: (pinned ? 0.56 : 0.42) + shadow, of: .black) ?? tint : tint
             cg.setFillColor(fill.cgColor)
             cg.fillEllipse(in: dot)
         }
@@ -1011,6 +1025,9 @@ private struct WorkingTreeRow: View {
     var columns: HistoryColumns
     var graphOffset: CGFloat
     let hasParent: Bool
+    let theme: AppTheme
+
+    private var rowAccent: Color { theme == .trugit ? .teal : theme.pull.blue }
 
     var body: some View {
         let c = columns
@@ -1021,7 +1038,7 @@ private struct WorkingTreeRow: View {
                 let laneX = HistoryGraphStroke.laneInset - graphOffset
                 let center = CGPoint(x: HistoryGraphStroke.visibleMarkerX(laneX, in: graphBounds), y: size.height / 2)
                 let stroke = StrokeStyle(lineWidth: HistoryGraphStroke.width, lineCap: .round, dash: HistoryGraphStroke.dash)
-                let color = Color(nsColor: HistoryGraphStroke.workingTree)
+                let color = Color(nsColor: theme.branches.workingTree)
                 if hasParent {
                     var stem = Path()
                     stem.move(to: CGPoint(x: laneX, y: center.y + 7))
@@ -1037,7 +1054,7 @@ private struct WorkingTreeRow: View {
             Text("// WIP")
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .padding(.horizontal, 7).padding(.vertical, 2)
-                .background(Color.teal.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
+                .background(rowAccent.opacity(0.15), in: RoundedRectangle(cornerRadius: 4))
             .padding(.horizontal, 5)
             ForEach(WorkingChangeCounts.Kind.allCases, id: \.self) { kind in
                 if let count = counts.values[kind] {
@@ -1053,7 +1070,7 @@ private struct WorkingTreeRow: View {
         }
         .font(.system(size: 11, weight: .medium))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.teal.opacity(0.07))
+        .background(rowAccent.opacity(0.07))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("WIP, uncommitted changes")
         .accessibilityValue(WorkingChangeCounts.Kind.allCases.compactMap { kind in

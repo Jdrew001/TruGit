@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct GitErrorDetails: View {
+    @Environment(\.appTheme) private var theme
     let title: String
     let message: String
     var retry: (() -> Void)? = nil
@@ -39,7 +40,7 @@ struct GitErrorDetails: View {
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .tint(WorkspaceColors.accent)
+                    .tint(theme.workspace.accent)
                     .disabled(retryDisabled)
                 }
                 Button {
@@ -73,7 +74,7 @@ struct GitErrorDetails: View {
             }
             .buttonStyle(.plain)
             .font(.caption.weight(.medium))
-            .foregroundStyle(WorkspaceColors.accent)
+            .foregroundStyle(theme.workspace.accent)
             if expanded {
                 WorkspaceScrollView {
                     Text(verbatim: message)
@@ -86,13 +87,13 @@ struct GitErrorDetails: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(height: min(ceil(outputHeight), 144))
                 .padding(8)
-                .background(WorkspaceColors.history, in: RoundedRectangle(cornerRadius: 4))
+                .background(theme.workspace.history, in: RoundedRectangle(cornerRadius: 4))
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
-        .background(WorkspaceColors.panel, in: RoundedRectangle(cornerRadius: 6))
-        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(WorkspaceColors.divider) }
+        .background(theme.workspace.panel, in: RoundedRectangle(cornerRadius: 6))
+        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(theme.workspace.divider) }
         .onChange(of: message) { expanded = false; copied = false }
         .task(id: copied) {
             guard copied else { return }

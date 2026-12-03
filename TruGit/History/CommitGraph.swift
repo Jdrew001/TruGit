@@ -17,26 +17,11 @@ struct BranchColors: Sendable {
     private(set) var byTip: [String: Int] = [:]
 
     private let currentBranchIndex: Int?
-    var currentBranchColor: Color { currentBranchIndex.map { Color(nsColor: Self.native($0)) } ?? .secondary }
-
     private static let currentBranchAccent = 4
+    private static let paletteSize = AppTheme.trugit.branches.labels.count
 
-    // Sidebar labels and graph strokes use the same hue families at different intensities.
-    private static let palette = colors([
-        0x27E5FF, 0xB687FF, 0x24E4BE, 0xFF70CF,
-        0x60AAFF, 0xE696FF, 0x8AF9FA, 0x9399FF
-    ])
-    private static let graphPalette = colors([
-        0x18B1D1, 0xA655F4, 0x18B69A, 0xE745AE,
-        0x3387FF, 0xC56FEA, 0x61C6D7, 0x7588F2
-    ])
-
-    private static func colors(_ values: [Int]) -> [NSColor] {
-        values.map { rgb in
-            NSColor(srgbRed: CGFloat(rgb >> 16) / 255,
-                    green: CGFloat((rgb >> 8) & 255) / 255,
-                    blue: CGFloat(rgb & 255) / 255, alpha: 1)
-        }
+    func currentBranchColor(using theme: AppTheme) -> Color {
+        currentBranchIndex.map { Color(nsColor: Self.native($0, using: theme)) } ?? .secondary
     }
 
     init(references: [RepositoryReference], currentBranch: String) {
@@ -55,27 +40,29 @@ struct BranchColors: Sendable {
     }
 
     private static func availableColor(for ref: String, used: Set<Int>) -> Int {
-        guard used.count < palette.count else { return used.count }
+        guard used.count < paletteSize else { return used.count }
         let hash = ref.utf8.reduce(UInt32(2166136261)) { ($0 ^ UInt32($1)) &* 16777619 }
-        var index = Int(hash) % palette.count
-        while used.contains(index) { index = (index + 1) % palette.count }
+        var index = Int(hash) % paletteSize
+        while used.contains(index) { index = (index + 1) % paletteSize }
         return index
     }
 
-    static func graph(_ index: Int) -> NSColor {
-        if index < graphPalette.count { return graphPalette[index] }
-        let color = native(index)
+    static func graph(_ index: Int, using theme: AppTheme) -> NSColor {
+        let strokes = theme.branches.strokes
+        if index < strokes.count { return strokes[index] }
+        let color = native(index, using: theme)
         return color.blended(withFraction: 0.20, of: .black) ?? color
     }
 
-    func graphColor(for reference: RepositoryReference) -> Color {
-        byReference[reference.id].map { Color(nsColor: Self.graph($0)) } ?? .orange
+    func graphColor(for reference: RepositoryReference, using theme: AppTheme) -> Color {
+        byReference[reference.id].map { Color(nsColor: Self.graph($0, using: theme)) } ?? .orange
     }
 
-    static func native(_ index: Int) -> NSColor {
-        if index < palette.count { return palette[index] }
+    private static func native(_ index: Int, using theme: AppTheme) -> NSColor {
+        let labels = theme.branches.labels
+        if index < labels.count { return labels[index] }
         // Additional refs use intermediate tones within the same teal-to-pink range.
-        let offset = CGFloat(index - palette.count + 1)
+        let offset = CGFloat(index - paletteSize + 1)
         let degrees = 168 + 153 * (offset * 0.61803398875).truncatingRemainder(dividingBy: 1)
         let saturation = 0.46 + 0.28 * (offset * 0.41421356237).truncatingRemainder(dividingBy: 1)
         // Blue and violet need more light for small branch labels on the sidebar.
@@ -83,8 +70,8 @@ struct BranchColors: Sendable {
         return NSColor(hue: degrees / 360, saturation: saturation * (1 - 0.49 * blueWeight), brightness: 1, alpha: 1)
     }
 
-    func color(for reference: RepositoryReference) -> Color {
-        byReference[reference.id].map { Color(nsColor: Self.native($0)) } ?? .orange
+    func color(for reference: RepositoryReference, using theme: AppTheme) -> Color {
+        byReference[reference.id].map { Color(nsColor: Self.native($0, using: theme)) } ?? .orange
     }
 }
 

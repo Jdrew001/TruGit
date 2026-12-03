@@ -85,6 +85,7 @@ struct MergeDraft {
 }
 
 struct MergeEditor: NSViewRepresentable {
+    @Environment(\.appTheme) private var theme
     let draft: MergeDraft
     let path: String
     let enabled: Bool
@@ -122,7 +123,6 @@ struct MergeEditor: NSViewRepresentable {
         view.usesFindBar = true
         view.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
         view.textColor = .labelColor
-        view.backgroundColor = NSColor(WorkspaceColors.history)
         view.textContainerInset = NSSize(width: 42, height: 6)
         view.setAccessibilityLabel("Merged result code editor")
         view.delegate = context.coordinator
@@ -140,6 +140,8 @@ struct MergeEditor: NSViewRepresentable {
         coordinator.parent = self
         guard let view = coordinator.view else { return }
         view.isEditable = enabled
+        let background = NSColor(theme.workspace.history)
+        if view.backgroundColor != background { view.backgroundColor = background }
         guard draft.revision != coordinator.revision else { return }
         coordinator.updating = true
         defer { coordinator.updating = false }

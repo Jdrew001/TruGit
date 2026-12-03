@@ -52,6 +52,7 @@ final class CommitBatch: Identifiable {
 }
 
 struct CommitBatchSheet: View {
+    @Environment(\.appTheme) private var theme
     @Bindable var batch: CommitBatch
     let otherWorktree: (String) -> GitWorktree?
     let addFromGraph: (CommitBatch) -> Void
@@ -63,9 +64,9 @@ struct CommitBatchSheet: View {
             HStack(spacing: 10) {
                 Image(systemName: batch.operation.revisionOperation.icon)
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(WorkspaceColors.accent)
+                    .foregroundStyle(theme.workspace.accent)
                     .frame(width: 34, height: 34)
-                    .background(WorkspaceColors.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 8))
+                    .background(theme.workspace.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: 8))
                 Text(batch.operation.rawValue + " commits").font(.title3.weight(.semibold))
                 Spacer()
             }
@@ -98,7 +99,7 @@ struct CommitBatchSheet: View {
                     if batch.commits.isEmpty {
                         Text("No commits to apply").font(.callout).foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, minHeight: 36)
-                            .background(WorkspaceColors.history, in: RoundedRectangle(cornerRadius: 5))
+                            .background(theme.workspace.history, in: RoundedRectangle(cornerRadius: 5))
                     } else {
                         OrderedCommitList(commits: batch.commits, operation: batch.operation, onRemove: batch.remove) { offsets, destination in
                             batch.commits.move(fromOffsets: offsets, toOffset: destination)
@@ -121,8 +122,8 @@ struct CommitBatchSheet: View {
                         TextField("Commit message", text: Binding(get: { batch.message }, set: { batch.customMessage = $0 }), axis: .vertical)
                             .textFieldStyle(.plain).lineLimit(2...4)
                             .padding(8)
-                            .background(WorkspaceColors.history, in: RoundedRectangle(cornerRadius: 5))
-                            .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(WorkspaceColors.divider) }
+                            .background(theme.workspace.history, in: RoundedRectangle(cornerRadius: 5))
+                            .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(theme.workspace.divider) }
                     }
                 }
                 if batch.hasMerge {
@@ -143,28 +144,28 @@ struct CommitBatchSheet: View {
                 Button(batch.squash ? "Squash and cherry-pick" : batch.operation.rawValue + " " + batch.countLabel, action: apply)
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .disabled(batch.commits.isEmpty || (batch.squash && batch.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
-            }.padding(.horizontal, 18).padding(.vertical, 11).background(WorkspaceColors.panel)
+            }.padding(.horizontal, 18).padding(.vertical, 11).background(theme.workspace.panel)
         }
-        .frame(width: 510).background(WorkspaceColors.sidebar)
+        .frame(width: 510).background(theme.workspace.sidebar)
     }
 
     private func modeButton(_ title: String, detail: String, icon: String, combined: Bool) -> some View {
         let selected = batch.squash == combined
         return Button { batch.squash = combined } label: {
             HStack(spacing: 8) {
-                Image(systemName: icon).foregroundStyle(selected ? WorkspaceColors.accent : Color.secondary)
+                Image(systemName: icon).foregroundStyle(selected ? theme.workspace.accent : Color.secondary)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title).font(.callout.weight(.semibold))
                     Text(detail).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(selected ? WorkspaceColors.accent : Color.secondary)
+                    .foregroundStyle(selected ? theme.workspace.accent : Color.secondary)
             }
             .padding(9)
-            .background(selected ? WorkspaceColors.accent.opacity(0.10) : WorkspaceColors.panel,
+            .background(selected ? theme.workspace.accent.opacity(0.10) : theme.workspace.panel,
                         in: RoundedRectangle(cornerRadius: 6))
-            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? WorkspaceColors.accent.opacity(0.75) : WorkspaceColors.divider) }
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(selected ? theme.workspace.accent.opacity(0.75) : theme.workspace.divider) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -183,6 +184,7 @@ struct CommitBatchSheet: View {
 }
 
 struct OrderedCommitList: View {
+    @Environment(\.appTheme) private var theme
     let commits: [GitCommit]
     var operation: CommitBatchOperation = .cherryPick
     var onRemove: ((GitCommit) -> Void)? = nil
@@ -215,8 +217,8 @@ struct OrderedCommitList: View {
                 }
             }
         }
-        .background(WorkspaceColors.history, in: RoundedRectangle(cornerRadius: 5))
-        .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(WorkspaceColors.divider).allowsHitTesting(false) }
+        .background(theme.workspace.history, in: RoundedRectangle(cornerRadius: 5))
+        .overlay { RoundedRectangle(cornerRadius: 5).strokeBorder(theme.workspace.divider).allowsHitTesting(false) }
     }
 
     private func row(_ commit: GitCommit, at index: Int) -> some View {
@@ -228,7 +230,7 @@ struct OrderedCommitList: View {
             }
             Text(String(index + 1)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 .frame(minWidth: 16, alignment: .trailing)
-            Text(commit.shortID).font(.caption.monospaced()).foregroundStyle(WorkspaceColors.accent)
+            Text(commit.shortID).font(.caption.monospaced()).foregroundStyle(theme.workspace.accent)
             Text(commit.subject).lineLimit(1).help(commit.subject)
             Spacer(minLength: 0)
             if let onRemove {

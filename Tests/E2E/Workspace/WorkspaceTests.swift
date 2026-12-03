@@ -56,6 +56,25 @@ final class WorkspaceTests: TruGitUITestCase {
         expectText("This is a development build. Automatic updates are available in signed distribution builds.")
     }
 
+    func testColorThemePersistsAndCanBeReverted() {
+        launch()
+        let picker = app.popUpButtons["color-theme-picker"]
+        clickVisible(app.buttons["Settings"])
+        clickVisible(app.buttons["Workspace"])
+        clickVisible(picker)
+        app.menuItems["Cyberpunk 2077"].click()
+        XCTAssertEqual(picker.value as? String, "Cyberpunk 2077")
+        app.terminate()
+
+        launch()
+        clickVisible(app.buttons["Settings"])
+        clickVisible(app.buttons["Workspace"])
+        XCTAssertEqual(picker.value as? String, "Cyberpunk 2077")
+        clickVisible(picker)
+        app.menuItems["TruGit Dark"].click()
+        XCTAssertEqual(picker.value as? String, "TruGit Dark")
+    }
+
     func testFeedbackCreatesIssuesInTruGitWithVersion() throws {
         try repository.git("remote", "add", "origin", "https://github.com/example/other.git")
         let fixture = repository.root.appendingPathComponent("feedback.json")

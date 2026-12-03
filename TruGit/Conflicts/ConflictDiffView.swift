@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ConflictDiffView: View {
+    @Environment(\.appTheme) private var theme
     let request: DiffRequest
     let integration: GitIntegration
     let branch: String
@@ -43,7 +44,7 @@ struct ConflictDiffView: View {
                 }
             }
             .padding(12)
-            .background(WorkspaceColors.sidebar)
+            .background(theme.workspace.sidebar)
             if stale {
                 Text("The file changed on disk. Copy your edits before reopening it.")
                     .foregroundStyle(.orange).padding(6)
@@ -79,7 +80,7 @@ struct ConflictDiffView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(WorkspaceColors.history)
+        .background(theme.workspace.history)
         .onExitCommand(perform: close)
         .task(id: snapshotID) {
             do {
@@ -150,7 +151,7 @@ struct ConflictDiffView: View {
                         .font(.caption.weight(.medium))
                 }
                 .padding(.horizontal, 12).padding(.vertical, 8)
-                .background(WorkspaceColors.panel)
+                .background(theme.workspace.panel)
                 MergeEditor(draft: current, path: request.path, enabled: !busy) { draft = $0 }
             }
         }
@@ -185,15 +186,15 @@ struct ConflictDiffView: View {
                 }
             }
             .padding(8)
-            .background(WorkspaceColors.panel)
+            .background(theme.workspace.panel)
             HStack(alignment: .top, spacing: 1) {
-                side("Left · \(leftTitle)", content: hunk.left, tint: WorkspaceColors.accent)
+                side("Left · \(leftTitle)", content: hunk.left, tint: theme.workspace.accent)
                 side("Right · \(rightTitle)", content: hunk.right, tint: .mint)
             }
         }
-        .background(WorkspaceColors.sidebar)
+        .background(theme.workspace.sidebar)
         .clipShape(RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(WorkspaceColors.divider))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(theme.workspace.divider))
     }
 
     private func side(_ title: String, content: Data, tint: Color) -> some View {

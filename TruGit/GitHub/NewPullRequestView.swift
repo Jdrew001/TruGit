@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct NewPullRequestView: View {
+    @Environment(\.appTheme) private var theme
     let api: GitHubAPI
     let repo: GitHubRepository
     let repos: [GitHubRepository]
@@ -27,7 +28,7 @@ struct NewPullRequestView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 5) {
-                Text(repo.id).font(.caption.monospaced()).foregroundStyle(PullStyle.mint)
+                Text(repo.id).font(.caption.monospaced()).foregroundStyle(theme.pull.mint)
                 Text("Open a pull request").font(.system(size: 24, weight: .semibold))
             }.padding(20)
             Divider()
@@ -37,7 +38,7 @@ struct NewPullRequestView: View {
                 }
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 5) {
-                        Label("Merge from", systemImage: "arrow.triangle.branch").font(.caption).foregroundStyle(PullStyle.blue)
+                        Label("Merge from", systemImage: "arrow.triangle.branch").font(.caption).foregroundStyle(theme.pull.blue)
                         Picker("Compare branch", selection: $head) {
                             Text("Choose branch").tag("")
                             ForEach(heads, id: \.self) { Text($0) }
@@ -45,7 +46,7 @@ struct NewPullRequestView: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "arrow.right").foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 5) {
-                        Label("Into branch", systemImage: "arrow.triangle.merge").font(.caption).foregroundStyle(PullStyle.mint)
+                        Label("Into branch", systemImage: "arrow.triangle.merge").font(.caption).foregroundStyle(theme.pull.mint)
                         Picker("Base branch", selection: $base) { ForEach(bases, id: \.self) { Text($0) } }.labelsHidden()
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.padding(12).pullCard().disabled(loading)
@@ -63,7 +64,7 @@ struct NewPullRequestView: View {
                         .lineLimit(4...8).textFieldStyle(.plain).padding(10).pullCard()
                 }
                 if let error {
-                    Text(error).font(.callout).foregroundStyle(PullStyle.amber).textSelection(.enabled)
+                    Text(error).font(.callout).foregroundStyle(theme.pull.amber).textSelection(.enabled)
                     if heads.isEmpty || bases.isEmpty { Button("Reload branches") { attempt += 1 } }
                 }
             }.padding(20)
@@ -76,9 +77,9 @@ struct NewPullRequestView: View {
                     .buttonStyle(PullPrimaryButton())
                     .disabled(loading || !heads.contains(head) || !bases.contains(base) ||
                               (repo == source && head == base) || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }.padding(14).background(PullStyle.rail)
+            }.padding(14).background(theme.pull.rail)
         }
-        .frame(width: 480).background(PullStyle.canvas).preferredColorScheme(.dark)
+        .frame(width: 480).background(theme.pull.canvas).preferredColorScheme(.dark)
         .disabled(busy).interactiveDismissDisabled(busy)
         .task(id: BranchQuery(repo: source, attempt: attempt)) {
             loading = true; error = nil; heads = []; bases = []

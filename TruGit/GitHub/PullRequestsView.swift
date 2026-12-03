@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct PullRequestsView: View {
+    @Environment(\.appTheme) private var theme
     let root: URL
     let remotes: [String]
     let branch: String
@@ -37,7 +38,7 @@ struct PullRequestsView: View {
                 } label: {
                     Label(account.login.isEmpty ? "Account" : account.login, systemImage: "person.crop.circle")
                 }.buttonStyle(.plain).help("GitHub account settings")
-            }.padding(.horizontal, 16).frame(height: 48).background(PullStyle.rail)
+            }.padding(.horizontal, 16).frame(height: 48).background(theme.pull.rail)
             Divider()
             Group {
                 if let api = account.client {
@@ -60,7 +61,7 @@ struct PullRequestsView: View {
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(PullStyle.canvas)
+        .background(theme.pull.canvas)
         .task { account.restore() }
         .task(id: Discovery(remotes: remotes, attempt: discoveryAttempt)) {
             discovering = true
@@ -78,6 +79,7 @@ struct PullRequestsView: View {
 }
 
 struct PullBrowser: View {
+    @Environment(\.appTheme) private var theme
     let api: GitHubAPI
     let login: String
     let repo: GitHubRepository
@@ -206,7 +208,7 @@ struct PullBrowser: View {
             }
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)
-        .background(PullStyle.rail)
+        .background(theme.pull.rail)
     }
 
     @ViewBuilder
@@ -259,8 +261,8 @@ struct PullBrowser: View {
             }
         }
         .padding(.horizontal, 9).padding(.vertical, 8)
-        .background(PullStyle.inset, in: RoundedRectangle(cornerRadius: 6))
-        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(PullStyle.stroke).allowsHitTesting(false) }
+        .background(theme.pull.inset, in: RoundedRectangle(cornerRadius: 6))
+        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(theme.pull.stroke).allowsHitTesting(false) }
     }
 
     private var sortPicker: some View {
@@ -318,13 +320,13 @@ struct PullBrowser: View {
         }
         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
         .padding(.horizontal, 30).padding(.vertical, 9)
-        .background(PullStyle.inset)
+        .background(theme.pull.inset)
     }
 
     @ViewBuilder
     private var listMessage: some View {
         if let error {
-            Text(error).font(.caption).foregroundStyle(PullStyle.amber)
+            Text(error).font(.caption).foregroundStyle(theme.pull.amber)
                 .textSelection(.enabled).padding(12)
         } else if loading {
             ProgressView().controlSize(.small).padding(12)
@@ -373,6 +375,7 @@ struct PullBrowser: View {
 }
 
 private struct PullInboxRow: View {
+    @Environment(\.appTheme) private var theme
     static let authorWidth: CGFloat = 180
     static let dateWidth: CGFloat = 118
     static let statusWidth: CGFloat = 74
@@ -389,10 +392,10 @@ private struct PullInboxRow: View {
             if columns { tableRow } else { compactRow }
         }
         .buttonStyle(.plain)
-        .background(selected ? PullStyle.blue.opacity(0.13) : hovering ? PullStyle.surface : .clear,
+        .background(selected ? theme.pull.blue.opacity(0.13) : hovering ? theme.pull.surface : .clear,
                     in: RoundedRectangle(cornerRadius: 6))
         .overlay(alignment: .leading) {
-            if selected { Capsule().fill(PullStyle.blue).frame(width: 3).padding(.vertical, 7) }
+            if selected { Capsule().fill(theme.pull.blue).frame(width: 3).padding(.vertical, 7) }
         }
         .overlay(alignment: .bottom) {
             if !selected { Divider().padding(.horizontal, 11) }
