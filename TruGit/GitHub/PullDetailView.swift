@@ -9,7 +9,9 @@ struct PullDetailView: View {
     let number: Int
     let login: String
     let refresh: Int
-    let didClose: (Int) -> Void
+    let closing: Bool
+    let didSubmitReview: () -> Void
+    let requestClose: () -> Void
     @State private var pull: GitHubPull?
     @State private var conversation = PullConversation(threads: [])
     @State private var conversationPage = 0
@@ -26,10 +28,6 @@ struct PullDetailView: View {
     @State private var revision = 0
     @State private var error: String?
     @State private var commentError: String?
-    @State private var confirmingClose = false
-    @State private var closing = false
-    @State private var closeError: String?
-    @State private var statusRevision = 0
 
     var body: some View {
         let request = DetailQuery(refresh: refresh, revision: revision, files: showFiles)
@@ -43,13 +41,6 @@ struct PullDetailView: View {
                     Text(error).font(.callout).foregroundStyle(.orange).textSelection(.enabled)
                     Spacer()
                     Button("Reload") { revision += 1 }
-                }.padding(8)
-            }
-            if let closeError {
-                HStack {
-                    Text(closeError).font(.callout).foregroundStyle(theme.pull.amber).textSelection(.enabled)
-                    Spacer()
-                    Button("Dismiss") { self.closeError = nil }
                 }.padding(8)
             }
             if loading && pull == nil {
@@ -96,12 +87,6 @@ struct PullDetailView: View {
         }
         .frame(minWidth: 230, maxWidth: .infinity, maxHeight: .infinity)
         .task(id: request) { await load(request) }
-        .alert("Close pull request #\(number)?", isPresented: $confirmingClose) {
-            Button("Cancel", role: .cancel) {}
-            Button("Close Pull Request", role: .destructive) { Task { await closePull() } }
-        } message: {
-            Text("GitHub will close this pull request without merging it.")
-        }
         .sheet(item: $reviewTarget) { reviewed in
             ReviewSheet(api: api, repo: repo, pull: reviewed, login: login, posted: showSubmittedReview)
             .zoomAppDialog()
@@ -173,6 +158,7 @@ struct PullDetailView: View {
         }
         showFiles = false
         revision += 1
+        didSubmitReview()
     }
 
     private func updateConversation(_ conversation: PullConversation) {
@@ -212,7 +198,6 @@ struct PullDetailView: View {
     }
 
     private func load(_ request: DetailQuery) async {
-        let originalStatusRevision = statusRevision
         loading = true
         error = nil
         defer { if !Task.isCancelled { loading = false } }
@@ -220,7 +205,7 @@ struct PullDetailView: View {
             async let pending = loadPanel(files: request.files)
             let latest = try await api.pull(repo, number)
             try Task.checkCancellation()
-            if statusRevision == originalStatusRevision { pull = latest }
+            pull = latest
             let panel = try await pending
             try Task.checkCancellation()
             switch panel {
@@ -234,21 +219,6 @@ struct PullDetailView: View {
             }
         } catch {
             if !Task.isCancelled { self.error = error.localizedDescription }
-        }
-    }
-
-    private func closePull() async {
-        guard pull?.state == "open", !closing, !sending else { return }
-        closing = true
-        closeError = nil
-        defer { closing = false }
-        do {
-            let closed = try await api.closePull(repo, number)
-            statusRevision += 1
-            pull = closed
-            didClose(number)
-        } catch {
-            closeError = error.localizedDescription
         }
     }
 
@@ -277,7 +247,7 @@ struct PullDetailView: View {
                         .accessibilityLabel(closing ? "Closing pull request" : "Refreshing pull request")
                 }
                 if pull.state == "open" {
-                    Button("Close pull request…", systemImage: "xmark.circle") { confirmingClose = true }
+                    Button("Close pull request…", systemImage: "xmark.circle", action: requestClose)
                         .font(.caption).buttonStyle(.borderless)
                         .disabled(closing || loading || sending)
                 }
@@ -312,7 +282,7 @@ struct PullDetailView: View {
         let author = pull.user?.login ?? "Unknown author"
         return HStack(spacing: 6) {
             PullAvatar(name: author, size: 20)
-            Text(author).font(.callout.weight(.medium)).lineLimit(1)
+            Text(PullAvatar.displayName(for: author)).font(.callout.weight(.medium)).lineLimit(1)
             if let date = pull.createdAt {
                 Text("Opened \(date.formatted(date: .abbreviated, time: .omitted))")
                     .font(.caption).foregroundStyle(.secondary).fixedSize()
@@ -347,7 +317,7 @@ struct PullDetailView: View {
                 .overlay(alignment: .bottom) {
                     if active {
                         Rectangle().fill(theme.pull.mint).frame(height: 2)
-                            .shadow(color: theme.pull.mint.opacity(theme.neonGlowOpacity), radius: 4)
+                            .shadow(color: theme.pull.mint.opacity(theme.neonGlowOpacity), radius: 5)
                     }
                 }
         }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
@@ -391,7 +361,7 @@ private struct PullActivityCard: View {
             PullAvatar(name: entry.user?.login ?? "GitHub")
             VStack(alignment: .leading, spacing: 9) {
                 HStack {
-                    Text(entry.user?.login ?? "GitHub").fontWeight(.semibold)
+                    Text(PullAvatar.displayName(for: entry.user?.login ?? "GitHub")).fontWeight(.semibold)
                     Text(entry.title).foregroundStyle(accent).font(.callout)
                     Spacer(minLength: 4)
                     if let date = entry.date {
@@ -415,7 +385,7 @@ private struct PullActivityCard: View {
                     HStack(alignment: .top) {
                         PullAvatar(name: item.user?.login ?? "GitHub", size: 20)
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(item.user?.login ?? "GitHub").font(.caption.bold())
+                            Text(PullAvatar.displayName(for: item.user?.login ?? "GitHub")).font(.caption.bold())
                             PullMessage(item.body ?? "")
                         }
                     }

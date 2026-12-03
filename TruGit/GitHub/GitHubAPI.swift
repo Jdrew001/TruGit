@@ -133,6 +133,79 @@ struct GitHubAPI: Sendable {
         try decode(await request(repo.endpoint + ["pulls", String(number)]).0)
     }
 
+    func personalReviews(_ repo: GitHubRepository, numbers: [Int], login: String) async throws -> [Int: PersonalPullReview] {
+        guard !numbers.isEmpty else { return [:] }
+
+        // Query the connected account's reviews in one request per inbox page.
+        let fields = numbers.map { number in
+            """
+            pr\(number): pullRequest(number: \(number)) {
+                submitted: reviews(author: $login, states: [APPROVED, CHANGES_REQUESTED, COMMENTED, DISMISSED], last: 1) {
+                    nodes { state }
+                }
+                decision: reviews(author: $login, states: [APPROVED, CHANGES_REQUESTED, DISMISSED], last: 1) {
+                    nodes { state }
+                }
+                viewerLatestReviewRequest { id }
+            }
+            """
+        }.joined(separator: "\n")
+        let query = """
+            query TruGitPersonalReviews($owner: String!, $repo: String!, $login: String!) {
+                repository(owner: $owner, name: $repo) {
+                    \(fields)
+                }
+            }
+            """
+        let payload = ReviewQuery(query: query, variables: ["owner": repo.owner, "repo": repo.name, "login": login])
+        let (data, _) = try await request(["graphql"], method: .post, body: JSONEncoder().encode(payload))
+        let response: ReviewResponse = try decode(data)
+        guard response.errors?.isEmpty != false, let pulls = response.data?.repository else {
+            throw GitHubFailure("GitHub couldn't load your review status.")
+        }
+
+        var statuses: [Int: PersonalPullReview] = [:]
+        for number in numbers {
+            if let pull = pulls["pr\(number)"] ?? nil, let review = pull.review {
+                statuses[number] = review
+            }
+        }
+        return statuses
+    }
+
+    private struct ReviewQuery: Encodable {
+        let query: String
+        let variables: [String: String]
+    }
+
+    private struct ReviewResponse: Decodable {
+        struct Repository: Decodable { let repository: [String: Pull?]? }
+
+        struct Pull: Decodable {
+            struct Reviews: Decodable {
+                struct Node: Decodable { let state: PersonalPullReview.Outcome }
+                let nodes: [Node?]?
+            }
+            struct ReviewRequest: Decodable { let id: String }
+
+            let submitted: Reviews?
+            let decision: Reviews?
+            let viewerLatestReviewRequest: ReviewRequest?
+
+            var review: PersonalPullReview? {
+                guard let submitted = submitted?.nodes, let decision = decision?.nodes,
+                      submitted.allSatisfy({ $0 != nil }), decision.allSatisfy({ $0 != nil }) else { return nil }
+                // A later comment does not replace an approval or changes request.
+                let outcome = decision.first.flatMap { $0?.state } ?? submitted.first.flatMap { $0?.state }
+                return PersonalPullReview(outcome: outcome, requested: viewerLatestReviewRequest != nil)
+            }
+        }
+
+        struct Failure: Decodable { let message: String }
+        let data: Repository?
+        let errors: [Failure]?
+    }
+
     func closePull(_ repo: GitHubRepository, _ number: Int) async throws -> GitHubPull {
         let body = try JSONEncoder().encode(["state": "closed"])
         let (data, _) = try await request(repo.endpoint + ["pulls", String(number)], method: .patch, body: body)

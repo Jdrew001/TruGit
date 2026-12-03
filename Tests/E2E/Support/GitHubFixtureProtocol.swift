@@ -35,7 +35,14 @@ final class GitHubFixtureProtocol: URLProtocol {
             var headers: [String: String] = [:]
             var delayMilliseconds = 0
             let payload: Any
-            if let method = request.httpMethod, method == "POST" || method == "PATCH" {
+            if route == "/graphql", request.httpMethod == "POST" {
+                if let response = pages?[pageKey], let body = response["body"] {
+                    status = response["status"] as? Int ?? 200
+                    payload = body
+                } else {
+                    payload = try emptyPersonalReviews()
+                }
+            } else if let method = request.httpMethod, method == "POST" || method == "PATCH" {
                 guard let ledger = ProcessInfo.processInfo.environment["TRUGIT_REQUEST_LOG"],
                       let writes = responses["writes"] as? [String: Any], let result = writes[route] else {
                     throw URLError(.unsupportedURL)
@@ -79,6 +86,21 @@ final class GitHubFixtureProtocol: URLProtocol {
         } catch {
             client?.urlProtocol(self, didFailWithError: error)
         }
+    }
+
+    private func emptyPersonalReviews() throws -> [String: Any] {
+        guard let fields = try JSONSerialization.jsonObject(with: bodyData()) as? [String: Any],
+              let query = fields["query"] as? String, query.hasPrefix("query TruGitPersonalReviews"),
+              let variables = fields["variables"] as? [String: String],
+              variables["owner"]?.isEmpty == false, variables["repo"]?.isEmpty == false, variables["login"]?.isEmpty == false
+        else { throw URLError(.unsupportedURL) }
+
+        var pulls: [String: Any] = [:]
+        let empty: [String: Any] = ["nodes": []]
+        for match in query.matches(of: /pr([0-9]+): pullRequest/) {
+            pulls["pr" + String(match.1)] = ["submitted": empty, "decision": empty, "viewerLatestReviewRequest": NSNull()]
+        }
+        return ["data": ["repository": pulls]]
     }
 
     private func bodyData() throws -> Data {

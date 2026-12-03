@@ -13,7 +13,7 @@ struct PullPrimaryButton: ButtonStyle {
             .background {
                 RoundedRectangle(cornerRadius: 6)
                     .fill(enabled ? accent.opacity(configuration.isPressed ? 0.7 : 1) : theme.pull.surface)
-                    .shadow(color: accent.opacity(enabled && !configuration.isPressed ? theme.neonGlowOpacity : 0), radius: 5)
+                    .shadow(color: accent.opacity(enabled && !configuration.isPressed ? theme.neonGlowOpacity : 0), radius: 6)
             }
     }
 }
@@ -22,15 +22,32 @@ struct PullAvatar: View {
     @Environment(\.appTheme) private var theme
     let name: String
     var size: CGFloat = 27
+    private static func isDevin(_ login: String) -> Bool {
+        let name = login.lowercased()
+        return name == "devin-ai-integration[bot]" || name == "devin-ai-integration"
+    }
+
+    static func displayName(for login: String) -> String {
+        isDevin(login) ? "Devin" : login
+    }
+
     private var tint: Color {
+        if Self.isDevin(name) { return .white }
         let palette = [theme.pull.blue, theme.pull.violet, theme.pull.mint, theme.pull.amber]
         let index = name.utf8.reduce(0) { ($0 + Int($1)) % palette.count }
         return palette[index]
     }
 
     var body: some View {
-        Text(String(name.prefix(2)).uppercased())
-            .font(.system(size: size * 0.36, weight: .bold, design: .rounded))
+        Group {
+            if Self.isDevin(name) {
+                Image("DevinMark").renderingMode(.template).resizable().scaledToFit()
+                    .frame(width: size * 0.58, height: size * 0.58)
+            } else {
+                Text(String(name.prefix(2)).uppercased())
+                    .font(.system(size: size * 0.36, weight: .bold, design: .rounded))
+            }
+        }
             .foregroundStyle(tint).frame(width: size, height: size)
             .background(tint.opacity(0.15), in: Circle())
             .overlay { Circle().strokeBorder(tint.opacity(0.25)) }.accessibilityHidden(true)

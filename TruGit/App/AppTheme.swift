@@ -23,7 +23,7 @@ enum AppTheme: String, CaseIterable {
     var pull: ThemePalette.Pull { palette.pull }
     var patch: ThemePalette.Patch { palette.patch }
     var branches: ThemePalette.Branches { palette.branches }
-    var neonGlowOpacity: Double { self == .cyberpunk2077 ? 0.42 : 0 }
+    var neonGlowOpacity: Double { self == .cyberpunk2077 ? 0.65 : 0.18 }
 }
 
 extension EnvironmentValues {
@@ -82,59 +82,66 @@ struct ThemePalette {
     let patch: Patch
     let branches: Branches
 
-    fileprivate static let trugit = Self(
-        workspace: Workspace(
-            history: Color(red: 0.034, green: 0.042, blue: 0.046),
-            sidebar: Color(red: 0.078, green: 0.088, blue: 0.094),
-            panel: Color(red: 0.122, green: 0.137, blue: 0.146),
-            divider: Color(red: 0.17, green: 0.185, blue: 0.196),
-            accent: Color(red: 0.38, green: 0.71, blue: 1),
-            selection: Color(red: 0.135, green: 0.275, blue: 0.415),
-            commitButton: .teal,
-            commitButtonLabel: .white
-        ),
-        pull: Pull(
-            canvas: Color(red: 0.055, green: 0.068, blue: 0.078),
-            rail: Color(red: 0.076, green: 0.09, blue: 0.104),
-            surface: Color(red: 0.101, green: 0.118, blue: 0.133),
-            inset: Color(red: 0.068, green: 0.082, blue: 0.094),
-            stroke: .white.opacity(0.12),
-            mint: Color(red: 0.41, green: 0.89, blue: 0.77),
-            violet: Color(red: 0.75, green: 0.65, blue: 0.99),
-            amber: Color(red: 1, green: 0.72, blue: 0.42),
-            blue: Color(red: 0.52, green: 0.74, blue: 1)
-        ),
-        patch: Patch(
-            editor: Color(red: 0.046, green: 0.056, blue: 0.071),
-            gutter: Color(red: 0.065, green: 0.078, blue: 0.096),
-            hunk: Color(red: 0.087, green: 0.115, blue: 0.158),
-            added: Color(red: 0.079, green: 0.148, blue: 0.142),
-            removed: Color(red: 0.149, green: 0.084, blue: 0.112),
-            addition: Color(red: 0.48, green: 0.83, blue: 0.69),
-            deletion: Color(red: 1, green: 0.59, blue: 0.65),
-            code: Color(red: 0.83, green: 0.88, blue: 0.94)
-        ),
-        branches: Branches(
-            labels: [0x27E5FF, 0xB687FF, 0x24E4BE, 0xFF70CF, 0x60AAFF, 0xE696FF, 0x8AF9FA, 0x9399FF],
-            strokes: [0x18B1D1, 0xA655F4, 0x18B69A, 0xE745AE, 0x3387FF, 0xC56FEA, 0x61C6D7, 0x7588F2],
-            workingTree: NSColor.systemTeal.withAlphaComponent(0.86)
-        )
-    )
-
-    fileprivate static let cyberpunk2077: Self = {
-        let yellow = Color(rgb: 0xFCEE0A)
-        let cyan = Color(rgb: 0x55E5F4)
-        let canvas = Color(rgb: 0x090B12)
-        let rail = Color(rgb: 0x121621)
-        let surface = Color(rgb: 0x1A2030)
+    fileprivate static let trugit: Self = {
+        let canvas = Color(rgb: 0x0E1115)
+        let rail = Color(rgb: 0x161B21)
+        let surface = Color(rgb: 0x1D242D)
+        let blue = Color(rgb: 0x4CA6F5)
+        let green = Color(rgb: 0x2DD49A)
         return Self(
             workspace: Workspace(
                 history: canvas,
                 sidebar: rail,
                 panel: surface,
-                divider: Color(rgb: 0x343D52),
+                divider: Color(rgb: 0x303A45),
+                accent: blue,
+                selection: Color(rgb: 0x183A57),
+                commitButton: green,
+                commitButtonLabel: canvas
+            ),
+            pull: Pull(
+                canvas: canvas,
+                rail: rail,
+                surface: surface,
+                inset: Color(rgb: 0x10151B),
+                stroke: .white.opacity(0.13),
+                mint: green,
+                violet: Color(rgb: 0xB17AF4),
+                amber: Color(rgb: 0xF2A346),
+                blue: blue
+            ),
+            patch: Patch(
+                editor: canvas,
+                gutter: rail,
+                hunk: Color(rgb: 0x172A3C),
+                added: Color(rgb: 0x112B24),
+                removed: Color(rgb: 0x301B22),
+                addition: green,
+                deletion: Color(rgb: 0xFA727A),
+                code: Color(rgb: 0xD6DDE6)
+            ),
+            branches: Branches(
+                labels: [0x21CCD9, 0xB17AF4, 0x2DD49A, 0xF45AAE, 0x4CA6F5, 0xF2A346, 0xDDCF48, 0x898CF8],
+                strokes: [0x18B1C2, 0xA45BED, 0x1CAF83, 0xDA428F, 0x348EE5, 0xD3862D, 0xBFB236, 0x7578E8],
+                workingTree: NSColor(rgb: 0x2DD49A)
+            )
+        )
+    }()
+
+    fileprivate static let cyberpunk2077: Self = {
+        let yellow = Color(rgb: 0xFCEE0A)
+        let cyan = Color(rgb: 0x25D5E5)
+        let canvas = Color(rgb: 0x090C11)
+        let rail = Color(rgb: 0x14181F)
+        let surface = Color(rgb: 0x1B222C)
+        return Self(
+            workspace: Workspace(
+                history: canvas,
+                sidebar: rail,
+                panel: surface,
+                divider: Color(rgb: 0x303B49),
                 accent: yellow,
-                selection: Color(rgb: 0x234553),
+                selection: Color(rgb: 0x173D49),
                 commitButton: yellow,
                 commitButtonLabel: canvas
             ),
@@ -142,11 +149,11 @@ struct ThemePalette {
                 canvas: canvas,
                 rail: rail,
                 surface: surface,
-                inset: Color(rgb: 0x0D111C),
-                stroke: cyan.opacity(0.24),
-                mint: Color(rgb: 0x6DF4C8),
-                violet: Color(rgb: 0xFF7DC2),
-                amber: Color(rgb: 0xFFB466),
+                inset: Color(rgb: 0x10141D),
+                stroke: cyan.opacity(0.19),
+                mint: Color(rgb: 0x37E3A5),
+                violet: Color(rgb: 0xF75CB2),
+                amber: Color(rgb: 0xF7A649),
                 blue: cyan
             ),
             patch: Patch(
@@ -155,14 +162,14 @@ struct ThemePalette {
                 hunk: Color(rgb: 0x152938),
                 added: Color(rgb: 0x0C2725),
                 removed: Color(rgb: 0x31192B),
-                addition: Color(rgb: 0x81EDB7),
-                deletion: Color(rgb: 0xFF93BE),
-                code: Color(rgb: 0xDCE7F5)
+                addition: Color(rgb: 0x43E4A0),
+                deletion: Color(rgb: 0xFF628E),
+                code: Color(rgb: 0xD9E0EA)
             ),
             branches: Branches(
-                labels: [0x55E5F4, 0xBF9BFF, 0x78F0AB, 0xFF7DC2, 0xFCEE0A, 0xFFA86F, 0x9DF5FF, 0x98ACFF],
-                strokes: [0x28CDD9, 0x9F75E4, 0x46C77C, 0xF44C9C, 0xFCEE0A, 0xEA8C54, 0x70E2EE, 0x7F98F4],
-                workingTree: NSColor(rgb: 0x55E5F4)
+                labels: [0x25D5E5, 0xAC75FF, 0x43E4A0, 0xF75CB2, 0xFCEE0A, 0xF79449, 0x44AFFB, 0x8994FA],
+                strokes: [0x1BCADC, 0x9A5DF3, 0x2FCE89, 0xF0449B, 0xEBDC0D, 0xE78136, 0x3C9BF2, 0x7583F0],
+                workingTree: NSColor(rgb: 0x25D5E5)
             )
         )
     }()

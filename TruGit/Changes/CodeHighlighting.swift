@@ -8,11 +8,11 @@ struct CodeHighlighting {
         var color: Color {
             switch self {
             case .comment: Color(red: 0.59, green: 0.66, blue: 0.73)
-            case .string: Color(red: 0.68, green: 0.86, blue: 0.58)
-            case .keyword: Color(red: 0.82, green: 0.67, blue: 1)
-            case .number: Color(red: 1, green: 0.74, blue: 0.51)
-            case .type, .tag: Color(red: 0.47, green: 0.86, blue: 0.81)
-            case .function, .key: Color(red: 0.56, green: 0.76, blue: 1)
+            case .string: Color(red: 0.48, green: 0.83, blue: 0.44)
+            case .keyword: Color(red: 0.74, green: 0.58, blue: 0.98)
+            case .number: Color(red: 0.99, green: 0.67, blue: 0.35)
+            case .type, .tag: Color(red: 0.32, green: 0.83, blue: 0.75)
+            case .function, .key: Color(red: 0.37, green: 0.69, blue: 0.98)
             }
         }
     }

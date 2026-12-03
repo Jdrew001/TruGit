@@ -938,7 +938,7 @@ private final class CommitCell: NSTableCellView {
         let surface = NSColor(theme.workspace.history).cgColor
         cg.saveGState()
         if theme.neonGlowOpacity > 0 {
-            cg.setShadow(offset: .zero, blur: head ? 5 : 3, color: tint.withAlphaComponent(theme.neonGlowOpacity).cgColor)
+            cg.setShadow(offset: .zero, blur: head ? 6 : 4, color: tint.withAlphaComponent(theme.neonGlowOpacity).cgColor)
         }
         cg.setLineDash(phase: 0, lengths: [])
         if head {
