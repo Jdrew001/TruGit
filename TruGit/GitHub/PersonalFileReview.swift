@@ -38,6 +38,7 @@ struct PersonalFileReview: View {
     @State private var unreviewedOnly = false
     @State private var folderVisibility: [String: Bool] = [:]
     @State private var showingFiles = false
+    @State private var previousSelections: [String] = []
 
     init(files: [ReviewFile], selection: Binding<String?>, login: String, repository: String, number: Int) {
         self.files = files
@@ -48,13 +49,18 @@ struct PersonalFileReview: View {
 
     private var search: String { fileSearch.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private var savedMarks: [String: String] {
+        (try? JSONDecoder().decode([String: String].self, from: marks)) ?? [:]
+    }
+
     var body: some View {
-        let saved = (try? JSONDecoder().decode([String: String].self, from: marks)) ?? [:]
+        let saved = savedMarks
         let remaining = files.filter { !isReviewed($0, in: saved) }
-        let current = files.first { $0.id == selection } ?? remaining.first ?? files.first
+        let current = currentFile(remaining: remaining)
 
         VStack(alignment: .leading, spacing: 0) {
-            reviewProgress(count: files.count - remaining.count, next: nextUnreviewed(after: current, in: remaining))
+            reviewProgress(count: files.count - remaining.count, previous: previousFile(before: current),
+                           next: nextUnreviewed(after: current, in: remaining))
             if let current {
                 GeometryReader { geometry in
                     let wide = geometry.size.width >= 640
@@ -78,13 +84,26 @@ struct PersonalFileReview: View {
         saved[file.id] == file.fingerprint
     }
 
+    private func currentFile(remaining: [ReviewFile]) -> ReviewFile? {
+        files.first { $0.id == selection } ?? remaining.first ?? files.first
+    }
+
+    private func previousFile(before current: ReviewFile?) -> ReviewFile? {
+        guard let current else { return nil }
+        for path in previousSelections.reversed() where path != current.id {
+            if let previous = files.first(where: { $0.id == path }) { return previous }
+        }
+        guard let index = files.firstIndex(where: { $0.id == current.id }), index > 0 else { return nil }
+        return files[index - 1]
+    }
+
     private func nextUnreviewed(after current: ReviewFile?, in remaining: [ReviewFile]) -> ReviewFile? {
         guard let current, let index = files.firstIndex(where: { $0.id == current.id }) else { return nil }
         let pending = Set(remaining.map(\.id))
         return files.dropFirst(index + 1).first { pending.contains($0.id) } ?? remaining.first { $0.id != current.id }
     }
 
-    private func reviewProgress(count: Int, next: ReviewFile?) -> some View {
+    private func reviewProgress(count: Int, previous: ReviewFile?, next: ReviewFile?) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
                 Image(systemName: count == files.count ? "checkmark.circle.fill" : "checklist")
@@ -92,19 +111,56 @@ struct PersonalFileReview: View {
                     .accessibilityHidden(true)
                 Text("\(count) of \(files.count) reviewed").font(.callout.weight(.semibold))
                 Spacer(minLength: 8)
-                Button("Next unreviewed", systemImage: "arrow.right") {
-                    fileSearch = ""
-                    selection = next?.id
+                if let previous {
+                    Button("Previous", systemImage: "arrow.left") { showPrevious(previous) }
+                        .help("Show the previous file")
                 }
-                .buttonStyle(.borderless)
-                .disabled(next == nil)
+                if count < files.count {
+                    Button(next == nil ? "Finish review" : "Next unreviewed",
+                           systemImage: next == nil ? "checkmark" : "arrow.right", action: advanceReview)
+                        .help(next == nil ? "Mark the last file as reviewed" : "Mark this file as reviewed and open the next unreviewed file")
+                }
             }
+            .buttonStyle(.borderless)
             .padding(.horizontal, 14).padding(.vertical, 7)
             ProgressView(value: Double(count), total: Double(files.count))
                 .progressViewStyle(.linear).tint(theme.pull.mint)
                 .accessibilityLabel("Personal review progress")
         }
         .background(theme.pull.rail)
+    }
+
+    private func advanceReview() {
+        var saved = savedMarks
+        let remaining = files.filter { !isReviewed($0, in: saved) }
+        guard !remaining.isEmpty, let current = currentFile(remaining: remaining) else { return }
+
+        let next = nextUnreviewed(after: current, in: remaining)
+        saved[current.id] = current.fingerprint
+        guard let data = try? JSONEncoder().encode(saved) else { return }
+        marks = data
+        if next != nil { previousSelections.append(current.id) }
+        focusFile(next ?? current)
+    }
+
+    private func showPrevious(_ file: ReviewFile) {
+        if let index = previousSelections.lastIndex(of: file.id) {
+            previousSelections.removeSubrange(index...)
+        }
+        focusFile(file)
+    }
+
+    private func focusFile(_ file: ReviewFile) {
+        fileSearch = ""
+        folderVisibility[file.folder] = true
+        selection = file.id
+    }
+
+    private func markUnreviewed(_ file: ReviewFile) {
+        var saved = savedMarks
+        guard isReviewed(file, in: saved) else { return }
+        saved.removeValue(forKey: file.id)
+        if let data = try? JSONEncoder().encode(saved) { marks = data }
     }
 
     private func matchingFiles(saved: [String: String]) -> [ReviewFile] {
@@ -201,7 +257,7 @@ struct PersonalFileReview: View {
         }
         if expanded {
             ForEach(items) { item in
-                fileRow(item, selected: item.id == current.id, reviewed: isReviewed(item, in: saved))
+                fileRow(item, current: current, reviewed: isReviewed(item, in: saved))
                     .id(item.id)
             }
         }
@@ -221,8 +277,10 @@ struct PersonalFileReview: View {
         .padding(.horizontal, 4).padding(.vertical, 5)
     }
 
-    private func fileRow(_ item: ReviewFile, selected: Bool, reviewed: Bool) -> some View {
-        Button {
+    private func fileRow(_ item: ReviewFile, current: ReviewFile, reviewed: Bool) -> some View {
+        let selected = item.id == current.id
+        return Button {
+            if !selected { previousSelections.append(current.id) }
             selection = item.id
             showingFiles = false
         } label: {
@@ -244,6 +302,9 @@ struct PersonalFileReview: View {
             .background(selected ? theme.pull.blue.opacity(0.17) : .clear, in: RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain).help(item.id)
+        .contextMenu {
+            if reviewed { Button("Mark as unreviewed") { markUnreviewed(item) } }
+        }
         .accessibilityLabel(item.id)
         .accessibilityValue("\(item.statusTitle), \(reviewed ? "Reviewed" : "Unreviewed")")
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -265,7 +326,7 @@ struct PersonalFileReview: View {
                 .background(theme.pull.rail)
                 Divider()
             }
-            fileHeader(current, saved: saved)
+            fileHeader(current)
             Divider()
             if let patch = current.file.patch, !patch.isEmpty {
                 PatchText(text: patch, path: current.id)
@@ -278,7 +339,7 @@ struct PersonalFileReview: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func fileHeader(_ current: ReviewFile, saved: [String: String]) -> some View {
+    private func fileHeader(_ current: ReviewFile) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(current.name).font(.headline.monospaced())
                 .lineLimit(1).truncationMode(.middle)
@@ -297,15 +358,7 @@ struct PersonalFileReview: View {
                     .foregroundStyle(statusColor(current))
                     .lineLimit(1)
                 changeTotals(current.file)
-                Spacer(minLength: 4)
-                Toggle("Reviewed", isOn: Binding(get: { isReviewed(current, in: saved) }, set: { marked in
-                    selection = current.id
-                    var updated = saved
-                    updated[current.id] = marked ? current.fingerprint : nil
-                    if let data = try? JSONEncoder().encode(updated) { marks = data }
-                }))
-                .toggleStyle(.checkbox)
-                .help("Save your review progress on this Mac")
+
             }
             .font(.caption)
         }

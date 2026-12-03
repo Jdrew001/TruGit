@@ -9,20 +9,57 @@ final class PersonalReviewTests: TruGitUITestCase {
         app.launchEnvironment["TRUGIT_FIXTURE_LOGIN"] = repository.root.lastPathComponent
     }
 
-    func testReviewingMiddleFileAt125PercentPersistsAndCanBeUndone() throws {
+    func testNextUnreviewedAt125PercentSavesCurrentFileAndPreviousPreservesMarks() throws {
         openReview()
         expectText("0 of 3 reviewed")
+        XCTAssertFalse(app.checkBoxes["Reviewed"].exists)
         try selectBravo()
-        try clickRenderedLabel("Reviewed", whenReady: app.checkBoxes["Reviewed"])
+        try clickRenderedLabel("Next unreviewed", whenReady: app.buttons["Next unreviewed"])
+        expectText("1 of 3 reviewed")
+        expectText("Sources/Charlie.swift")
+
+        clickVisible(app.buttons["Previous"])
+        expectText("Sources/Bravo.swift")
         expectText("1 of 3 reviewed")
 
         app.terminate()
         openReview()
         expectText("1 of 3 reviewed")
         try selectBravo()
-        XCTAssertEqual(app.checkBoxes["Reviewed"].value as? Int, 1)
-        try clickRenderedLabel("Reviewed", whenReady: app.checkBoxes["Reviewed"])
+        let reviewed = app.buttons["Sources/Bravo.swift"]
+        XCTAssertEqual(reviewed.value as? String, "Added, Reviewed")
+        reviewed.rightClick()
+        app.menuItems["Mark as unreviewed"].click()
         expectText("0 of 3 reviewed")
+    }
+
+    func testFinishReviewMarksTheLastFileAndCanGoBackAfterWrapping() {
+        openReview(at: 100)
+        expectText("0 of 3 reviewed")
+        XCTAssertFalse(app.buttons["Previous"].exists)
+
+        clickVisible(app.buttons["Sources/Charlie.swift"])
+        clickVisible(app.buttons["Next unreviewed"])
+        expectText("1 of 3 reviewed")
+        expectText("Sources/Alpha.swift")
+        clickVisible(app.buttons["Previous"])
+        expectText("Sources/Charlie.swift")
+        expectText("1 of 3 reviewed")
+
+        clickVisible(app.buttons["Next unreviewed"])
+        expectText("Sources/Alpha.swift")
+        expectText("1 of 3 reviewed")
+        clickVisible(app.buttons["Next unreviewed"])
+        expectText("Sources/Bravo.swift")
+        expectText("2 of 3 reviewed")
+        clickVisible(app.buttons["Finish review"])
+        expectText("3 of 3 reviewed")
+        expectText("Sources/Bravo.swift")
+        XCTAssertFalse(app.buttons["Next unreviewed"].exists)
+        XCTAssertFalse(app.buttons["Finish review"].exists)
+        clickVisible(app.buttons["Previous"])
+        expectText("Sources/Alpha.swift")
+        expectText("3 of 3 reviewed")
     }
 
     func testReviewAt75Percent() throws { try verifyReview(at: 75) }
@@ -74,8 +111,9 @@ final class PersonalReviewTests: TruGitUITestCase {
         clickVisible(app.buttons["Services/InvoiceService.swift"])
         expectText("From Legacy/Invoice.swift")
         expectText("New line 1")
-        clickVisible(app.checkBoxes["Reviewed"])
+        clickVisible(app.buttons["Next unreviewed"])
         clickVisible(app.radioButtons["Unreviewed"])
+        enter("Legacy/Invoice.swift", in: search)
         expectText("No matching files")
         expectText("1 of 29 reviewed")
     }
@@ -138,15 +176,18 @@ final class PersonalReviewTests: TruGitUITestCase {
             clickVisible(app.buttons["Sources/Bravo.swift"])
             expectText("Sources/Bravo.swift")
         }
-        let checkbox = app.checkBoxes["Reviewed"]
-        if checkbox.frame.maxX > app.windows.firstMatch.frame.maxX {
+        let next = app.buttons["Next unreviewed"]
+        if next.frame.maxX > app.windows.firstMatch.frame.maxX {
             // The workspace deliberately scrolls horizontally above its minimum logical width.
             app.scrollViews.firstMatch.scroll(byDeltaX: -600, deltaY: 0)
         }
-        try clickRenderedLabel("Reviewed", whenReady: app.checkBoxes["Reviewed"])
+        // OCR can join the two words when the neighboring button is in the crop.
+        try clickRenderedLabel("unreviewed", whenReady: next)
         expectText("1 of 3 reviewed")
-        try clickRenderedLabel("Reviewed", whenReady: app.checkBoxes["Reviewed"])
-        expectText("0 of 3 reviewed")
+        expectText("Sources/Charlie.swift")
+        clickVisible(app.buttons["Previous"])
+        expectText("Sources/Bravo.swift")
+        expectText("1 of 3 reviewed")
     }
 
     private func openReview(at zoom: Int = 125) {

@@ -429,7 +429,7 @@ final class HostedReviewTests: TruGitUITestCase {
         openPR()
         clickVisible(app.buttons["Sources/Charlie.swift"])
         expectText("Sources/Charlie.swift")
-        clickVisible(app.checkBoxes["Reviewed"])
+        clickVisible(app.buttons["Next unreviewed"])
         expectText("1 of 3 reviewed")
     }
 
@@ -457,22 +457,21 @@ final class HostedReviewTests: TruGitUITestCase {
     func testPersonalReviewIsIsolatedBetweenAccounts() throws {
         openPR()
         clickVisible(app.buttons["Sources/Bravo.swift"])
-        clickVisible(app.checkBoxes["Reviewed"])
+        clickVisible(app.buttons["Next unreviewed"])
         expectText("1 of 3 reviewed")
         app.terminate()
         app.launchEnvironment["TRUGIT_FIXTURE_LOGIN"] = "other-" + repository.root.lastPathComponent
         openPR()
         clickVisible(app.buttons["Sources/Bravo.swift"])
-        XCTAssertEqual(app.checkBoxes["Reviewed"].value as? Int, 0)
+        XCTAssertEqual(app.buttons["Sources/Bravo.swift"].value as? String, "Added, Unreviewed")
         XCTAssertFalse(FileManager.default.fileExists(atPath: receipt.path))
     }
 
     func testMarkingIsPrivateAndChangedFileReturnsToQueue() throws {
         openPR()
         clickVisible(app.buttons["Sources/Bravo.swift"])
-        clickVisible(app.checkBoxes["Reviewed"])
-        expectText("1 of 3 reviewed")
         clickVisible(app.buttons["Next unreviewed"])
+        expectText("1 of 3 reviewed")
         expectText("Sources/Charlie.swift")
         let content = try String(contentsOf: fixture, encoding: .utf8)
         try content.replacingOccurrences(of: "\"bbb\"", with: "\"new-blob\"").write(to: fixture, atomically: true, encoding: .utf8)

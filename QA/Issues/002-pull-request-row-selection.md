@@ -8,8 +8,8 @@ The PR changed-files list had a hit-target offset at 125% app zoom. A reviewer c
 
 1. Open a pull request containing at least three changed files.
 2. Zoom the workspace to 125%. Select the middle file by clicking its painted filename.
-3. Compare the path on the diff with the path clicked. Toggle Reviewed and check which file received the mark.
-4. Reopen the same PR and check the saved mark. Clear it and check the reviewed count.
+3. Compare the path on the diff with the path clicked. Click **Next unreviewed** and check which file received the mark.
+4. Reopen the same PR and check the saved mark. Right-click the reviewed file, choose **Mark as unreviewed**, and check the reviewed count.
 
 ### Expected Result
 
