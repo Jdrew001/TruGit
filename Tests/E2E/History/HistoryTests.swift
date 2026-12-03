@@ -18,6 +18,70 @@ final class HistoryTests: TruGitUITestCase {
         add(screenshot)
     }
 
+    func testCustomAvatarsForMyGitAuthorAndAnotherAuthorPersist() throws {
+        let address = repository.root.lastPathComponent.lowercased() + "@example.invalid"
+        try repository.git("config", "user.name", "Local Avatar Author")
+        try repository.git("config", "user.email", address)
+        try repository.git("-c", "user.name=Local Avatar Author", "-c", "user.email=" + address,
+                           "commit", "--allow-empty", "-m", "My avatar commit")
+        for (name, subject) in [("Colleague", "Colleague’s earlier commit"), ("Colleague Alias", "Colleague’s latest commit")] {
+            try repository.git("-c", "user.name=" + name, "-c", "user.email=peer+" + address,
+                               "commit", "--allow-empty", "-m", subject)
+        }
+        launch()
+        let settings = app.buttons["Settings"]
+        clickVisible(settings)
+        clickVisible(app.buttons["Avatars"])
+        expectText("Local Avatar Author")
+        clickVisible(app.buttons["Choose my avatar"])
+        for name in ["Panther", "Sentinel", "Moonwalker", "Nightshift", "Circuit Fox",
+                     "Dead Signal", "Night Moth", "Specter", "Kaiju", "Shortwave",
+                     "Static Crow", "Deep Current", "Blacktop Bison", "Glass Viper", "Ironbloom",
+                     "Last Light", "Shutter", "Faultline", "Dust Devil", "Last Grain"] {
+            XCTAssertTrue(app.buttons[name].exists, "Missing avatar preset " + name)
+        }
+        clickVisible(app.buttons["Last Grain"])
+        let picker = XCTAttachment(screenshot: app.sheets.firstMatch.screenshot())
+        picker.name = "Gritty avatar picker"
+        picker.lifetime = .keepAlways
+        add(picker)
+        clickVisible(app.buttons["Save avatar"])
+        expectText("Last Grain")
+        app.terminate()
+
+        launch()
+        let row = app.tables["Commit history"].descendants(matching: .tableRow)
+            .containing(.staticText, identifier: "Colleague’s latest commit").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5)).rightClick()
+        app.menuItems["Assign avatar…"].click()
+        expectText("Avatar for Colleague Alias")
+        clickVisible(app.buttons["Sentinel"])
+        clickVisible(app.buttons["Save avatar"])
+        let dismissed = NSPredicate(format: "exists == false")
+        expectation(for: dismissed, evaluatedWith: app.buttons["Save avatar"])
+        waitForExpectations(timeout: 5)
+
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "Custom avatars in the Git graph"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        app.terminate()
+        launch()
+        clickVisible(settings)
+        clickVisible(app.buttons["Avatars"])
+        expectText("Last Grain")
+        expectText("Colleague Alias")
+        clickVisible(app.buttons["Change avatar for Colleague Alias"])
+        clickVisible(app.buttons["Use default"])
+        clickVisible(app.buttons["Save avatar"])
+        clickVisible(app.buttons["Choose my avatar"])
+        clickVisible(app.buttons["Use default"])
+        clickVisible(app.buttons["Save avatar"])
+        XCTAssertFalse(app.staticTexts["Last Grain"].exists)
+    }
+
     func testGraphScrollsWithoutShiftingNeighboringColumns() throws {
         let tree = try repository.git("rev-parse", "HEAD^{tree}")
         let base = try repository.git("rev-parse", "HEAD")

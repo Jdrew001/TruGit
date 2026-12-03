@@ -250,6 +250,28 @@ final class HostedReviewTests: TruGitUITestCase {
         try JSONSerialization.data(withJSONObject: data).write(to: fixture, options: .atomic)
     }
 
+    func testAssigningGitHubAuthorAvatarIsLocal() {
+        openPR()
+        let pull = app.buttons["pull-request-42"]
+        XCTAssertTrue(pull.waitForExistence(timeout: 5))
+        pull.rightClick()
+        app.menuItems["Assign avatar…"].click()
+        expectText("Avatar for author")
+        clickVisible(app.buttons["Nightshift"])
+        clickVisible(app.buttons["Save avatar"])
+        let dismissed = NSPredicate(format: "exists == false")
+        expectation(for: dismissed, evaluatedWith: app.buttons["Save avatar"])
+        waitForExpectations(timeout: 5)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: receipt.path))
+
+        clickVisible(app.buttons["Settings"])
+        clickVisible(app.buttons["Avatars"])
+        clickVisible(app.buttons["Change avatar for author"])
+        clickVisible(app.buttons["Use default"])
+        clickVisible(app.buttons["Save avatar"])
+        XCTAssertFalse(app.buttons["Change avatar for author"].exists)
+    }
+
     func testMyReviewFiltersAcrossPagesAndShowsDevin() throws {
         try writePages { data in
             let first = try XCTUnwrap(data["pull"] as? [String: Any])

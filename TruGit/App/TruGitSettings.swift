@@ -12,12 +12,14 @@ enum PreferenceKey {
 
 enum SettingsSection: String, CaseIterable {
     case workspace = "Workspace"
+    case avatars = "Avatars"
     case github = "GitHub"
     case updates = "Updates"
 
     var icon: String {
         switch self {
         case .workspace: "rectangle.split.3x1"
+        case .avatars: "person.crop.circle"
         case .github: "key.horizontal"
         case .updates: "arrow.down.circle"
         }
@@ -54,6 +56,7 @@ struct TruGitSettings: View {
             ScrollView {
                 switch selection {
                 case .workspace: WorkspaceSettings(theme: $selectedTheme).padding(22)
+                case .avatars: AvatarSettings().padding(22)
                 case .github: GitHubAccountView().padding(16)
                 case .updates: UpdateSettings()
                 }

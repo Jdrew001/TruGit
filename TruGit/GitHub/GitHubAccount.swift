@@ -166,6 +166,7 @@ struct GitHubConnectionStatus: View {
 }
 
 struct GitHubAccountView: View {
+    @Environment(AvatarPreferences.self) private var avatars
     @Environment(\.appTheme) private var theme
     @Environment(GitHubAccount.self) private var account
     @State private var token = ""
@@ -192,9 +193,13 @@ struct GitHubAccountView: View {
 
     private var accountHeader: some View {
         HStack(spacing: 12) {
-            Image(systemName: account.client == nil ? "key.fill" : "person.crop.circle.badge.checkmark")
-                .font(.system(size: 21)).foregroundStyle(theme.pull.mint).frame(width: 42, height: 42)
-                .background(theme.pull.mint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+            if account.client != nil, let preset = avatars.appearance.preset(for: .github(account.login)) {
+                AvatarArtwork(preset: preset, size: 42)
+            } else {
+                Image(systemName: account.client == nil ? "key.fill" : "person.crop.circle.badge.checkmark")
+                    .font(.system(size: 21)).foregroundStyle(theme.pull.mint).frame(width: 42, height: 42)
+                    .background(theme.pull.mint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+            }
             VStack(alignment: .leading, spacing: 3) {
                 Text(showsTokenEditor && !account.hasStoredToken ? "Connect to GitHub" : "GitHub account")
                     .font(.title2.bold())
