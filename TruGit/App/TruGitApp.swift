@@ -7,6 +7,7 @@ struct TruGitApp: App {
     @State private var model = RepositoryModel()
     @State private var feedback: FeedbackKind?
     @AppStorage("appZoom") private var zoom = AppZoom.initialValue
+    @AppStorage("appTheme") private var theme = AppTheme.trugit
 
     var body: some Scene {
         Window("TruGit", id: "main") {
@@ -22,6 +23,8 @@ struct TruGitApp: App {
                     .environment(github)
             }
             .environment(\.appZoom, $zoom)
+            .environment(\.appTheme, theme)
+            .tint(theme == .trugit ? nil : theme.workspace.accent)
             .preferredColorScheme(.dark)
         }
         .windowStyle(.hiddenTitleBar)
@@ -56,9 +59,10 @@ struct TruGitApp: App {
             }
         }
         Settings {
-            TruGitSettings()
+            TruGitSettings(selectedTheme: $theme)
                 .zoomAppDialog()
                 .environment(\.appZoom, $zoom)
+                .environment(\.appTheme, theme)
                 .environment(github)
                 .environmentObject(updates)
         }

@@ -25,6 +25,8 @@ enum SettingsSection: String, CaseIterable {
 }
 
 struct TruGitSettings: View {
+    @Environment(\.appTheme) private var theme
+    @Binding var selectedTheme: AppTheme
     @AppStorage(PreferenceKey.settingsSection) private var section = SettingsSection.workspace
 
     var body: some View {
@@ -40,18 +42,18 @@ struct TruGitSettings: View {
                         }
                         .font(.system(size: 13, weight: selected ? .semibold : .regular))
                         .padding(.horizontal, 10).frame(maxWidth: .infinity, alignment: .leading).frame(height: 32)
-                        .foregroundStyle(selected ? PullStyle.mint : .primary)
-                        .background(selected ? PullStyle.mint.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
+                        .foregroundStyle(selected ? theme.pull.mint : .primary)
+                        .background(selected ? theme.pull.mint.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
                 }
                 Spacer()
             }
-            .padding(12).frame(width: 145).background(PullStyle.rail)
+            .padding(12).frame(width: 145).background(theme.pull.rail)
             Divider()
             ScrollView {
                 switch selection {
-                case .workspace: WorkspaceSettings().padding(22)
+                case .workspace: WorkspaceSettings(theme: $selectedTheme).padding(22)
                 case .github: GitHubAccountView().padding(16)
                 case .updates: UpdateSettings()
                 }
@@ -59,13 +61,14 @@ struct TruGitSettings: View {
             .frame(maxWidth: .infinity)
         }
         .frame(width: 648, height: 436)
-        .background(PullStyle.canvas)
-        .tint(PullStyle.mint)
+        .background(theme.pull.canvas)
+        .tint(theme.pull.mint)
         .preferredColorScheme(.dark)
     }
 }
 
 private struct WorkspaceSettings: View {
+    @Binding var theme: AppTheme
     @AppStorage(PreferenceKey.launchAnimation) private var launchAnimation = true
     @AppStorage(PreferenceKey.commitAction) private var action = CommitButtonAction.commitAndPush
     @AppStorage(PreferenceKey.workingTree) private var workingTree = true
@@ -77,6 +80,21 @@ private struct WorkspaceSettings: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Workspace").font(.title2.bold())
             VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Color theme")
+                    Spacer()
+                    Picker("Color theme", selection: $theme) {
+                        ForEach(AppTheme.allCases, id: \.self) { theme in
+                            Text(theme.title).tag(theme)
+                        }
+                    }
+                    .labelsHidden()
+                    .accessibilityLabel("Color theme")
+                    .accessibilityIdentifier("color-theme-picker")
+                    .pickerStyle(.menu)
+                    .fixedSize()
+                }
+                Divider()
                 HStack {
                     Text("Play the launch animation")
                     Spacer()

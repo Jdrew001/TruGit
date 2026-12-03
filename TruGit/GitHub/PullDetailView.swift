@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct PullDetailView: View {
+    @Environment(\.appTheme) private var theme
     private static let threadsPerPage = 25
 
     let api: GitHubAPI
@@ -46,7 +47,7 @@ struct PullDetailView: View {
             }
             if let closeError {
                 HStack {
-                    Text(closeError).font(.callout).foregroundStyle(PullStyle.amber).textSelection(.enabled)
+                    Text(closeError).font(.callout).foregroundStyle(theme.pull.amber).textSelection(.enabled)
                     Spacer()
                     Button("Dismiss") { self.closeError = nil }
                 }.padding(8)
@@ -71,7 +72,7 @@ struct PullDetailView: View {
                     PullAvatar(name: login)
                     VStack(alignment: .leading, spacing: 5) {
                         if let commentError {
-                            Text(commentError).font(.caption).foregroundStyle(PullStyle.amber).textSelection(.enabled)
+                            Text(commentError).font(.caption).foregroundStyle(theme.pull.amber).textSelection(.enabled)
                         }
                         if let replyTo {
                             HStack {
@@ -82,14 +83,14 @@ struct PullDetailView: View {
                         }
                         TextField(replyTo == nil ? "Write a comment…" : "Write a reply…", text: $message, axis: .vertical)
                             .lineLimit(1...5).textFieldStyle(.plain).padding(9)
-                            .background(PullStyle.inset, in: RoundedRectangle(cornerRadius: 6))
-                            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(PullStyle.stroke).allowsHitTesting(false) }
+                            .background(theme.pull.inset, in: RoundedRectangle(cornerRadius: 6))
+                            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(theme.pull.stroke).allowsHitTesting(false) }
                     }
                     Button(replyTo == nil ? "Comment" : "Send reply") { Task { await postComment() } }
                         .buttonStyle(PullPrimaryButton())
                         .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     if sending { ProgressView().controlSize(.small).accessibilityLabel("Posting comment") }
-                }.padding(12).background(PullStyle.rail).disabled(sending)
+                }.padding(12).background(theme.pull.rail).disabled(sending)
 
             }
         }
@@ -207,7 +208,7 @@ struct PullDetailView: View {
                 .help("Latest threads").disabled(page == lastPage)
         }
         .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small)
-        .padding(.horizontal, 18).padding(.vertical, 7).background(PullStyle.rail)
+        .padding(.horizontal, 18).padding(.vertical, 7).background(theme.pull.rail)
     }
 
     private func load(_ request: DetailQuery) async {
@@ -330,9 +331,9 @@ struct PullDetailView: View {
     }
 
     private func branchLabel(_ name: String) -> some View {
-        Text(name).font(.caption.monospaced()).truncationMode(.middle).foregroundStyle(PullStyle.blue)
+        Text(name).font(.caption.monospaced()).truncationMode(.middle).foregroundStyle(theme.pull.blue)
             .padding(.horizontal, 6).padding(.vertical, 3)
-            .background(PullStyle.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 4)).help(name)
+            .background(theme.pull.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: 4)).help(name)
     }
 
     private func detailTab(_ name: String, icon: String, fileTab: Bool) -> some View {
@@ -342,8 +343,8 @@ struct PullDetailView: View {
             showFiles = fileTab
         } label: {
             Label(name, systemImage: icon).font(.system(size: 12, weight: .semibold)).padding(.vertical, 7)
-                .foregroundStyle(active ? PullStyle.mint : .secondary)
-                .overlay(alignment: .bottom) { if active { Rectangle().fill(PullStyle.mint).frame(height: 2) } }
+                .foregroundStyle(active ? theme.pull.mint : .secondary)
+                .overlay(alignment: .bottom) { if active { Rectangle().fill(theme.pull.mint).frame(height: 2) } }
         }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
     }
 
@@ -364,6 +365,7 @@ struct PullDetailView: View {
 }
 
 private struct PullActivityCard: View {
+    @Environment(\.appTheme) private var theme
     let entry: PullActivity
     let replies: [PullActivity]
     let canReply: Bool
@@ -373,9 +375,9 @@ private struct PullActivityCard: View {
 
     private var accent: Color {
         switch entry.state {
-        case "APPROVED": PullStyle.mint
-        case "CHANGES_REQUESTED": PullStyle.amber
-        default: entry.path == nil ? .secondary : PullStyle.blue
+        case "APPROVED": theme.pull.mint
+        case "CHANGES_REQUESTED": theme.pull.amber
+        default: entry.path == nil ? .secondary : theme.pull.blue
         }
     }
 
@@ -394,7 +396,7 @@ private struct PullActivityCard: View {
                 if let path = entry.path {
                     Label(path + (entry.line.map { ":\($0)" } ?? entry.originalLine.map { ":\($0) · outdated" } ?? ""),
                           systemImage: "chevron.left.forwardslash.chevron.right")
-                        .font(.caption.monospaced()).foregroundStyle(PullStyle.blue).textSelection(.enabled)
+                        .font(.caption.monospaced()).foregroundStyle(theme.pull.blue).textSelection(.enabled)
                     if let hunk = entry.diffHunk, !hunk.isEmpty {
                         DisclosureGroup("Code context", isExpanded: $expanded) {
                             if expanded { PatchText(text: hunk, path: path, compact: true) }
@@ -425,6 +427,7 @@ private struct PullActivityCard: View {
 }
 
 private struct ReviewSheet: View {
+    @Environment(\.appTheme) private var theme
     let api: GitHubAPI
     let repo: GitHubRepository
     let pull: GitHubPull
@@ -441,7 +444,7 @@ private struct ReviewSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 6) {
-                Text(repo.id + "  /  #\(pull.number)").font(.caption.monospaced()).foregroundStyle(PullStyle.mint)
+                Text(repo.id + "  /  #\(pull.number)").font(.caption.monospaced()).foregroundStyle(theme.pull.mint)
                 Text("Review changes").font(.system(size: 24, weight: .semibold))
                 Text(pull.title).font(.callout).foregroundStyle(.secondary).lineLimit(2)
             }.padding(20)
@@ -455,7 +458,7 @@ private struct ReviewSheet: View {
                 Text(decision == .approve ? "Review summary (optional)" : "Review summary").font(.callout.weight(.semibold))
                 TextField(decision == .changes ? "What needs to change?" : "Write your review…", text: $message, axis: .vertical)
                     .textFieldStyle(.plain).lineLimit(3...7).padding(10).pullCard()
-                if let error { Text(error).foregroundStyle(PullStyle.amber).textSelection(.enabled) }
+                if let error { Text(error).foregroundStyle(theme.pull.amber).textSelection(.enabled) }
             }.padding(20)
             Divider()
             HStack {
@@ -466,16 +469,16 @@ private struct ReviewSheet: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(decision == .approve ? "Approve PR" : decision == .changes ? "Request changes" : "Submit comment") {
                     Task { await submit() }
-                }.buttonStyle(PullPrimaryButton(tint: decision == .changes ? PullStyle.amber : PullStyle.mint))
+                }.buttonStyle(PullPrimaryButton(tint: decision == .changes ? theme.pull.amber : theme.pull.mint))
                  .disabled(decision != .approve && message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }.padding(14).background(PullStyle.rail)
-        }.frame(width: 470).background(PullStyle.canvas).preferredColorScheme(.dark)
+            }.padding(14).background(theme.pull.rail)
+        }.frame(width: 470).background(theme.pull.canvas).preferredColorScheme(.dark)
             .disabled(sending).interactiveDismissDisabled(sending)
     }
 
     private func decisionRow(_ option: ReviewDecision) -> some View {
         let selected = decision == option
-        let tint = option == .approve ? PullStyle.mint : option == .changes ? PullStyle.amber : PullStyle.blue
+        let tint = option == .approve ? theme.pull.mint : option == .changes ? theme.pull.amber : theme.pull.blue
         let symbol = option == .approve ? "checkmark.circle" : option == .changes ? "arrow.uturn.backward.circle" : "bubble.left"
         let explanation = option == .approve ? "Mark these changes as ready to merge." :
             option == .changes ? "Ask the author to make revisions." : "Leave feedback without an approval decision."
@@ -488,8 +491,8 @@ private struct ReviewSheet: View {
                 }
                 Spacer()
                 Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(selected ? tint : .secondary)
-            }.padding(11).background(selected ? tint.opacity(0.10) : PullStyle.surface, in: RoundedRectangle(cornerRadius: 7))
-                .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(selected ? tint.opacity(0.65) : PullStyle.stroke) }
+            }.padding(11).background(selected ? tint.opacity(0.10) : theme.pull.surface, in: RoundedRectangle(cornerRadius: 7))
+                .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(selected ? tint.opacity(0.65) : theme.pull.stroke) }
         }.buttonStyle(.plain).accessibilityLabel(option.title).accessibilityHint(explanation)
             .accessibilityAddTraits(selected ? .isSelected : [])
     }

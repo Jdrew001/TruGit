@@ -60,11 +60,11 @@ final class GraphReferencePreview {
     }
 
     func hover(_ badges: [GraphReferenceBadge], at id: String, anchor: NSRect, in table: NSTableView,
-               immediately: Bool, content: @escaping () -> AnyView) {
+               theme: AppTheme, immediately: Bool, content: @escaping () -> AnyView) {
         guard id != commit, immediately || id != pendingCommit else { return }
         dismiss()
         if immediately {
-            present(badges, at: id, anchor: anchor, in: table, animate: false, content: content)
+            present(badges, at: id, anchor: anchor, in: table, theme: theme, animate: false, content: content)
             return
         }
 
@@ -76,7 +76,7 @@ final class GraphReferencePreview {
             self.pending = nil
             self.pendingCommit = nil
             guard let table, NSEvent.pressedMouseButtons == 0 else { return }
-            self.present(badges, at: id, anchor: anchor, in: table, animate: true, content: content)
+            self.present(badges, at: id, anchor: anchor, in: table, theme: theme, animate: true, content: content)
             if let window = table.window {
                 self.updateHighlight(at: window.mouseLocationOutsideOfEventStream, in: window)
             }
@@ -84,7 +84,7 @@ final class GraphReferencePreview {
     }
 
     private func present(_ badges: [GraphReferenceBadge], at id: String, anchor: NSRect, in table: NSTableView,
-                         animate: Bool, content: () -> AnyView) {
+                         theme: AppTheme, animate: Bool, content: () -> AnyView) {
         guard table.window?.isKeyWindow == true, let clip = table.enclosingScrollView?.contentView,
               table.visibleRect.intersects(anchor) else { return }
         let available = table.convert(table.visibleRect, to: clip)
@@ -101,9 +101,9 @@ final class GraphReferencePreview {
         let view = NSHostingView(rootView: Group {
             if scrolls { ScrollView { rows } } else { rows }
         }.frame(width: width, height: height, alignment: .topLeading)
-         .background(WorkspaceColors.sidebar)
+         .background(theme.workspace.sidebar)
          .clipShape(shape)
-         .overlay { shape.strokeBorder(WorkspaceColors.divider).allowsHitTesting(false) }
+         .overlay { shape.strokeBorder(theme.workspace.divider).allowsHitTesting(false) }
          .preferredColorScheme(.dark))
         view.sizingOptions = []
         view.identifier = .init("expandedGraphReferences")

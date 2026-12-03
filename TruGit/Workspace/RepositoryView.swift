@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct RepositoryView: View {
+    @Environment(\.appTheme) private var theme
     @Bindable var model: RepositoryModel
     @AppStorage(PreferenceKey.launchAnimation) private var launchAnimation = true
     @AppStorage("repositorySidebarExpanded") private var sidebarExpanded = true
@@ -22,7 +23,7 @@ struct RepositoryView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(WorkspaceColors.history.ignoresSafeArea())
+        .background(theme.workspace.history.ignoresSafeArea())
         .animation(launchAnimation ? .easeInOut(duration: reduceMotion ? 0.15 : 0.35) : nil, value: model.isLaunching)
         .overlay(alignment: .topTrailing) {
             if let success = model.success {
@@ -75,7 +76,7 @@ struct RepositoryView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(8)
                 }
-                .background(WorkspaceColors.sidebar)
+                .background(theme.workspace.sidebar)
             }
         }
     }

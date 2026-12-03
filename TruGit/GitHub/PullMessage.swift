@@ -11,6 +11,7 @@ struct PullMessage: View {
 }
 
 private struct MarkdownMessage: View {
+    @Environment(\.appTheme) private var theme
     let source: String
     @State private var pages: [[MarkdownBlock]]?
     @State private var visiblePages = 1
@@ -50,7 +51,7 @@ private struct MarkdownMessage: View {
         .overlay(alignment: .leading) {
             if block.quote {
                 RoundedRectangle(cornerRadius: 1)
-                    .fill(PullStyle.blue.opacity(0.5)).frame(width: 2)
+                    .fill(theme.pull.blue.opacity(0.5)).frame(width: 2)
                     .accessibilityHidden(true)
             }
         }
@@ -66,7 +67,7 @@ private struct MarkdownMessage: View {
             Text("\(ordinal).").monospacedDigit().foregroundStyle(.secondary)
         case .task(let checked):
             Image(systemName: checked ? "checkmark.square.fill" : "square")
-                .foregroundStyle(checked ? PullStyle.mint : Color.secondary)
+                .foregroundStyle(checked ? theme.pull.mint : Color.secondary)
                 .accessibilityLabel(checked ? "Completed" : "Incomplete")
         }
     }
@@ -89,8 +90,8 @@ private struct MarkdownMessage: View {
                 messageText(text).font(.callout.monospaced())
             }
             .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-            .background(PullStyle.inset, in: RoundedRectangle(cornerRadius: 6))
-            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(PullStyle.stroke).allowsHitTesting(false) }
+            .background(theme.pull.inset, in: RoundedRectangle(cornerRadius: 6))
+            .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(theme.pull.stroke).allowsHitTesting(false) }
         case .rule:
             Divider().padding(.vertical, 3)
         case .table(let table):
@@ -104,12 +105,12 @@ private struct MarkdownMessage: View {
                                     .padding(8)
                                     .frame(width: 150, alignment: .leading)
                                     .frame(maxHeight: .infinity, alignment: .topLeading)
-                                    .background(row.header ? PullStyle.rail : PullStyle.inset)
+                                    .background(row.header ? theme.pull.rail : theme.pull.inset)
                             }
                         }
                     }
                 }
-                .background(PullStyle.stroke)
+                .background(theme.pull.stroke)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -119,7 +120,7 @@ private struct MarkdownMessage: View {
     private func messageText(_ text: AttributedString) -> some View {
         Text(text).textSelection(.enabled).lineSpacing(2)
             .fixedSize(horizontal: false, vertical: true)
-            .tint(PullStyle.blue)
+            .tint(theme.pull.blue)
     }
 }
 
@@ -188,6 +189,7 @@ private struct MarkdownBlock: Sendable {
 }
 
 private struct MarkdownBlocks {
+    @Environment(\.appTheme) private var theme
     let text: AttributedString
     private var seenItems: Set<Int> = []
 
@@ -298,8 +300,8 @@ private struct MarkdownBlocks {
                 span.link = nil
             }
             if intent.contains(.code) {
-                span.foregroundColor = PullStyle.violet
-                span.backgroundColor = PullStyle.inset
+                span.foregroundColor = theme.pull.violet
+                span.backgroundColor = theme.pull.inset
             }
             content.append(span)
         }

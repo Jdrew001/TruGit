@@ -46,6 +46,7 @@ enum FeedbackKind: String, CaseIterable, Identifiable {
 }
 
 struct FeedbackView: View {
+    @Environment(\.appTheme) private var theme
     @Environment(GitHubAccount.self) private var account
     @Environment(\.dismiss) private var dismiss
     let kind: FeedbackKind
@@ -79,8 +80,8 @@ struct FeedbackView: View {
         }
         .padding(22)
         .frame(width: 490)
-        .tint(PullStyle.mint)
-        .background(PullStyle.canvas)
+        .tint(theme.pull.mint)
+        .background(theme.pull.canvas)
         .interactiveDismissDisabled(submitting)
         .task { account.restore() }
     }
@@ -97,7 +98,7 @@ struct FeedbackView: View {
                 .accessibilityLabel("Details")
             Text(AppVersion.display).font(.caption).foregroundStyle(.secondary)
             if let submissionError {
-                Text(submissionError).foregroundStyle(PullStyle.amber).textSelection(.enabled)
+                Text(submissionError).foregroundStyle(theme.pull.amber).textSelection(.enabled)
             }
         }
         .disabled(submitting)

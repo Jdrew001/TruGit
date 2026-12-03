@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct GraphBranchInspector: View {
+    @Environment(\.appTheme) private var theme
     let reference: RepositoryReference
     let atCommit: [RepositoryReference]
     let snapshot: RepositorySnapshot
@@ -32,7 +33,7 @@ struct GraphBranchInspector: View {
             }
             Label { Text(verbatim: reference.name) } icon: { ReferenceLocationIcon(reference: reference, size: 15) }
                 .font(.headline)
-                .foregroundStyle(snapshot.colors.color(for: reference))
+                .foregroundStyle(snapshot.colors.color(for: reference, using: theme))
                 .lineLimit(2).truncationMode(.middle).help(reference.name)
             if let local, snapshot.isCheckedOut(local) {
                 Label(reference.kind == .remote ? "Checked out locally as " + local.name : "Checked out in this worktree",
@@ -64,7 +65,7 @@ struct GraphBranchInspector: View {
             }
         }
         .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-        .background(WorkspaceColors.panel, in: RoundedRectangle(cornerRadius: 5))
+        .background(theme.workspace.panel, in: RoundedRectangle(cornerRadius: 5))
         .task(id: range) {
             guard let local, let remote, let range, local.commitID != remote.commitID else { return }
             guard let data = try? await GitRepository.git(["rev-list", "--left-right", "--count", range, "--"], in: snapshot.repository.root),

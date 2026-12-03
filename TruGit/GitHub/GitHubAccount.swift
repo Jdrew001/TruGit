@@ -166,6 +166,7 @@ struct GitHubConnectionStatus: View {
 }
 
 struct GitHubAccountView: View {
+    @Environment(\.appTheme) private var theme
     @Environment(GitHubAccount.self) private var account
     @State private var token = ""
     @State private var editingToken = false
@@ -184,7 +185,7 @@ struct GitHubAccountView: View {
                 accountControls
             }
         }
-        .padding(22).frame(width: 440).background(PullStyle.rail, in: RoundedRectangle(cornerRadius: 10))
+        .padding(22).frame(width: 440).background(theme.pull.rail, in: RoundedRectangle(cornerRadius: 10))
         .preferredColorScheme(.dark)
         .task { account.restore() }
     }
@@ -192,8 +193,8 @@ struct GitHubAccountView: View {
     private var accountHeader: some View {
         HStack(spacing: 12) {
             Image(systemName: account.client == nil ? "key.fill" : "person.crop.circle.badge.checkmark")
-                .font(.system(size: 21)).foregroundStyle(PullStyle.mint).frame(width: 42, height: 42)
-                .background(PullStyle.mint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
+                .font(.system(size: 21)).foregroundStyle(theme.pull.mint).frame(width: 42, height: 42)
+                .background(theme.pull.mint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 3) {
                 Text(showsTokenEditor && !account.hasStoredToken ? "Connect to GitHub" : "GitHub account")
                     .font(.title2.bold())
@@ -214,7 +215,7 @@ struct GitHubAccountView: View {
                 .font(.caption).foregroundStyle(.secondary)
         }
         if let error = account.error, showsTokenEditor || account.restoration == .resolved {
-            Text(error).foregroundStyle(PullStyle.amber).textSelection(.enabled)
+            Text(error).foregroundStyle(theme.pull.amber).textSelection(.enabled)
         }
         HStack {
             if account.hasStoredToken {
@@ -248,7 +249,7 @@ struct GitHubAccountView: View {
                     Text("Personal access token").font(.callout.weight(.semibold))
                     Spacer()
                     Link("Create token ↗", destination: URL(string: "https://github.com/settings/personal-access-tokens/new")!)
-                        .font(.caption).foregroundStyle(PullStyle.mint)
+                        .font(.caption).foregroundStyle(theme.pull.mint)
                 }
                 SecureField("Paste your token", text: $token)
                     .textFieldStyle(.plain).padding(10).pullCard().accessibilityLabel("Personal access token")

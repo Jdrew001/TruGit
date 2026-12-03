@@ -85,6 +85,7 @@ struct PublishBranchSheet: View {
 }
 
 struct RevisionActionsSheet: View {
+    @Environment(\.appTheme) private var theme
     let review: RevisionReview
     let root: URL
     let current: String
@@ -162,7 +163,7 @@ struct RevisionActionsSheet: View {
                     .popover(isPresented: $choosingTarget) { targetBrowser.zoomAppDialog() }
                 }
             }
-            .padding(10).background(WorkspaceColors.history, in: RoundedRectangle(cornerRadius: 6))
+            .padding(10).background(theme.workspace.history, in: RoundedRectangle(cornerRadius: 6))
             if let sourceCommit {
                 Label(sourceCommit.subject, systemImage: "circle.circle").font(.callout).lineLimit(2).foregroundStyle(.secondary)
             }
@@ -175,7 +176,7 @@ struct RevisionActionsSheet: View {
                             if operation == choice { Image(systemName: "checkmark") }
                         }
                         .padding(8).contentShape(Rectangle())
-                        .background(operation == choice ? WorkspaceColors.selection : WorkspaceColors.panel, in: RoundedRectangle(cornerRadius: 5))
+                        .background(operation == choice ? theme.workspace.selection : theme.workspace.panel, in: RoundedRectangle(cornerRadius: 5))
                     }.buttonStyle(.plain).accessibilityAddTraits(operation == choice ? .isSelected : [])
                 }
             }
@@ -242,7 +243,7 @@ struct RevisionActionsSheet: View {
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
-                .tint(operation == .forcePush || (operation == .reset && resetMode == .hard) ? .red : WorkspaceColors.accent)
+                .tint(operation == .forcePush || (operation == .reset && resetMode == .hard) ? .red : theme.workspace.accent)
                 .disabled((operation == .publish && remoteName.isEmpty) || (operation.namesRef && refName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) || !choices.contains(operation) || (operation.usesMainline && parents == nil) || (operation == .reset && resetMode == .hard && !discardConfirmed))
             }
         }

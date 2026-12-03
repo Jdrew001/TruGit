@@ -148,6 +148,7 @@ private extension TabGroupColor {
 }
 
 struct RepositoryTabs: View {
+    @Environment(\.appTheme) private var theme
     let model: RepositoryModel
     let sidebarExpanded: Bool
     let toggleSidebar: () -> Void
@@ -192,8 +193,8 @@ struct RepositoryTabs: View {
         }
         .padding(.horizontal, 6)
         .frame(height: 36)
-        .background(WorkspaceColors.sidebar)
-        .overlay(alignment: .bottom) { WorkspaceColors.divider.frame(height: 1) }
+        .background(theme.workspace.sidebar)
+        .overlay(alignment: .bottom) { theme.workspace.divider.frame(height: 1) }
         .sheet(item: $editingAlias) { tab in
             TabAliasEditor(tab: tab) { name in model.setAlias(name, for: tab) }
                 .zoomAppDialog()
@@ -306,8 +307,8 @@ struct RepositoryTabs: View {
         }
         .fixedSize(horizontal: true, vertical: false)
         .font(.callout.weight(isSelected ? .semibold : .medium))
-        .background(isSelected ? WorkspaceColors.panel : WorkspaceColors.sidebar)
-        .overlay(alignment: .trailing) { WorkspaceColors.divider.frame(width: 1) }
+        .background(isSelected ? theme.workspace.panel : theme.workspace.sidebar)
+        .overlay(alignment: .trailing) { theme.workspace.divider.frame(width: 1) }
         .overlay(alignment: .bottom) { if let group { group.color.tint.frame(height: 2) } }
         .contextMenu {
             Menu("Move Tab to Group") {

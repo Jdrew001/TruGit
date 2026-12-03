@@ -15,6 +15,7 @@ struct PatchText: View {
 }
 
 private struct PatchEditor: View {
+    @Environment(\.appTheme) private var theme
     let text: String
     let path: String
     let compact: Bool
@@ -44,7 +45,7 @@ private struct PatchEditor: View {
                     .frame(maxWidth: .infinity).padding(16)
             }
         }
-        .background(PatchPalette.editor)
+        .background(theme.patch.editor)
         .task(id: cursor) {
             let result = await PatchPage.render(text, path: path, from: cursor ?? .init(startOf: text))
             if !Task.isCancelled { page = result }
@@ -80,7 +81,7 @@ private struct PatchEditor: View {
             if !compact {
                 Button("Wrap lines", systemImage: "arrow.turn.down.left") { wrap.toggle() }
                     .labelStyle(.iconOnly)
-                    .foregroundStyle(wrap ? PullStyle.blue : Color.secondary)
+                    .foregroundStyle(wrap ? theme.pull.blue : Color.secondary)
                     .help(wrap ? "Turn off line wrapping" : "Wrap long lines")
                     .accessibilityAddTraits(wrap ? .isSelected : [])
             }
@@ -94,7 +95,7 @@ private struct PatchEditor: View {
         .controlSize(.small)
         .padding(.trailing, 10)
         .frame(height: 30)
-        .background(PatchPalette.gutter)
+        .background(theme.patch.gutter)
     }
 
     private func pagination(_ page: PatchPage) -> some View {
@@ -127,18 +128,8 @@ private struct PatchEditor: View {
     }
 }
 
-private enum PatchPalette {
-    static let editor = Color(red: 0.046, green: 0.056, blue: 0.071)
-    static let gutter = Color(red: 0.065, green: 0.078, blue: 0.096)
-    static let hunk = Color(red: 0.087, green: 0.115, blue: 0.158)
-    static let added = Color(red: 0.079, green: 0.148, blue: 0.142)
-    static let removed = Color(red: 0.149, green: 0.084, blue: 0.112)
-    static let addition = Color(red: 0.48, green: 0.83, blue: 0.69)
-    static let deletion = Color(red: 1.0, green: 0.59, blue: 0.65)
-    static let code = Color(red: 0.83, green: 0.88, blue: 0.94)
-}
-
 private struct PatchLineView: View {
+    @Environment(\.appTheme) private var theme
     static let numberWidth: CGFloat = 43
     let line: PatchPage.Line
     let wrap: Bool
@@ -147,12 +138,12 @@ private struct PatchLineView: View {
         switch line.kind {
         case .hunk, .note:
             Text(line.code)
-                .foregroundStyle(line.kind == .hunk ? PullStyle.blue : Color.secondary)
+                .foregroundStyle(line.kind == .hunk ? theme.pull.blue : Color.secondary)
                 .fixedSize(horizontal: !wrap, vertical: true)
                 .textSelection(.enabled)
                 .padding(.horizontal, 11).padding(.vertical, 5)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(line.kind == .hunk ? PatchPalette.hunk : PatchPalette.gutter)
+                .background(line.kind == .hunk ? theme.patch.hunk : theme.patch.gutter)
                 .font(.system(size: 11, weight: .medium, design: .monospaced))
         case .added, .removed, .context:
             codeLine
@@ -173,7 +164,7 @@ private struct PatchLineView: View {
                 .foregroundStyle(accent)
                 .accessibilityHidden(true)
             Text(line.code.characters.isEmpty ? AttributedString(" ") : line.code)
-                .foregroundStyle(PatchPalette.code)
+                .foregroundStyle(theme.patch.code)
                 .fixedSize(horizontal: !wrap, vertical: true)
                 .textSelection(.enabled)
                 .padding(.trailing, 12)
@@ -181,12 +172,12 @@ private struct PatchLineView: View {
         }
         .font(.system(size: 12, design: .monospaced))
         .padding(.vertical, 3)
-        .background(line.kind == .added ? PatchPalette.added : line.kind == .removed ? PatchPalette.removed : PatchPalette.editor)
+        .background(line.kind == .added ? theme.patch.added : line.kind == .removed ? theme.patch.removed : theme.patch.editor)
         .overlay(alignment: .leading) {
             if line.kind != .context { Rectangle().fill(accent.opacity(0.65)).frame(width: 2) }
         }
         .overlay(alignment: .leading) {
-            Rectangle().fill(PullStyle.stroke).frame(width: 1).offset(x: Self.numberWidth * 2 + 2)
+            Rectangle().fill(theme.pull.stroke).frame(width: 1).offset(x: Self.numberWidth * 2 + 2)
                 .allowsHitTesting(false)
         }
     }
@@ -207,7 +198,7 @@ private struct PatchLineView: View {
         }
     }
 
-    private var accent: Color { line.kind == .added ? PatchPalette.addition : PatchPalette.deletion }
+    private var accent: Color { line.kind == .added ? theme.patch.addition : theme.patch.deletion }
 }
 
 struct PatchPage: Sendable {

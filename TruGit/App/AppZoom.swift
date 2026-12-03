@@ -28,6 +28,7 @@ extension EnvironmentValues {
 }
 
 struct AppZoomViewport<Content: View>: View {
+    @Environment(\.appTheme) private var theme
     @Environment(\.appZoom) private var zoom
     @ViewBuilder let content: () -> Content
 
@@ -52,7 +53,7 @@ struct AppZoomViewport<Content: View>: View {
             .padding(.top, topGap)
         }
         .frame(minWidth: minimumSize.width, minHeight: minimumSize.height)
-        .background(WorkspaceColors.history.ignoresSafeArea())
+        .background(theme.workspace.history.ignoresSafeArea())
     }
 
     private func overflow(in available: CGSize, scale: CGFloat) -> Axis.Set {

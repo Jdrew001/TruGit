@@ -30,6 +30,7 @@ struct ReviewFile: Identifiable, Sendable {
 }
 
 struct PersonalFileReview: View {
+    @Environment(\.appTheme) private var theme
     let files: [ReviewFile]
     @AppStorage private var marks: Data
     @Binding var selection: String?
@@ -49,7 +50,7 @@ struct PersonalFileReview: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Image(systemName: remaining.isEmpty ? "checkmark.circle.fill" : "checklist")
-                    .foregroundStyle(PullStyle.mint)
+                    .foregroundStyle(theme.pull.mint)
                 Text("\(count) of \(files.count) reviewed").font(.callout.weight(.semibold))
                 Spacer()
                 Button("Next unreviewed") {
@@ -59,7 +60,7 @@ struct PersonalFileReview: View {
                 .disabled(!remaining.contains { $0.id != current?.id })
             }.padding(.horizontal, 12).padding(.vertical, 8)
             ProgressView(value: Double(count), total: Double(max(1, files.count)))
-                .progressViewStyle(.linear).tint(PullStyle.mint)
+                .progressViewStyle(.linear).tint(theme.pull.mint)
                 .accessibilityLabel("Personal review progress")
             if let current {
                 GeometryReader { geometry in
@@ -68,7 +69,7 @@ struct PersonalFileReview: View {
                         if wide {
                             fileNavigator(current: current, saved: saved)
                                 .frame(width: min(240, geometry.size.width * 0.28))
-                                .background(PullStyle.rail)
+                                .background(theme.pull.rail)
                             Divider()
                         }
                         diffPane(current: current, saved: saved, showsPicker: !wide)
@@ -113,14 +114,14 @@ struct PersonalFileReview: View {
         Button { selection = item.id } label: {
             HStack(spacing: 5) {
                 Image(systemName: reviewed ? "checkmark.circle.fill" : fileIcon(item.file.status))
-                    .foregroundStyle(reviewed ? PullStyle.mint : PullStyle.blue)
+                    .foregroundStyle(reviewed ? theme.pull.mint : theme.pull.blue)
                     .frame(width: 15)
                 Text(item.name).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 2)
                 changeTotals(item.file).font(.caption2.monospacedDigit())
             }
             .padding(.horizontal, 7).padding(.vertical, 7).contentShape(Rectangle())
-            .background(selected ? PullStyle.blue.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .background(selected ? theme.pull.blue.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 5))
         }
         .buttonStyle(.plain).help(item.id)
         .accessibilityLabel(item.id)
@@ -163,7 +164,7 @@ struct PersonalFileReview: View {
                     .toggleStyle(.checkbox)
                     .help("Save your review progress on this Mac")
                 }.font(.caption)
-            }.padding(12).background(PullStyle.inset)
+            }.padding(12).background(theme.pull.inset)
             Divider()
             if let patch = current.file.patch, !patch.isEmpty {
                 PatchText(text: patch, path: current.id)
@@ -177,8 +178,8 @@ struct PersonalFileReview: View {
 
     private func changeTotals(_ file: PullFile) -> some View {
         HStack(spacing: 4) {
-            if file.additions > 0 { Text("+\(file.additions)").foregroundStyle(PullStyle.mint) }
-            if file.deletions > 0 { Text("−\(file.deletions)").foregroundStyle(PullStyle.amber) }
+            if file.additions > 0 { Text("+\(file.additions)").foregroundStyle(theme.pull.mint) }
+            if file.deletions > 0 { Text("−\(file.deletions)").foregroundStyle(theme.pull.amber) }
         }
         .fixedSize()
     }
