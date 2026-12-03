@@ -310,7 +310,7 @@ final class HostedReviewTests: TruGitUITestCase {
         XCTAssertFalse(pull.exists)
 
         try writePages { _ in [:] }
-        clickVisible(app.buttons["Retry review status"])
+        clickVisible(app.links["Retry review status"])
         XCTAssertTrue(pull.waitForExistence(timeout: 10))
         XCTAssertEqual(pull.value as? String, "No review from me")
     }
