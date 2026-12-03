@@ -41,6 +41,16 @@ struct AvatarIdentity: Codable, Equatable, Identifiable {
     let name: String
     let detail: String?
 
+    var nameInitials: String {
+        let words = name.split(whereSeparator: \.isWhitespace)
+        guard let first = words.first?.first else { return "" }
+        guard words.count > 1, let last = words.last?.first else {
+            return String(first).uppercased()
+        }
+
+        return (String(first) + String(last)).uppercased()
+    }
+
     static func github(_ login: String) -> Self {
         Self(id: "github:" + normalize(login), name: login, detail: "GitHub")
     }

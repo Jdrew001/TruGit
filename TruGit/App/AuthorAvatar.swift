@@ -56,7 +56,7 @@ struct AuthorAvatar: View {
                 Image(AuthorBrand.devinMark).renderingMode(.template).resizable().scaledToFit()
                     .frame(width: size * 0.58, height: size * 0.58)
             } else {
-                Text(String(name.prefix(2)).uppercased())
+                Text(identity?.nameInitials ?? String(name.prefix(2)).uppercased())
                     .font(.system(size: size * 0.36, weight: .bold, design: .rounded))
             }
         }
