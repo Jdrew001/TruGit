@@ -16,6 +16,7 @@
 		A10000000000000000000010 /* GitRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011 /* GitRepository.swift */; };
 		A00000000000000000000012 /* GitHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000013 /* GitHistory.swift */; };
 		A00000000000000000000014 /* CommitGraph.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000015 /* CommitGraph.swift */; };
+		22535F9B793E44C9B5B6E101 /* PinnedBranches.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22535F9B793E44C9B5B6E102 /* PinnedBranches.swift */; };
 		A00000000000000000000016 /* RepositoryWorkspace.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000017 /* RepositoryWorkspace.swift */; };
 		BD571A500E05489BA4F06D54 /* SidebarBranches.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD571A500E05489BA4F06D55 /* SidebarBranches.swift */; };
 		A00000000000000000000018 /* GitDiff.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000019 /* GitDiff.swift */; };
@@ -137,6 +138,7 @@
 		A10000000000000000000011 /* GitRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitRepository.swift; sourceTree = "<group>"; };
 		A00000000000000000000013 /* GitHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitHistory.swift; sourceTree = "<group>"; };
 		A00000000000000000000015 /* CommitGraph.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommitGraph.swift; sourceTree = "<group>"; };
+		22535F9B793E44C9B5B6E102 /* PinnedBranches.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PinnedBranches.swift; sourceTree = "<group>"; };
 		A00000000000000000000017 /* RepositoryWorkspace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepositoryWorkspace.swift; sourceTree = "<group>"; };
 		BD571A500E05489BA4F06D55 /* SidebarBranches.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarBranches.swift; sourceTree = "<group>"; };
 		A00000000000000000000019 /* GitDiff.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitDiff.swift; sourceTree = "<group>"; };
@@ -368,6 +370,7 @@
 			children = (
 				A00000000000000000000013 /* GitHistory.swift */,
 				A00000000000000000000015 /* CommitGraph.swift */,
+				22535F9B793E44C9B5B6E102 /* PinnedBranches.swift */,
 				A00000000000000000000133 /* CommitTable.swift */,
 				8F02D450B97944E388529FA7 /* GraphReferencePreview.swift */,
 				BA11C4000000000000000006 /* GraphReferenceBadge.swift */,
@@ -695,6 +698,7 @@
 				A00000000000000000000016 /* RepositoryWorkspace.swift in Sources */,
 				BD571A500E05489BA4F06D54 /* SidebarBranches.swift in Sources */,
 				A00000000000000000000014 /* CommitGraph.swift in Sources */,
+				22535F9B793E44C9B5B6E101 /* PinnedBranches.swift in Sources */,
 				A00000000000000000000012 /* GitHistory.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
