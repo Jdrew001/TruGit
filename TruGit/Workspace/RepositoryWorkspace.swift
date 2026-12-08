@@ -14,6 +14,9 @@ struct RepositoryWorkspace: View {
     let openRepository: () -> Void
     let performBranchAction: (GitBranchAction) -> Void
     @AppStorage("repositorySidebarWidth") private var sidebarWidth: Double = 224
+    @AppStorage("sidebarBranchOrder") private var branchOrder: SidebarBranchOrder = .ascending
+    @AppStorage("pinnedBranchesByRepository") private var savedBranchPins = Data()
+    @State private var hoveredBranchID: String?
     @State private var draggingSidebar: CGFloat?
     @State private var searching = false
     @State private var pushBranch: RepositoryReference?
@@ -29,6 +32,28 @@ struct RepositoryWorkspace: View {
     @State private var stashToDelete: GitStash?
 
     private var snapshot: RepositorySnapshot { tab.snapshot }
+    private var repositoryPinKey: String { snapshot.commonDirectory.path }
+
+    private var branchPinsByRepository: [String: [String]] {
+        (try? PropertyListDecoder().decode([String: [String]].self, from: savedBranchPins)) ?? [:]
+    }
+
+    private var pinnedBranches: [RepositoryReference] {
+        guard let ids = branchPinsByRepository[repositoryPinKey] else { return [] }
+        let branches = Dictionary(uniqueKeysWithValues: snapshot.references.filter { $0.kind != .tag }.map { ($0.id, $0) })
+        return ids.compactMap { branches[$0] }
+    }
+
+    private func toggleBranchPin(_ branch: RepositoryReference) {
+        guard branch.kind != .tag, snapshot.references.contains(where: { $0.id == branch.id }) else { return }
+        var repositories = branchPinsByRepository
+        var pins = repositories[repositoryPinKey] ?? []
+        if let index = pins.firstIndex(of: branch.id) { pins.remove(at: index) }
+        else { pins.append(branch.id) }
+        repositories[repositoryPinKey] = pins.isEmpty ? nil : pins
+        if let data = try? PropertyListEncoder().encode(repositories) { savedBranchPins = data }
+        hoveredBranchID = nil
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -327,7 +352,8 @@ struct RepositoryWorkspace: View {
     @ViewBuilder
     private var detail: some View {
         Group {
-            HistoryView(snapshot: snapshot, selectedReference: selectedReference, pendingCommitBatch: tab.pendingCommitBatch, resumeBatchReview: resumeBatchReview, selection: $tab.historySelection,
+            HistoryView(snapshot: snapshot, pins: pinnedBranches, togglePin: toggleBranchPin,
+                        selectedReference: selectedReference, pendingCommitBatch: tab.pendingCommitBatch, resumeBatchReview: resumeBatchReview, selection: $tab.historySelection,
                         jump: $tab.commitJump, worktreeFileCommit: tab.worktreeFileCommit, onSelectReference: selectReference, onCheckout: checkout, onTrack: { nameBranch(.track($0)) }, onPush: requestPush, onDrop: proposeDrop, openBatch: { commitBatch = $0 }, openActions: { source, preferred in showActions(source, preferred: preferred) }, createTag: { tagTarget = $0 }, canAct: canMoveBranches, referenceMenu: referenceActions, deletionChoices: deletionChoices, requestDelete: { deleting = $0 },
                         showsDiff: tab.diff != nil, center: { if let diff = tab.diff { diffView(diff) } },
                         worktree: {
@@ -375,12 +401,15 @@ struct RepositoryWorkspace: View {
 
     private var sidebar: some View {
         let query = tab.referenceFilter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pinIDs = Set(pinnedBranches.map(\.id))
         let matches = snapshot.sidebarReferences.mapValues { badges in
             badges.filter {
                 query.isEmpty || $0.name.localizedStandardContains(query) || $0.reference.name.localizedStandardContains(query)
                     || $0.remotes.contains { $0.name.localizedStandardContains(query) }
             }
         }
+        let pinned = ([RepositoryReference.Kind.local, .remote].flatMap { matches[$0] ?? [] })
+            .filter { pinIDs.contains($0.id) }.sorted { branchOrder.precedes($0.name, $1.name) }
 
         return VStack(spacing: 0) {
             referenceSearch
@@ -389,8 +418,14 @@ struct RepositoryWorkspace: View {
                 LazyVStack(alignment: .leading, spacing: zoom(1)) {
                     navigationRow("All Commits", icon: "clock.arrow.circlepath", selection: .history)
                     navigationRow("Pull Requests", icon: "arrow.triangle.pull", selection: .pullRequests)
+                    if !pinned.isEmpty {
+                        sidebarGroup("Pinned Branches", "pin.fill", count: pinned.count,
+                                     expanded: referenceExpansion("pinned-branches", isFiltering: !query.isEmpty)) {
+                            ForEach(pinned) { badge in referenceLabel(badge, pinned: true) }
+                        }
+                    }
                     ForEach([RepositoryReference.Kind.local, .remote], id: \.self) { kind in
-                        let branches = matches[kind] ?? []
+                        let branches = (matches[kind] ?? []).filter { !pinIDs.contains($0.id) }
                         if query.isEmpty || !branches.isEmpty {
                             referenceGroup(kind, badges: branches, isFiltering: !query.isEmpty)
                         }
@@ -525,6 +560,37 @@ struct RepositoryWorkspace: View {
     }
 
     private var referenceSearch: some View {
+        HStack(spacing: zoom(5)) {
+            referenceFilterField
+            Menu {
+                Picker("Branch Sort Order", selection: $branchOrder) {
+                    ForEach(SidebarBranchOrder.allCases, id: \.self) { order in
+                        Text("Name " + order.label).tag(order)
+                    }
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Text(branchOrder.label).font(zoom.font(.caption2).weight(.semibold))
+                    .fixedSize()
+                    .padding(.horizontal, zoom(5))
+                    .frame(height: zoom(27))
+                    .background(theme.workspace.history, in: RoundedRectangle(cornerRadius: zoom(5)))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: zoom(5)).strokeBorder(theme.workspace.divider).allowsHitTesting(false)
+                    }
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("Sort branches")
+            .accessibilityValue(branchOrder.label)
+            .help("Sort branches by name")
+        }
+        .padding(.horizontal, zoom(10))
+        .padding(.vertical, zoom(7))
+    }
+
+    private var referenceFilterField: some View {
         HStack(spacing: zoom(6)) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
@@ -554,8 +620,6 @@ struct RepositoryWorkspace: View {
                 .strokeBorder(theme.workspace.divider)
                 .allowsHitTesting(false)
         }
-        .padding(.horizontal, zoom(10))
-        .padding(.vertical, zoom(7))
     }
 
     private func sectionExpansion(_ key: String, defaultExpanded: Bool = false) -> Binding<Bool> {
@@ -590,7 +654,7 @@ struct RepositoryWorkspace: View {
                 ForEach(badges) { badge in referenceLabel(badge) }
             } else {
                 let current = kind == .local ? snapshot.repository.branch : nil
-                let rows = SidebarBranchRow.visibleRows(badges, currentBranch: current) { path in
+                let rows = SidebarBranchRow.visibleRows(badges, currentBranch: current, order: branchOrder) { path in
                     branchFolderExpansion(path, kind: kind, isFiltering: isFiltering).wrappedValue
                 }
                 ForEach(rows) { row in
@@ -642,37 +706,72 @@ struct RepositoryWorkspace: View {
         .help(folder.path)
     }
 
-    private func referenceLabel(_ badge: GraphReferenceBadge, displayName: String? = nil) -> some View {
+    private func referenceLabel(_ badge: GraphReferenceBadge, displayName: String? = nil, pinned: Bool = false) -> some View {
         let ref = badge.reference
         let isCurrent = snapshot.isCheckedOut(ref)
         let selected = tab.selection == .reference(ref.id)
-        let location = isCurrent ? "checked-out local branch" : ref.locationLabel
         let surface = selected ? theme.workspace.selection : isCurrent ? theme.workspace.accent.opacity(0.13) : .clear
+        return HStack(spacing: zoom(2)) {
+            branchRowLabel(badge, displayName: displayName, isCurrent: isCurrent, selected: selected, pinned: pinned)
+            if ref.kind != .tag {
+                branchPinButton(ref, pinned: pinned)
+            }
+        }
+        .padding(.trailing, zoom(4))
+        .background(surface, in: RoundedRectangle(cornerRadius: zoom(4)))
+        .onHover { hovered in
+            if hovered { hoveredBranchID = ref.id }
+            else if hoveredBranchID == ref.id { hoveredBranchID = nil }
+        }
+    }
+
+    private func branchRowLabel(_ badge: GraphReferenceBadge, displayName: String?,
+                                isCurrent: Bool, selected: Bool, pinned: Bool) -> some View {
+        let ref = badge.reference
+        let location = isCurrent ? "checked-out local branch" : ref.locationLabel
+        let icon = pinned || ref.kind == .tag ? ref.kind.icon : "arrow.triangle.branch"
         return HStack(spacing: zoom(7)) {
-            Image(systemName: ref.kind == .tag ? "tag" : "arrow.triangle.branch")
+            Image(systemName: icon)
                 .font(.system(size: zoom(11), weight: .medium))
                 .frame(width: zoom(13))
                 .foregroundStyle(isCurrent ? theme.workspace.accent : .secondary)
             Text(verbatim: displayName ?? badge.name)
                 .lineLimit(1)
-                .truncationMode(.tail)
+                .truncationMode(pinned ? .middle : .tail)
             Spacer(minLength: 0)
             if isCurrent { Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.workspace.accent) }
         }
         .fontWeight(isCurrent ? .semibold : .regular)
         .foregroundStyle(.primary)
         .padding(.leading, zoom(14))
-        .padding(.horizontal, zoom(8))
+        .padding(.leading, zoom(8))
         .frame(maxWidth: .infinity, minHeight: zoom(23), alignment: .leading)
-        .background(surface, in: RoundedRectangle(cornerRadius: zoom(4)))
         .contentShape(Rectangle())
         .modifier(BranchDragControl(reference: ref, repository: tab.root, onSelect: selectReference, onCheckout: checkout, onDrop: proposeDrop))
         .contextMenu { referenceActions(ref) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(ref.name + ", " + location)
+        .accessibilityValue(pinned ? "Pinned" : "")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { selectReference(ref) }
         .help(ref.name + " · " + location + " · " + ref.commitID.prefix(7))
+    }
+
+    private func branchPinButton(_ branch: RepositoryReference, pinned: Bool) -> some View {
+        let visible = pinned || hoveredBranchID == branch.id
+        return Button { toggleBranchPin(branch) } label: {
+            Image(systemName: pinned ? "pin.fill" : "pin")
+                .font(zoom.font(.caption2).weight(.semibold))
+                .foregroundStyle(pinned ? theme.workspace.accent : .secondary)
+                .frame(width: zoom(20), height: zoom(22))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .opacity(visible ? 1 : 0)
+        .allowsHitTesting(visible)
+        .accessibilityHidden(!visible)
+        .accessibilityLabel((pinned ? "Unpin " : "Pin ") + branch.name)
+        .help(pinned ? "Unpin branch" : "Pin branch")
     }
 
     private func selectReference(_ reference: RepositoryReference) {
@@ -738,6 +837,13 @@ struct RepositoryWorkspace: View {
 
     @ViewBuilder
     private func referenceActions(_ reference: RepositoryReference) -> some View {
+        if reference.kind != .tag {
+            let pinned = pinnedBranches.contains { $0.id == reference.id }
+            Button(pinned ? "Unpin Branch" : "Pin Branch", systemImage: pinned ? "pin.slash" : "pin") {
+                toggleBranchPin(reference)
+            }
+            Divider()
+        }
         if let title = snapshot.switchTitle(for: reference) {
             Button(title, systemImage: "arrow.triangle.branch") { checkout(reference) }
                 .disabled(!canMoveBranches || snapshot.checkoutBranch(for: reference).map(snapshot.isCheckedOut) == true)
@@ -929,9 +1035,12 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
     private struct LoadRequest: Equatable {
         let snapshot: UUID
         let maximum: Int
+        let pinnedTips: [String]
     }
 
     let snapshot: RepositorySnapshot
+    let pins: [RepositoryReference]
+    let togglePin: (RepositoryReference) -> Void
     let selectedReference: RepositoryReference?
     let pendingCommitBatch: CommitBatch?
     let resumeBatchReview: () -> Void
@@ -969,6 +1078,7 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
     @State private var maximum = GitHistory.pageSize
     @State private var loadedMaximum = 0
     @State private var loadedSnapshot: UUID?
+    @State private var loadedCommits: [GitCommit] = []
     @State private var scrollRequest: CommitJump?
     @State private var error: String?
 
@@ -1014,8 +1124,8 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
         .safeAreaInset(edge: .top, spacing: 0) {
             if let draft = pendingCommitBatch { batchSelectionBar(draft) }
         }
-        .task(id: LoadRequest(snapshot: snapshot.id, maximum: maximum)) {
-            await loadHistory(maximum: maximum)
+        .task(id: LoadRequest(snapshot: snapshot.id, maximum: maximum, pinnedTips: pins.map(\.commitID))) {
+            await loadHistory(maximum: maximum, pinnedTips: pins.map(\.commitID))
         }
         .onChange(of: jump) {
             focusBranchTip()
@@ -1047,17 +1157,25 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
         .padding(.horizontal, zoom(12)).padding(.vertical, zoom(7)).background(theme.workspace.panel)
     }
 
-    private func loadHistory(maximum: Int) async {
+    private func loadHistory(maximum: Int, pinnedTips: [String]) async {
         do {
             let root = snapshot.repository.root
             let dirty = !snapshot.repository.changes.isEmpty
             let head = snapshot.repository.headID
             let tipColors = snapshot.colors.byTip
-            let loaded = try await Task.detached(priority: .userInitiated) {
-                CommitGraph(commits: try await GitHistory.commits(in: root, maximum: maximum), hasWorkingTree: dirty, head: head, tipColors: tipColors)
+            let commits: [GitCommit]
+            if loadedSnapshot == snapshot.id && loadedMaximum == maximum {
+                commits = loadedCommits
+            } else {
+                commits = try await GitHistory.commits(in: root, maximum: maximum)
+            }
+            try Task.checkCancellation()
+            let loaded = await Task.detached(priority: .userInitiated) {
+                CommitGraph(commits: commits, hasWorkingTree: dirty, head: head, tipColors: tipColors, pinnedTips: pinnedTips)
             }.value
             guard !Task.isCancelled else { return }
             graph = loaded
+            loadedCommits = commits
             loadedMaximum = maximum
             loadedSnapshot = snapshot.id
             error = nil
@@ -1066,9 +1184,7 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
             case .workInProgress where dirty: break
             case .commit(let id) where loaded.indexByID[id] != nil: break
             case .commits(let ids):
-                let selected = Set(ids)
-                let ordered = loaded.rows.reversed().compactMap { selected.contains($0.id) ? $0.id : nil }
-                selection = HistorySelection.selectedCommits(ordered)
+                selection = HistorySelection.selectedCommits(loaded.parentFirst(ids))
             default: selection = dirty ? .workInProgress : loaded.rows.first.map { .commit($0.id) }
             }
             focusBranchTip()
@@ -1098,6 +1214,11 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
             let columns = HistoryColumns(width: viewportWidth, lanes: graph.laneCount,
                                          preferred: preferredHistoryWidths, zoom: zoom)
             VStack(spacing: 0) {
+                if snapshot.references.contains(where: { $0.kind != .tag }) {
+                    PinnedBranchesBar(snapshot: snapshot, pins: pins, selectedID: selectedReference?.id,
+                                      compact: viewportWidth < zoom(315),
+                                      select: onSelectReference, toggle: togglePin)
+                }
                 alignedHistoryColumns(HistoryColumnHeader(columns: columns, resize: resizeHistoryColumn),
                                       columns: columns, viewportWidth: viewportWidth)
                 historyTable(graph, columns: columns, viewportWidth: viewportWidth)
@@ -1137,6 +1258,7 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
                     avatarAppearance: avatars.appearance, assignAvatar: { avatars.editing = avatars.target(for: $0) },
                     historyScrolled: { historyOffset = $0 }, snapshot: snapshot, selection: $selection, jump: scrollRequest,
                     deletionChoices: deletionChoices, requestDelete: requestDelete, checkout: onCheckout,
+                    pinnedIDs: Set(pins.map(\.id)), togglePin: togglePin,
                     openActions: openActions, openBatch: openBatch, createTag: createTag, canAct: canAct,
                     onDrop: onDrop, expandedBadges: expandedBadges) { references, colorIndex in
             BranchBadges(groups: references, snapshot: snapshot, tint: Color(nsColor: BranchColors.graph(colorIndex, using: theme)),

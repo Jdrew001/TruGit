@@ -1,5 +1,16 @@
 import Foundation
 
+enum SidebarBranchOrder: String, CaseIterable {
+    case ascending
+    case descending
+
+    var label: String { self == .ascending ? "A–Z" : "Z–A" }
+
+    func precedes(_ lhs: String, _ rhs: String) -> Bool {
+        lhs.localizedStandardCompare(rhs) == (self == .ascending ? .orderedAscending : .orderedDescending)
+    }
+}
+
 enum SidebarBranchRow: Identifiable {
     struct Folder {
         let name: String
@@ -43,11 +54,11 @@ enum SidebarBranchRow: Identifiable {
         return updated
     }
 
-    static func visibleRows(_ badges: [GraphReferenceBadge], currentBranch: String?,
+    static func visibleRows(_ badges: [GraphReferenceBadge], currentBranch: String?, order: SidebarBranchOrder,
                             isExpanded: (String) -> Bool) -> [Self] {
         let branches = badges.map { Path(badge: $0, components: $0.name.split(separator: "/")[...]) }
         var rows: [Self] = []
-        appendRows(branches, parent: "", depth: 0, currentBranch: currentBranch, isExpanded: isExpanded, to: &rows)
+        appendRows(branches, parent: "", depth: 0, currentBranch: currentBranch, order: order, isExpanded: isExpanded, to: &rows)
         return rows
     }
 
@@ -60,12 +71,12 @@ enum SidebarBranchRow: Identifiable {
     }
 
     private static func appendRows(_ branches: [Path], parent: String, depth: Int, currentBranch: String?,
-                                   isExpanded: (String) -> Bool, to rows: inout [Self]) {
+                                   order: SidebarBranchOrder, isExpanded: (String) -> Bool, to rows: inout [Self]) {
         let folders = Dictionary(grouping: branches.filter { $0.components.count > 1 }, by: \.name)
         var shownFolders = Set<Substring>()
 
-        // The input already puts the checked-out branch first and sorts other branches by name.
-        for branch in branches {
+        // Group by the first path component, keeping siblings in the chosen name order.
+        for branch in branches.sorted(by: { order.precedes(String($0.name), String($1.name)) }) {
             guard branch.components.count > 1 else {
                 rows.append(.branch(branch.badge, name: String(branch.name), depth: depth))
                 continue
@@ -77,7 +88,7 @@ enum SidebarBranchRow: Identifiable {
                                        containsCurrentBranch: currentBranch?.hasPrefix(path + "/") == true)))
             if isExpanded(path) {
                 appendRows(children.map(\.next), parent: path + "/", depth: depth + 1,
-                           currentBranch: currentBranch, isExpanded: isExpanded, to: &rows)
+                           currentBranch: currentBranch, order: order, isExpanded: isExpanded, to: &rows)
             }
         }
     }

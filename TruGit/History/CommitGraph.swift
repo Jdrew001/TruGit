@@ -101,17 +101,44 @@ struct CommitGraph: Sendable {
 
     let id = UUID()
     let indexByID: [String: Int]
+    private let historyIndexByID: [String: Int]
     let rows: [Row]
     let laneCount: Int
 
     let hasWorkingTree: Bool
 
-    init(commits: [GitCommit], hasWorkingTree: Bool = false, head: String? = nil, tipColors: [String: Int] = [:]) {
+    init(commits: [GitCommit], hasWorkingTree: Bool = false, head: String? = nil, tipColors: [String: Int] = [:],
+         pinnedTips: [String] = []) {
         self.hasWorkingTree = hasWorkingTree
         var layout = GraphLayout(workingTreeParent: hasWorkingTree ? head : nil, tipColors: tipColors)
-        rows = commits.map { layout.add($0) }
+        rows = Self.prioritizing(pinnedTips, in: commits).map { layout.add($0) }
         indexByID = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($1.id, $0) })
+        historyIndexByID = Dictionary(uniqueKeysWithValues: commits.enumerated().map { ($1.id, $0) })
         laneCount = layout.maximumLanes
+    }
+
+    func parentFirst(_ ids: [String]) -> [String] {
+        ids.compactMap { id in historyIndexByID[id].map { (id: id, index: $0) } }
+            .sorted { $0.index > $1.index }.map(\.id)
+    }
+
+    private static func prioritizing(_ tips: [String], in commits: [GitCommit]) -> [GitCommit] {
+        guard !tips.isEmpty else { return commits }
+        var priority = Dictionary(tips.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+        // A descendant must appear before any pinned ancestor. Git supplies child-first history,
+        // so a reverse pass carries each pin's priority through its descendants.
+        for commit in commits.reversed() {
+            for parent in commit.parents {
+                if let rank = priority[parent], rank < (priority[commit.id] ?? tips.count) {
+                    priority[commit.id] = rank
+                }
+            }
+        }
+        var groups = Array(repeating: [GitCommit](), count: tips.count + 1)
+        for commit in commits {
+            groups[priority[commit.id] ?? tips.count].append(commit)
+        }
+        return groups.flatMap { $0 }
     }
 }
 

@@ -221,6 +221,8 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
     let deletionChoices: (RepositoryReference) -> [BranchDeletion]
     let requestDelete: (BranchDeletion) -> Void
     let checkout: (RepositoryReference) -> Void
+    let pinnedIDs: Set<String>
+    let togglePin: (RepositoryReference) -> Void
     let openActions: (RevisionPoint, RevisionOperation?) -> Void
     let openBatch: (CommitBatch) -> Void
     let createTag: (RevisionPoint) -> Void
@@ -416,10 +418,12 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         // Graph rows are child-first. Store selections parent-first for cherry-pick.
         // The revert review reverses them before presenting the sequence.
         func commits(in rows: IndexSet) -> [GitCommit] {
-            rows.reversed().compactMap { row in
+            let graph = parent.graph
+            let ids = rows.compactMap { row in
                 let index = row - commitOffset
-                return parent.graph.rows.indices.contains(index) ? parent.graph.rows[index].commit : nil
+                return graph.rows.indices.contains(index) ? graph.rows[index].id : nil
             }
+            return graph.parentFirst(ids).compactMap { id in graph.indexByID[id].map { graph.rows[$0].commit } }
         }
 
         func tableView(_ tableView: NSTableView, selectionIndexesForProposedSelection rows: IndexSet) -> IndexSet {
@@ -550,6 +554,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                 }
             }
             if let clicked, clicked.kind != .tag {
+                menu.addItem(pinMenuItem(clicked, includeName: false))
                 addBranchShortcuts(clicked)
                 if !menu.items.isEmpty { menu.addItem(.separator()) }
             }
@@ -579,7 +584,10 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             if !branches.isEmpty { menu.addItem(.separator()) }
             for ref in branches {
                 let branch = RevisionPoint(ref)
-                if clicked == nil { addBranchShortcuts(ref) }
+                if clicked == nil {
+                    if ref.kind != .tag { menu.addItem(pinMenuItem(ref, includeName: true)) }
+                    addBranchShortcuts(ref)
+                }
                 addAction("Actions for “" + ref.name + "”…", branch, nil, to: menu)
                 if ref.kind == .local, ref.upstreamID != nil {
                     addAction("Force push “" + ref.name + "” with lease…", branch, .forcePush, to: menu)
@@ -613,6 +621,22 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         @objc private func openAvatarPicker(_ item: NSMenuItem) {
             guard let identity = item.representedObject as? AvatarIdentity else { return }
             parent.assignAvatar(identity)
+        }
+
+        private func pinMenuItem(_ branch: RepositoryReference, includeName: Bool) -> NSMenuItem {
+            let pinned = parent.pinnedIDs.contains(branch.id)
+            let name = includeName ? "“" + branch.name + "”" : "Branch"
+            let item = NSMenuItem(title: (pinned ? "Unpin " : "Pin ") + name,
+                                  action: #selector(toggleBranchPin(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = branch
+            item.image = NSImage(systemSymbolName: pinned ? "pin.slash" : "pin", accessibilityDescription: nil)
+            return item
+        }
+
+        @objc private func toggleBranchPin(_ item: NSMenuItem) {
+            guard let branch = item.representedObject as? RepositoryReference else { return }
+            parent.togglePin(branch)
         }
 
         @objc private func switchBranch(_ item: NSMenuItem) {

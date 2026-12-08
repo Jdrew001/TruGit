@@ -1,6 +1,73 @@
 import XCTest
 
 final class HistoryTests: TruGitUITestCase {
+    func testPinnedBranchesPrioritizeTipsAndPersistWithSidebarSort() throws {
+        for branch in ["alpha", "middle", "zulu"] {
+            try repository.git("switch", "-c", branch, "main")
+            try repository.git("commit", "--allow-empty", "-m", branch.capitalized + " tip")
+        }
+        try repository.git("switch", "main")
+        try repository.git("merge", "--no-ff", "-m", "Merged zulu", "zulu")
+
+        launch()
+        let table = app.tables["Commit history"]
+        let merge = table.staticTexts["Merged zulu"].firstMatch
+        let zulu = table.staticTexts["Zulu tip"].firstMatch
+        let alpha = table.staticTexts["Alpha tip"].firstMatch
+        let middle = table.staticTexts["Middle tip"].firstMatch
+        let manage = app.buttons["Manage pinned branches"]
+        let zuluChip = app.buttons["Show pinned branch zulu in graph"]
+        let alphaChip = app.buttons["Show pinned branch alpha in graph"]
+        let pinnedSidebar = app.buttons["Pinned Branches, 2"]
+
+        let zuluSidebar = app.buttons["zulu, Local"].firstMatch
+        XCTAssertTrue(zuluSidebar.waitForExistence(timeout: 10))
+        zuluSidebar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
+        clickVisible(app.menuItems["Pin Branch"])
+        XCTAssertTrue(zuluChip.waitForExistence(timeout: 5))
+        clickVisible(manage)
+        clickVisible(app.buttons["Pin alpha"])
+        XCTAssertTrue(app.buttons["Unpin alpha"].firstMatch.waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
+
+        XCTAssertTrue(alphaChip.waitForExistence(timeout: 5))
+        XCTAssertTrue(pinnedSidebar.waitForExistence(timeout: 5))
+        clickVisible(alphaChip)
+        expectText("commit:  " + String(try repository.git("rev-parse", "alpha").prefix(7)))
+        XCTAssertLessThan(merge.frame.minY, zulu.frame.minY)
+        XCTAssertLessThan(zulu.frame.minY, alpha.frame.minY)
+        XCTAssertLessThan(alpha.frame.minY, middle.frame.minY)
+
+        let sort = app.descendants(matching: .any).matching(identifier: "Sort branches").firstMatch
+        let alphaSidebar = app.buttons["alpha, Local"].firstMatch
+        clickVisible(sort)
+        clickVisible(app.menuItems["Name A–Z"])
+        XCTAssertLessThan(alphaSidebar.frame.minY, zuluSidebar.frame.minY)
+        clickVisible(sort)
+        clickVisible(app.menuItems["Name Z–A"])
+        XCTAssertLessThan(zuluSidebar.frame.minY, alphaSidebar.frame.minY)
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "Pinned branches in the sidebar and graph"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        app.terminate()
+        launch()
+        XCTAssertTrue(pinnedSidebar.waitForExistence(timeout: 5))
+        XCTAssertTrue(zuluChip.exists)
+        XCTAssertTrue(alphaChip.exists)
+        XCTAssertLessThan(zuluSidebar.frame.minY, alphaSidebar.frame.minY)
+        clickVisible(app.buttons["Unpin zulu"])
+        XCTAssertTrue(app.buttons["Pinned Branches, 1"].waitForExistence(timeout: 5))
+        XCTAssertFalse(zuluChip.exists)
+        XCTAssertTrue(alphaChip.exists)
+        XCTAssertEqual(try repository.git("branch", "--show-current"), "main")
+        XCTAssertEqual(try repository.git("status", "--porcelain"), "")
+
+        clickVisible(sort)
+        clickVisible(app.menuItems["Name A–Z"])
+    }
+
     func testDevinAuthorsAppearInCommitGraphAndInspector() throws {
         for (author, subject) in [("Devin AI", "Devin display-name commit"),
                                   ("dev-ai-integration[bot]", "Devin bot-login commit")] {
