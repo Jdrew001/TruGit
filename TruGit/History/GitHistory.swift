@@ -197,6 +197,18 @@ enum GitHistory {
         }
     }
 
+    static func incomingUpstream(for repository: GitRepository, references: [RepositoryReference]) async -> RepositoryReference? {
+        let localID = RepositoryReference.Kind.local.prefix + repository.branch
+        guard let local = references.first(where: { $0.id == localID }), local.commitID == repository.headID,
+              let upstream = references.first(where: { $0.id == local.upstreamID && $0.kind == .remote }),
+              upstream.commitID != local.commitID else { return nil }
+
+        let range = "\(local.commitID)..\(upstream.commitID)"
+        guard let incoming = try? await GitRepository.git(["rev-list", "--max-count=1", range, "--"], in: repository.root),
+              !incoming.isEmpty else { return nil }
+        return upstream
+    }
+
     private static let commitFormat = "--format=%H%x00%P%x00%an%x00%ae%x00%aI%x00%s%x00%b"
 
     static func commit(in root: URL, id: String) async throws -> GitCommit {

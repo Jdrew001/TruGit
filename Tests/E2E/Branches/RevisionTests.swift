@@ -160,6 +160,42 @@ final class RevisionTests: TruGitUITestCase {
         XCTAssertEqual(try repository.git("show", "backup:tracked.txt"), "committed")
     }
 
+    func testGraphForcePushMovesDifferentlyNamedUpstreamAfterHardReset() throws {
+        let base = try repository.git("rev-parse", "HEAD")
+        try repository.git("branch", "before")
+        try repository.write("tracked.txt", "release contents")
+        try repository.git("add", "tracked.txt")
+        try repository.git("commit", "-m", "Release tip")
+        let releaseTip = try repository.git("rev-parse", "HEAD")
+        let remote = repository.root.appendingPathComponent(".git/release.git").path
+        try repository.git("init", "--bare", remote)
+        try repository.git("remote", "add", "origin", remote)
+        try repository.git("push", "-u", "origin", "main:refs/heads/release")
+        try repository.git("push", "origin", "main:refs/heads/main")
+
+        launch()
+        context("before", "Reset “main” to This Tip…")
+        clickVisible(app.radioButtons["Hard"])
+        clickVisible(app.checkBoxes["Discard changes on “main”"])
+        confirm("Reset branch")
+        expectGit(base, ["rev-parse", "main"])
+        XCTAssertEqual(try repository.git("status", "--porcelain"), "")
+        XCTAssertEqual(try repository.git("--git-dir", remote, "rev-parse", "refs/heads/release"), releaseTip)
+
+        let graph = app.tables.firstMatch
+        let localBadge = graph.buttons["main, checked-out local branch"]
+        XCTAssertTrue(localBadge.waitForExistence(timeout: 10))
+        let localRow = graph.descendants(matching: .tableRow).element(boundBy: 1)
+        localRow.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5)).rightClick()
+        clickVisible(app.menuItems["Force push “main” with lease…"])
+        XCTAssertTrue(app.sheets.buttons["Choose target, origin/release"].waitForExistence(timeout: 5))
+        confirm("Force push with lease")
+        expectSuccess("Force push with lease succeeded")
+        expectGit(base, ["--git-dir", remote, "rev-parse", "refs/heads/release"])
+        XCTAssertEqual(try repository.git("--git-dir", remote, "rev-parse", "refs/heads/main"), releaseTip)
+        XCTAssertEqual(try repository.git("rev-parse", "--abbrev-ref", "@{upstream}"), "origin/release")
+    }
+
     func testUnmergedBranchDeletionCanBeCancelledAndExplicitlyConfirmed() throws {
         let topic = try topicCommit()
         launch()

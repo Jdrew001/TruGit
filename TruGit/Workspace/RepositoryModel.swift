@@ -7,7 +7,8 @@ struct RepositorySnapshot: Identifiable, Sendable {
     let repository: GitRepository
     let commonDirectory: URL
     let references: [RepositoryReference]
-    let referenceBadges: [GraphReferenceBadge]
+    private let referenceBadges: [GraphReferenceBadge]
+    private let incomingUpstream: RepositoryReference?
     let sidebarReferences: [RepositoryReference.Kind: [GraphReferenceBadge]]
     let operationTitle: String?
     let worktrees: [GitWorktree]
@@ -20,6 +21,13 @@ struct RepositorySnapshot: Identifiable, Sendable {
     }
 
     var checkedOutBranch: RepositoryReference? { references.first(where: isCheckedOut) }
+
+    func graphBadges(in graph: CommitGraph) -> [GraphReferenceBadge] {
+        guard let upstream = incomingUpstream, graph.indexByID[upstream.commitID] != nil else { return referenceBadges }
+        let ghost = GraphReferenceBadge(name: repository.branch, reference: upstream, remotes: [upstream], isUpstreamGhost: true)
+        let otherReferences = references.filter { $0.id != upstream.id }
+        return [ghost] + GraphReferenceBadge.grouped(otherReferences, currentBranch: repository.branch, remoteNames: remotes)
+    }
 
     func checkoutBranch(for ref: RepositoryReference) -> RepositoryReference? {
         if ref.kind == .local { return ref }
@@ -65,6 +73,12 @@ struct RepositorySnapshot: Identifiable, Sendable {
         return matches.count == 1 ? matches[0] : nil
     }
 
+    func forcePushTarget(for branch: RepositoryReference) -> RepositoryReference? {
+        guard branch.upstreamID != nil, let target = branch.upstreamTarget,
+              let upstream = remoteBranch(for: branch), upstream.remoteTarget == target else { return nil }
+        return upstream
+    }
+
     func canMergeBranches(from source: RepositoryReference? = nil) -> Bool {
         guard let destination = references.first(where: { $0.kind == .local && $0.id != source?.id }) else { return false }
         if let source { return source.kind != .tag }
@@ -75,13 +89,15 @@ struct RepositorySnapshot: Identifiable, Sendable {
         GitWorktree.otherCheckout(of: branch, in: worktrees, outside: repository.root)
     }
 
-    init(repository: GitRepository, commonDirectory: URL, references: [RepositoryReference], operationTitle: String?, worktrees: [GitWorktree] = [], stashes: [GitStash] = [], remotes: [String] = []) {
+    init(repository: GitRepository, commonDirectory: URL, references: [RepositoryReference], operationTitle: String?,
+         worktrees: [GitWorktree] = [], stashes: [GitStash] = [], remotes: [String] = [], incomingUpstream: RepositoryReference? = nil) {
         self.commonDirectory = commonDirectory
         self.worktrees = worktrees
         self.remotes = remotes
         self.stashes = stashes
         self.repository = repository
         self.references = references
+        self.incomingUpstream = incomingUpstream
         referenceBadges = GraphReferenceBadge.grouped(references, currentBranch: repository.branch, remoteNames: remotes)
         let localAndTags = referenceBadges.filter { $0.reference.kind != .remote }
         let remoteBranches = references.filter { $0.kind == .remote }.map { reference in
@@ -783,9 +799,11 @@ final class RepositoryModel {
         async let remotes = GitRepository.git(["remote"], in: repository.root)
         async let worktrees = GitHistory.worktrees(in: repository.root)
         async let stashes = GitHistory.stashes(in: repository.root)
+        async let incomingUpstream = GitHistory.incomingUpstream(for: repository, references: references)
         return try await RepositorySnapshot(repository: repository, commonDirectory: commonDirectory, references: references, operationTitle: title,
                                             worktrees: worktrees, stashes: stashes,
-                                            remotes: String(decoding: remotes, as: UTF8.self).split(separator: "\n").map(String.init))
+                                            remotes: String(decoding: remotes, as: UTF8.self).split(separator: "\n").map(String.init),
+                                            incomingUpstream: incomingUpstream)
     }
 
 }

@@ -5,10 +5,17 @@ struct GraphReferenceBadge: Identifiable, Sendable {
     let name: String
     let reference: RepositoryReference
     let remotes: [RepositoryReference]
+    var isUpstreamGhost = false
 
     var id: String { reference.id }
     var references: [RepositoryReference] {
         reference.kind == .remote ? remotes : [reference] + remotes
+    }
+
+    var upstreamStatus: String? {
+        guard isUpstreamGhost else { return nil }
+        let remote = reference.remoteTarget.map { $0.remote + "/" + $0.name } ?? reference.name
+        return name + " is behind " + remote
     }
 
     static func grouped(_ references: [RepositoryReference], currentBranch: String, remoteNames: [String]) -> [Self] {
@@ -67,7 +74,9 @@ struct BranchLocationLabel<MenuItems: View>: View {
                     Text(verbatim: badge.name)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    if badge.reference.kind != .remote || badge.remotes.count == 1 {
+                    if badge.isUpstreamGhost {
+                        Image(systemName: "arrow.down").frame(width: zoom(17), height: zoom(17))
+                    } else if badge.reference.kind != .remote || badge.remotes.count == 1 {
                         glyph(badge.reference)
                     }
                 }
@@ -102,15 +111,16 @@ struct BranchLocationLabel<MenuItems: View>: View {
 
     private func target(_ ref: RepositoryReference, @ViewBuilder content: () -> some View) -> some View {
         let location = checkedOut && ref.kind == .local ? "checked-out local branch" : ref.locationLabel
+        let upstreamStatus = badge.upstreamStatus
         return content()
             .contentShape(Rectangle())
             .modifier(BranchDragControl(reference: ref, repository: repository, onSelect: select, onCheckout: checkout, onDrop: drop))
             .contextMenu { menu(ref) }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(ref.name + ", " + location)
+            .accessibilityLabel(upstreamStatus ?? (ref.name + ", " + location))
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { select(ref) }
-            .help(ref.name + " · " + location + " · " + ref.commitID.prefix(7))
+            .help((upstreamStatus ?? (ref.name + " · " + location)) + " · " + ref.commitID.prefix(7))
     }
 }
 

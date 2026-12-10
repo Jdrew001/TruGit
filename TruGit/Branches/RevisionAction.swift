@@ -100,12 +100,12 @@ enum RevisionOperation: String, Hashable, CaseIterable, Identifiable {
         case .cherryPick: "Apply the changes from commit \(source.shortID) as a new commit on “\(target.name)”."
         case .revert: "Create a commit on “\(target.name)” that reverses the changes introduced by \(source.shortID)."
         case .push: "Push “\(source.name)” to “\(target.name)”. Git checks that the remote can fast-forward."
-        case .forcePush: "Replace “\(target.name)” with \(source.shortID). Remote-only commits can be removed. Git will refuse if the remote has moved from \(target.shortID)."
+        case .forcePush: "Move “\(target.reference?.remoteTarget?.displayName ?? target.name)” to \(source.shortID). This can remove commits from the remote branch. Git requires its current tip to match \(target.shortID)."
         case .publish: "Create a remote branch from “\(source.name)” and set it as the upstream. The remote branch name must be new."
         case .createBranch: "Create a local branch at \(source.shortID) and keep your current branch checked out."
         case .rename: "Rename local branch “\(source.name)”. Its remote branch keeps its existing name."
         case .tag: "Tag commit \(source.shortID). Add a message to create an annotated tag."
-        case .reset: "Reset “\(target.name)” from \(target.shortID) to \(source.shortID)."
+        case .reset: "Reset the local branch “\(target.name)” from \(target.shortID) to \(source.shortID)."
         case .checkout: "Switch this worktree to “\(source.name)”."
         }
     }

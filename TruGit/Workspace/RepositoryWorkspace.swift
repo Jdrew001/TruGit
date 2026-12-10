@@ -256,6 +256,11 @@ struct RepositoryWorkspace: View {
                     Button("Branch Actions…", systemImage: "arrow.triangle.branch") { showActions(RevisionPoint(current)) }
                         .disabled(!canMoveBranches)
                 }
+                if let branch = toolbarPushBranch, snapshot.forcePushTarget(for: branch) != nil {
+                    Button("Force Push with Lease…", systemImage: RevisionOperation.forcePush.icon) {
+                        showActions(RevisionPoint(branch), preferred: .forcePush)
+                    }.disabled(!canMoveBranches)
+                }
                 if !snapshot.remotes.isEmpty { remoteTagDeleteButton() }
                 Button("Fetch All Remotes", systemImage: "arrow.down.to.line") { performBranchAction(.fetch) }.disabled(!canChangeBranch)
                 Button("Refresh Repository", action: refresh).disabled(!canChangeBranch)
@@ -279,6 +284,9 @@ struct RepositoryWorkspace: View {
             get: { pushBranch != nil }, set: { if !$0 { pushBranch = nil } }
         ), titleVisibility: .visible, presenting: pushBranch) { branch in
             Button("Push") { performBranchAction(.push(branch)) }
+            if snapshot.forcePushTarget(for: branch) != nil {
+                Button("Force Push with Lease…") { showActions(RevisionPoint(branch), preferred: .forcePush) }
+            }
         }
     }
 
@@ -851,6 +859,11 @@ struct RepositoryWorkspace: View {
         }
         var targets = snapshot.references.map(RevisionPoint.init)
         if let target, !targets.contains(where: { $0.id == target.id }) { targets.insert(target, at: 0) }
+        if preferred == .forcePush {
+            guard let branch = source.reference, let upstream = snapshot.forcePushTarget(for: branch) else { return }
+            revisionReview = RevisionReview(source: source, initialTarget: RevisionPoint(upstream), targets: targets, preferred: .forcePush)
+            return
+        }
         let upstream = targets.first { $0.id == source.reference?.upstreamID && source.reference?.pushUpstream != nil }
         let prefersUpstream = preferred?.pushes == true || (preferred == nil && source.reference?.id == current?.id)
         guard let destination = target ?? (prefersUpstream ? upstream : nil)
@@ -883,9 +896,9 @@ struct RepositoryWorkspace: View {
         }
         Button("Branch Actions…", systemImage: "arrow.triangle.branch") { showActions(RevisionPoint(reference)) }
             .disabled(!canMoveBranches)
-        if reference.kind == .local, let upstream = snapshot.references.first(where: { $0.id == reference.upstreamID }) {
-            Button("Force Push with Lease…", systemImage: "arrow.up.to.line") {
-                showActions(RevisionPoint(reference), target: RevisionPoint(upstream), preferred: .forcePush)
+        if snapshot.forcePushTarget(for: reference) != nil {
+            Button("Force Push with Lease…", systemImage: RevisionOperation.forcePush.icon) {
+                showActions(RevisionPoint(reference), preferred: .forcePush)
             }.disabled(!canMoveBranches)
         }
         if let current {
@@ -1364,13 +1377,22 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
 
     private func referenceBadge(_ badge: GraphReferenceBadge) -> some View {
         let current = snapshot.isCheckedOut(badge.reference)
-        let color = snapshot.colors.graphColor(for: badge.reference, using: theme)
+        let color = badge.isUpstreamGhost ? snapshot.colors.currentBranchColor(using: theme)
+            : snapshot.colors.graphColor(for: badge.reference, using: theme)
+        let shape = RoundedRectangle(cornerRadius: zoom(4))
+        let fill = current ? 0.36 : 0.22
         return locationLabel(badge)
             .font(.system(size: zoom(11), weight: current ? .semibold : .medium))
             .foregroundStyle(Color.white.opacity(current ? 1 : 0.88))
             .padding(.horizontal, zoom(5))
             .padding(.vertical, zoom(1))
-            .background(color.opacity(current ? 0.36 : 0.22), in: RoundedRectangle(cornerRadius: zoom(4)))
+            .background(color.opacity(badge.isUpstreamGhost ? 0.08 : fill), in: shape)
+            .overlay {
+                if badge.isUpstreamGhost {
+                    shape.strokeBorder(color.opacity(0.65), style: StrokeStyle(lineWidth: zoom(1), dash: [zoom(3), zoom(2)]))
+                        .allowsHitTesting(false)
+                }
+            }
     }
 
     @ViewBuilder
@@ -1772,7 +1794,7 @@ private struct BranchBadges<Badge: View, Actions: View>: View {
     private func overflow(_ hidden: ArraySlice<GraphReferenceBadge>) -> some View {
         Menu {
             ForEach(hidden) { group in
-                Menu(group.name) {
+                Menu(group.upstreamStatus ?? group.name) {
                     Button("Show Label in Graph") { pinnedID = group.id }
                     Divider()
                     if group.references.count == 1 {

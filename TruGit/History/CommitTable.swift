@@ -314,7 +314,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             }
             coordinator.refs = Dictionary(grouping: ordered, by: \.commitID)
             coordinator.badgesByCommit.removeAll(keepingCapacity: true)
-            for badge in snapshot.referenceBadges {
+            for badge in snapshot.graphBadges(in: graph) {
                 // Keep a single label even when only a remote tip is on the loaded page.
                 if let anchor = badge.references.first(where: { graph.indexByID[$0.commitID] != nil }) {
                     coordinator.badgesByCommit[anchor.commitID, default: []].append(badge)
@@ -589,7 +589,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                     addBranchShortcuts(ref)
                 }
                 addAction("Actions for “" + ref.name + "”…", branch, nil, to: menu)
-                if ref.kind == .local, ref.upstreamID != nil {
+                if parent.snapshot.forcePushTarget(for: ref) != nil {
                     addAction("Force push “" + ref.name + "” with lease…", branch, .forcePush, to: menu)
                 }
                 let choices = parent.deletionChoices(ref)

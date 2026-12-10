@@ -224,6 +224,10 @@ struct RevisionActionsSheet: View {
                 Text(resetMode.detail).font(zoom.font(.callout)).foregroundStyle(resetMode == .hard ? Color.orange : .secondary)
                 if resetMode == .hard {
                     Toggle("Discard changes on “" + points.branch.name + "”", isOn: $discardConfirmed).toggleStyle(.checkbox)
+                    if let upstream = points.branch.reference?.upstreamTarget, upstream.remote != "." {
+                        Text("To move “" + upstream.displayName + "” to this commit after the reset, use Force Push with Lease.")
+                            .font(zoom.font(.callout)).foregroundStyle(.secondary)
+                    }
                 }
             }
             if let readError { GitErrorDetails(title: "Couldn’t read source commit", message: readError) }
