@@ -125,7 +125,7 @@ struct RepositoryWorkspace: View {
             Button("Delete Stash", role: .destructive) { performBranchAction(.stashEntry(.delete, stash)) }
             Button("Cancel", role: .cancel) {}
         } message: { stash in
-            Text("Remove \(stash.selector) “\(stash.subject)” from this repository’s stash list?")
+            Text("Remove \(stash.selector) “\(stash.displayName)” from this repository’s stash list?")
         }
         .alert("Delete Local Tag?", isPresented: confirmingTagDeletion, presenting: tagToDelete) { tag in
             Button("Delete Local Tag", role: .destructive) {
@@ -491,13 +491,12 @@ struct RepositoryWorkspace: View {
                             } label: {
                                 HStack(spacing: zoom(6)) {
                                     Image(systemName: "tray.full")
-                                    Text(stash.selector).font(zoom.font(.caption).monospacedDigit())
-                                    Text(stash.subject).lineLimit(1).truncationMode(.tail)
+                                    Text(stash.displayName).lineLimit(1).truncationMode(.tail)
                                     Spacer(minLength: 0)
                                 }.padding(.horizontal, zoom(8)).frame(minHeight: zoom(24)).contentShape(Rectangle())
                             }.buttonStyle(.plain)
                             .background(selected ? theme.workspace.selection : .clear, in: RoundedRectangle(cornerRadius: zoom(4)))
-                            .accessibilityAddTraits(selected ? .isSelected : []).help(stash.subject)
+                            .accessibilityAddTraits(selected ? .isSelected : []).help(stash.displayName)
                             .contextMenu { stashActions(stash) }
                         }
                     }
@@ -1210,6 +1209,7 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
             let dirty = !snapshot.repository.changes.isEmpty
             let head = snapshot.repository.headID
             let tipColors = snapshot.colors.byTip
+            let stashes = snapshot.stashes
             let commits: [GitCommit]
             if loadedSnapshot == snapshot.id && loadedMaximum == maximum {
                 commits = loadedCommits
@@ -1218,7 +1218,14 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
             }
             try Task.checkCancellation()
             let loaded = await Task.detached(priority: .userInitiated) {
-                CommitGraph(commits: commits, hasWorkingTree: dirty, head: head, tipColors: tipColors, pinnedTips: pinnedTips)
+                CommitGraph(
+                    commits: commits,
+                    hasWorkingTree: dirty,
+                    head: head,
+                    tipColors: tipColors,
+                    pinnedTips: pinnedTips,
+                    stashes: stashes
+                )
             }.value
             guard !Task.isCancelled else { return }
             graph = loaded
@@ -1903,9 +1910,10 @@ private struct StashInspector: View {
     var body: some View {
         WorkspaceScrollView {
             VStack(alignment: .leading, spacing: zoom(10)) {
-                Label(stash.selector, systemImage: "tray.full").font(zoom.font(.headline))
-                Text(stash.subject).font(zoom.font(.callout)).textSelection(.enabled)
-                Text(String(stash.id.prefix(10))).font(zoom.font(.caption).monospaced()).foregroundStyle(.secondary)
+                Label(stash.displayName, systemImage: "tray.full").font(zoom.font(.headline))
+                    .textSelection(.enabled)
+                Text(stash.selector + " · " + String(stash.id.prefix(10)))
+                    .font(zoom.font(.caption).monospaced()).foregroundStyle(.secondary)
                 Divider()
                 if let sections {
                     if sections.isEmpty { Text("This stash contains no file changes.").foregroundStyle(.secondary) }

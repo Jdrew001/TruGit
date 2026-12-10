@@ -1,6 +1,44 @@
 import XCTest
 
 final class HistoryTests: TruGitUITestCase {
+    func testSelectStashesFromHistoryAndSidebar() throws {
+        let namedTitle = "Login spacing: mobile"
+        let unnamedTitle = "WIP · main"
+        try repository.write("named-stash.txt", "named changes")
+        try repository.git("stash", "push", "-u", "-m", namedTitle)
+        try repository.git("commit", "--allow-empty", "-m", "Second stash base")
+        try repository.write("unnamed-stash.txt", "unnamed changes")
+        try repository.git("stash", "push", "-u")
+        try repository.git("commit", "--allow-empty", "-m", "Current tip")
+        try repository.write("working.txt", "working tree changes")
+
+        launch()
+        let table = app.tables["Commit history"]
+        let named = table.tableRows.containing(.staticText, identifier: namedTitle).firstMatch
+        let unnamed = table.tableRows.containing(.staticText, identifier: unnamedTitle).firstMatch
+
+        clickVisible(named.staticTexts[namedTitle])
+        XCTAssertTrue(app.buttons["named-stash.txt"].waitForExistence(timeout: 5))
+        XCTAssertTrue(named.isSelected)
+        XCTAssertLessThan(unnamed.frame.minY, named.frame.minY)
+        XCTAssertLessThan(named.frame.minY, table.staticTexts["Current tip"].frame.minY)
+
+        let section = app.buttons["Stashes, 2"]
+        if section.value as? String == "Collapsed" { clickVisible(section) }
+        clickVisible(app.buttons[unnamedTitle])
+        XCTAssertTrue(app.buttons["unnamed-stash.txt"].waitForExistence(timeout: 5))
+        XCTAssertTrue(unnamed.isSelected)
+
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "Stash rows connected to their base commits"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        clickVisible(table.staticTexts["Current tip"])
+        expectText("commit:  " + String(try repository.git("rev-parse", "HEAD").prefix(7)))
+        XCTAssertEqual(try repository.git("status", "--porcelain"), "?? working.txt")
+    }
+
     func testPinnedBranchesPrioritizeTipsAndPersistWithSidebarSort() throws {
         for branch in ["alpha", "middle", "zulu"] {
             try repository.git("switch", "-c", branch, "main")

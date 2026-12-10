@@ -114,9 +114,22 @@ struct StashPart: Hashable, Sendable {
 
 struct GitStash: Identifiable, Hashable, Sendable {
     let id: String
+    let baseCommitID: String
     let selector: String
     let subject: String
     let parts: [StashPart]
+
+    var displayName: String {
+        if subject.hasPrefix("On "), let separator = subject.range(of: ": ") {
+            let message = String(subject[separator.upperBound...])
+            if !message.isEmpty { return message }
+        }
+        if subject.hasPrefix("WIP on "), let separator = subject.firstIndex(of: ":") {
+            let branch = subject.dropFirst("WIP on ".count)[..<separator]
+            return "WIP · \(branch)"
+        }
+        return subject.isEmpty ? "Stash" : subject
+    }
 }
 
 enum GitHistory {
@@ -163,7 +176,13 @@ enum GitHistory {
                 StashPart(kind: .unstaged, trees: .init(base: parents[1], tip: tip))
             ]
             if parents.count > 2 { parts.append(.init(kind: .untracked, trees: .init(base: nil, tip: parents[2]))) }
-            return GitStash(id: tip, selector: fields[index + 1], subject: fields[index + 2], parts: parts)
+            return GitStash(
+                id: tip,
+                baseCommitID: parents[0],
+                selector: fields[index + 1],
+                subject: fields[index + 2],
+                parts: parts
+            )
         }
     }
 

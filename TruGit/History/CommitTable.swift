@@ -35,6 +35,35 @@ private enum HistoryGraphStroke {
     }
 }
 
+private struct HistoryGraphGeometry {
+    let bounds: CGRect
+    let zoom: AppZoom
+    let offset: CGFloat
+
+    func x(for lane: Int) -> CGFloat {
+        bounds.minX + zoom(HistoryGraphStroke.laneInset + CGFloat(lane) * HistoryGraphStroke.laneSpacing) - offset
+    }
+
+    func draw(_ segment: CommitGraph.Segment, colorIndex: Int? = nil, joining: Bool = false,
+              theme: AppTheme, in cg: CGContext) {
+        let start = CGPoint(x: x(for: segment.fromLane), y: bounds.height * segment.fromHeight)
+        let end = CGPoint(x: x(for: segment.toLane), y: bounds.height * segment.toHeight)
+        let color: NSColor
+        switch segment.style {
+        case .commit: color = BranchColors.graph(colorIndex ?? segment.color, using: theme).withAlphaComponent(0.94)
+        case .workingTree: color = theme.branches.workingTree
+        case .stash: color = NSColor(theme.pull.blue)
+        }
+        let dashed = segment.style != .commit
+        cg.setLineWidth(zoom(HistoryGraphStroke.width))
+        cg.setLineCap(dashed ? .round : .butt)
+        cg.setLineDash(phase: 0, lengths: dashed ? HistoryGraphStroke.dash.map { zoom($0) } : [])
+        cg.setStrokeColor(color.cgColor)
+        HistoryGraphStroke.addConnection(from: start, to: end, joining: joining, zoom: zoom, in: cg)
+        cg.strokePath()
+    }
+}
+
 enum HistoryColumn: CaseIterable {
     case refs, graph, message, author, date
 
@@ -337,6 +366,12 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                     content.graphOffset = offset
                     cell.rootView = content
                 }
+                if let cell = cell as? NSHostingView<StashHistoryRow> {
+                    var content = cell.rootView
+                    content.columns = columns
+                    content.graphOffset = offset
+                    cell.rootView = content
+                }
             }
         }
         if zoomChanged {
@@ -400,14 +435,24 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             return true
         }
 
-        var commitOffset: Int { parent.graph.hasWorkingTree ? 1 : 0 }
+        var workingTreeOffset: Int { parent.graph.hasWorkingTree ? 1 : 0 }
+        var commitOffset: Int { workingTreeOffset + parent.graph.stashRows.count }
+
+        private func stashRow(at row: Int) -> CommitGraph.StashRow? {
+            let index = row - workingTreeOffset
+            guard parent.graph.stashRows.indices.contains(index) else { return nil }
+            return parent.graph.stashRows[index]
+        }
 
         func indexes(for selection: HistorySelection?) -> IndexSet {
             switch selection {
             case .workInProgress: return parent.graph.hasWorkingTree ? IndexSet(integer: 0) : []
             case .commit(let id): return indexes(forCommitIDs: [id])
             case .commits(let ids): return indexes(forCommitIDs: ids)
-            case .stash, nil: return []
+            case .stash(let id):
+                guard let index = parent.graph.stashRows.firstIndex(where: { $0.stash.id == id }) else { return [] }
+                return IndexSet(integer: index + workingTreeOffset)
+            case nil: return []
             }
         }
 
@@ -427,8 +472,11 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         }
 
         func tableView(_ tableView: NSTableView, selectionIndexesForProposedSelection rows: IndexSet) -> IndexSet {
-            guard parent.graph.hasWorkingTree, rows.count > 1 else { return rows }
-            return rows.subtracting(IndexSet(integer: 0))
+            guard rows.count > 1 else { return rows }
+            let stashRows = IndexSet(integersIn: workingTreeOffset..<commitOffset)
+            let selectableRows = rows.subtracting(stashRows)
+            guard parent.graph.hasWorkingTree, selectableRows.count > 1 else { return selectableRows }
+            return selectableRows.subtracting(IndexSet(integer: 0))
         }
 
         func numberOfRows(in tableView: NSTableView) -> Int { parent.graph.rows.count + commitOffset }
@@ -438,6 +486,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                 let identifier = NSUserInterfaceItemIdentifier("workingTreeCell")
                 let content = WorkingTreeRow(counts: counts, columns: parent.columns,
                                              graphOffset: displayedGraphOffset,
+                                             lane: parent.graph.stashLaneCount,
                                              hasParent: parent.snapshot.repository.headID != nil,
                                              theme: parent.theme)
                 if let cell = table.makeView(withIdentifier: identifier, owner: self) as? NSHostingView<WorkingTreeRow> {
@@ -449,17 +498,38 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                 cell.sizingOptions = []
                 return cell
             }
+            if let stash = stashRow(at: row) { return stashCell(in: table, at: row, stash: stash) }
+
             let identifier = NSUserInterfaceItemIdentifier("commitCell")
             let cell = table.makeView(withIdentifier: identifier, owner: self) as? CommitCell ?? CommitCell()
             cell.identifier = identifier
             let graph = parent.graph
-            let item = graph.rows[row - commitOffset]
+            let index = row - commitOffset
+            let item = graph.rows[index]
             let badges = badgesByCommit[item.id] ?? []
             cell.graphOffset = displayedGraphOffset
-            cell.configure(item, columns: parent.columns, head: item.id == parent.snapshot.repository.headID, theme: parent.theme,
+            cell.configure(item, stashSegments: graph.stashSegments(atCommitRow: index), columns: parent.columns,
+                           head: item.id == parent.snapshot.repository.headID, theme: parent.theme,
                            preset: parent.avatarAppearance.preset(for: item.commit.avatarIdentity),
                            badges: badges.isEmpty ? nil : AnyView(parent.badges(badges, item.color)
                             .environment(\.appZoom, .constant(parent.zoom)).id(item.id)))
+            return cell
+        }
+
+        private func stashCell(in table: NSTableView, at row: Int, stash: CommitGraph.StashRow) -> NSView {
+            let graph = parent.graph
+            let workingTreeLane = graph.hasWorkingTree && parent.snapshot.repository.headID != nil ? graph.stashLaneCount : nil
+            let content = StashHistoryRow(row: stash, segments: graph.stashSegments(atStashRow: row - workingTreeOffset),
+                                          workingTreeLane: workingTreeLane, columns: parent.columns,
+                                          graphOffset: displayedGraphOffset, theme: parent.theme)
+            let identifier = NSUserInterfaceItemIdentifier("stashCell")
+            if let cell = table.makeView(withIdentifier: identifier, owner: self) as? NSHostingView<StashHistoryRow> {
+                cell.rootView = content
+                return cell
+            }
+            let cell = NSHostingView(rootView: content)
+            cell.identifier = identifier
+            cell.sizingOptions = []
             return cell
         }
 
@@ -670,6 +740,10 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
 
         func tableViewSelectionDidChange(_ notification: Notification) {
             guard !updating, let table = notification.object as? NSTableView else { return }
+            if table.selectedRowIndexes.count == 1, let stash = stashRow(at: table.selectedRow)?.stash {
+                parent.selection = .stash(stash.id)
+                return
+            }
             if parent.graph.hasWorkingTree && table.selectedRowIndexes == IndexSet(integer: 0) {
                 parent.selection = .workInProgress
             } else {
@@ -847,6 +921,7 @@ private final class CommitCell: NSTableCellView {
     private let date = NSTextField(labelWithString: "")
     private var host: NSHostingView<AnyView>?
     private var row: CommitGraph.Row?
+    private var stashSegments: [CommitGraph.Segment] = []
     private var head = false
     private var initials = ""
     private var authorGlyph: NSImage?
@@ -869,10 +944,11 @@ private final class CommitCell: NSTableCellView {
 
     required init?(coder: NSCoder) { nil }
 
-    func configure(_ row: CommitGraph.Row, columns: HistoryColumns, head: Bool, theme: AppTheme,
+    func configure(_ row: CommitGraph.Row, stashSegments: [CommitGraph.Segment], columns: HistoryColumns, head: Bool, theme: AppTheme,
                    preset: AvatarPreset?, badges: AnyView?) {
         self.columns = columns
         self.row = row
+        self.stashSegments = stashSegments
         self.head = head
         self.theme = theme
         initials = row.commit.authorInitials
@@ -939,7 +1015,11 @@ private final class CommitCell: NSTableCellView {
     }
 
     private func graphX(lane: Int) -> CGFloat {
-        columns.refs + zoom(HistoryGraphStroke.laneInset + CGFloat(lane) * HistoryGraphStroke.laneSpacing) - graphOffset
+        graphGeometry.x(for: lane)
+    }
+
+    private var graphGeometry: HistoryGraphGeometry {
+        HistoryGraphGeometry(bounds: graphBounds, zoom: zoom, offset: graphOffset)
     }
 
     func hoverAnchor(at location: NSPoint) -> NSRect? {
@@ -968,6 +1048,8 @@ private final class CommitCell: NSTableCellView {
         let accent = HistoryGraphStroke.accentRect(in: graphBounds, zoom: zoom)
         drawRowTint(tint, markerX: markerX, pinned: pinned, endingAt: accent, in: cg)
         cg.clip(to: CGRect(x: graphBounds.minX, y: 0, width: accent.maxX - graphBounds.minX, height: bounds.height))
+        let geometry = graphGeometry
+        for segment in stashSegments { geometry.draw(segment, joining: true, theme: theme, in: cg) }
         drawLanes(of: row, in: cg)
         drawNode(at: marker, tint: tint, isMerge: row.commit.parents.count > 1, pinned: pinned, in: cg)
         cg.setFillColor(tint.cgColor)
@@ -1004,15 +1086,7 @@ private final class CommitCell: NSTableCellView {
     }
 
     private func drawSegment(_ segment: CommitGraph.Segment, colorIndex: Int, joining: Bool, in cg: CGContext) {
-        let start = CGPoint(x: graphX(lane: segment.fromLane), y: bounds.height * segment.fromHeight)
-        let end = CGPoint(x: graphX(lane: segment.toLane), y: bounds.height * segment.toHeight)
-        let color = segment.isWorkingTree ? theme.branches.workingTree
-            : BranchColors.graph(colorIndex, using: theme).withAlphaComponent(0.94)
-        cg.setLineCap(segment.isWorkingTree ? .round : .butt)
-        cg.setLineDash(phase: 0, lengths: segment.isWorkingTree ? HistoryGraphStroke.dash.map { zoom($0) } : [])
-        cg.setStrokeColor(color.cgColor)
-        HistoryGraphStroke.addConnection(from: start, to: end, joining: joining, zoom: zoom, in: cg)
-        cg.strokePath()
+        graphGeometry.draw(segment, colorIndex: colorIndex, joining: joining, theme: theme, in: cg)
     }
 
     private func drawNode(at center: CGPoint, tint: NSColor, isMerge: Bool, pinned: Bool, in cg: CGContext) {
@@ -1137,6 +1211,7 @@ private struct WorkingTreeRow: View {
     let counts: WorkingChangeCounts
     var columns: HistoryColumns
     var graphOffset: CGFloat
+    let lane: Int
     let hasParent: Bool
     let theme: AppTheme
 
@@ -1149,7 +1224,7 @@ private struct WorkingTreeRow: View {
             Color.clear.frame(width: c.refs)
             Canvas { context, size in
                 let graphBounds = CGRect(origin: .zero, size: size)
-                let laneX = zoom(HistoryGraphStroke.laneInset) - graphOffset
+                let laneX = HistoryGraphGeometry(bounds: graphBounds, zoom: zoom, offset: graphOffset).x(for: lane)
                 let center = CGPoint(x: HistoryGraphStroke.visibleMarkerX(laneX, in: graphBounds, zoom: zoom), y: size.height / 2)
                 let stroke = StrokeStyle(lineWidth: zoom(HistoryGraphStroke.width), lineCap: .round,
                                          dash: HistoryGraphStroke.dash.map { zoom($0) })
@@ -1191,5 +1266,58 @@ private struct WorkingTreeRow: View {
         .accessibilityValue(WorkingChangeCounts.Kind.allCases.compactMap { kind in
             counts.values[kind].map { "\($0) \(kind.rawValue)" }
         }.joined(separator: ", "))
+    }
+}
+
+private struct StashHistoryRow: View {
+    let row: CommitGraph.StashRow
+    let segments: [CommitGraph.Segment]
+    let workingTreeLane: Int?
+    var columns: HistoryColumns
+    var graphOffset: CGFloat
+    let theme: AppTheme
+
+    private var zoom: AppZoom { columns.zoom }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Color.clear.frame(width: columns.refs)
+            Canvas { context, size in
+                let bounds = CGRect(origin: .zero, size: size)
+                let geometry = HistoryGraphGeometry(bounds: bounds, zoom: zoom, offset: graphOffset)
+                context.withCGContext { cg in
+                    for segment in segments { geometry.draw(segment, theme: theme, in: cg) }
+                    if let workingTreeLane {
+                        geometry.draw(.init(fromLane: workingTreeLane, toLane: workingTreeLane,
+                                            fromHeight: 0, toHeight: 1, color: 0, style: .workingTree),
+                                      theme: theme, in: cg)
+                    }
+                }
+                drawMarker(in: context, geometry: geometry)
+            }
+            .frame(width: columns.graph)
+            .clipped()
+            .accessibilityHidden(true)
+            Text(row.stash.displayName)
+                .font(.system(size: zoom(12), weight: .medium))
+                .lineLimit(1)
+                .padding(.horizontal, zoom(5))
+                .frame(width: columns.message, alignment: .leading)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .help(row.baseRowIndex == nil ? row.stash.displayName + "\nBase commit is outside the displayed history." : row.stash.displayName)
+    }
+
+    private func drawMarker(in context: GraphicsContext, geometry: HistoryGraphGeometry) {
+        let x = HistoryGraphStroke.visibleMarkerX(geometry.x(for: row.lane), in: geometry.bounds, zoom: zoom)
+        let center = CGPoint(x: x, y: geometry.bounds.midY)
+        let box = CGRect(x: center.x - zoom(8), y: center.y - zoom(8), width: zoom(16), height: zoom(16))
+        let marker = Path(roundedRect: box, cornerRadius: zoom(3))
+        let color = theme.pull.blue
+        let stroke = StrokeStyle(lineWidth: zoom(1.5), lineCap: .round, dash: HistoryGraphStroke.dash.map { zoom($0) })
+        context.fill(marker, with: .color(theme.workspace.history))
+        context.stroke(marker, with: .color(color), style: stroke)
+        context.draw(Text(Image(systemName: "tray.full")).font(.system(size: zoom(10))).foregroundColor(color), at: center)
     }
 }

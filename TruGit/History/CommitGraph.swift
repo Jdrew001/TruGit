@@ -83,12 +83,14 @@ struct CommitGraph: Sendable {
     }
 
     struct Segment: Sendable {
+        enum Style: Sendable { case commit, workingTree, stash }
+
         let fromLane: Int
         let toLane: Int
         let fromHeight: Double
         let toHeight: Double
         let color: Int
-        var isWorkingTree = false
+        var style: Style = .commit
     }
 
     struct Row: Identifiable, Sendable {
@@ -99,6 +101,21 @@ struct CommitGraph: Sendable {
         var id: String { commit.id }
     }
 
+    struct StashRow: Sendable {
+        let stash: GitStash
+        let baseRowIndex: Int?
+        let lane: Int
+    }
+
+    private struct StashConnection: Sendable {
+        let lane: Int
+        let startRow: Int
+        let baseRow: Int
+    }
+
+    let stashRows: [StashRow]
+    let stashLaneCount: Int
+    private let stashConnections: [StashConnection]
     let id = UUID()
     let indexByID: [String: Int]
     private let historyIndexByID: [String: Int]
@@ -108,13 +125,59 @@ struct CommitGraph: Sendable {
     let hasWorkingTree: Bool
 
     init(commits: [GitCommit], hasWorkingTree: Bool = false, head: String? = nil, tipColors: [String: Int] = [:],
-         pinnedTips: [String] = []) {
+         pinnedTips: [String] = [], stashes: [GitStash] = []) {
         self.hasWorkingTree = hasWorkingTree
-        var layout = GraphLayout(workingTreeParent: hasWorkingTree ? head : nil, tipColors: tipColors)
-        rows = Self.prioritizing(pinnedTips, in: commits).map { layout.add($0) }
-        indexByID = Dictionary(uniqueKeysWithValues: rows.enumerated().map { ($1.id, $0) })
+        let ordered = Self.prioritizing(pinnedTips, in: commits)
+        let indexByID = Dictionary(uniqueKeysWithValues: ordered.enumerated().map { ($1.id, $0) })
+        self.indexByID = indexByID
+        let stashLayout = Self.layoutStashes(stashes, in: indexByID)
+        stashRows = stashLayout.rows
+        stashConnections = stashLayout.connections
+        stashLaneCount = stashLayout.laneCount
+        var layout = GraphLayout(workingTreeParent: hasWorkingTree ? head : nil, tipColors: tipColors,
+                                 laneOffset: stashLayout.laneCount)
+        rows = ordered.map { layout.add($0) }
         historyIndexByID = Dictionary(uniqueKeysWithValues: commits.enumerated().map { ($1.id, $0) })
-        laneCount = layout.maximumLanes
+        laneCount = stashLayout.laneCount + layout.maximumLanes
+    }
+
+    private static func layoutStashes(
+        _ stashes: [GitStash], in indexByID: [String: Int]
+    ) -> (rows: [StashRow], connections: [StashConnection], laneCount: Int) {
+        let bases = stashes.map { indexByID[$0.baseCommitID] }
+        // Connect nearer bases from the lanes closest to the commit graph.
+        let visibleBases = Set(bases.compactMap { $0 }).sorted(by: >)
+        let offset = bases.contains(nil) ? 1 : 0
+        let lanes = Dictionary(uniqueKeysWithValues: visibleBases.enumerated().map { ($1, $0 + offset) })
+        var connections: [StashConnection] = []
+        var startedLanes = Set<Int>()
+        let rows = zip(stashes, bases).enumerated().map { row, entry in
+            let (stash, base) = entry
+            let lane = base.flatMap { lanes[$0] } ?? 0
+            if let base, startedLanes.insert(lane).inserted {
+                connections.append(StashConnection(lane: lane, startRow: row, baseRow: base))
+            }
+            return StashRow(stash: stash, baseRowIndex: base, lane: lane)
+        }
+        return (rows, connections, visibleBases.count + offset)
+    }
+
+    func stashSegments(atStashRow index: Int) -> [Segment] {
+        stashConnections.compactMap { connection in
+            guard connection.startRow <= index else { return nil }
+            return Segment(fromLane: connection.lane, toLane: connection.lane,
+                           fromHeight: connection.startRow == index ? 0.5 : 0, toHeight: 1,
+                           color: 0, style: .stash)
+        }
+    }
+
+    func stashSegments(atCommitRow index: Int) -> [Segment] {
+        stashConnections.compactMap { connection in
+            guard index <= connection.baseRow else { return nil }
+            let reachesBase = index == connection.baseRow
+            return Segment(fromLane: connection.lane, toLane: reachesBase ? rows[index].column : connection.lane,
+                           fromHeight: 0, toHeight: reachesBase ? 0.5 : 1, color: 0, style: .stash)
+        }
     }
 
     func parentFirst(_ ids: [String]) -> [String] {
@@ -149,9 +212,11 @@ private struct GraphLayout {
     private(set) var maximumLanes = 1
 
     let tipColors: [String: Int]
+    let laneOffset: Int
 
-    init(workingTreeParent: String?, tipColors: [String: Int]) {
+    init(workingTreeParent: String?, tipColors: [String: Int], laneOffset: Int) {
         self.tipColors = tipColors
+        self.laneOffset = laneOffset
         if let head = workingTreeParent {
             lanes = [.init(target: head, color: tipColors[head] ?? 0, isWorkingTree: true)]
             nextColor = 1
@@ -166,19 +231,21 @@ private struct GraphLayout {
 
         var segments = lanes.enumerated().compactMap { index, lane -> CommitGraph.Segment? in
             guard let lane else { return nil }
-            return .init(fromLane: index, toLane: index, fromHeight: 0, toHeight: lane.target == commit.id ? 0.5 : 1,
-                         color: lane.color, isWorkingTree: lane.isWorkingTree)
+            return .init(fromLane: index + laneOffset, toLane: index + laneOffset,
+                         fromHeight: 0, toHeight: lane.target == commit.id ? 0.5 : 1,
+                         color: lane.color, style: lane.isWorkingTree ? .workingTree : .commit)
         }
         if let existing { lanes[existing] = nil }
 
         for (index, parent) in commit.parents.enumerated() {
             let destination = follow(parent, from: column, continuing: index == 0, color: color)
-            segments.append(.init(fromLane: column, toLane: destination.column, fromHeight: 0.5, toHeight: 1,
+            segments.append(.init(fromLane: column + laneOffset, toLane: destination.column + laneOffset,
+                                  fromHeight: 0.5, toHeight: 1,
                                   color: destination.color))
         }
 
         maximumLanes = max(maximumLanes, column + 1, lanes.count)
-        return .init(commit: commit, column: column, color: color, segments: segments)
+        return .init(commit: commit, column: column + laneOffset, color: color, segments: segments)
     }
 
     private mutating func follow(_ parent: String, from column: Int, continuing: Bool, color: Int) -> (column: Int, color: Int) {
