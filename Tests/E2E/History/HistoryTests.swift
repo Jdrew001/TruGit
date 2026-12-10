@@ -1,6 +1,64 @@
 import XCTest
 
 final class HistoryTests: TruGitUITestCase {
+    func testLargeStashPagesFilesAndBoundsDiffPreview() throws {
+        for index in 0..<4_200 {
+            try repository.write(String(format: "file-%05d.txt", index), "Small stashed change")
+        }
+        let largePath = "oversized.txt"
+        try repository.write(largePath, String(repeating: "large line\n", count: 300_000))
+        try repository.git("stash", "push", "-u", "-m", "Large stash")
+
+        launch()
+        let table = app.tables["Commit history"]
+        clickVisible(table.staticTexts["Large stash"])
+        let filter = app.textFields["Filter stash files"]
+        XCTAssertTrue(filter.waitForExistence(timeout: 10))
+        clickVisible(app.buttons["Next"])
+        XCTAssertTrue(app.buttons["file-00150.txt"].waitForExistence(timeout: 5))
+        enter(largePath, in: filter)
+        clickVisible(app.buttons[largePath])
+        expectText("Diff Preview Too Large")
+
+        clickVisible(app.buttons["Back to changed files"])
+        enter("file-04199.txt", in: filter)
+        clickVisible(app.buttons["file-04199.txt"])
+        expectText("Small stashed change")
+        XCTAssertFalse(try repository.git("stash", "list").isEmpty)
+    }
+
+    func testStashGraphContextMenuAndHorizontalScrolling() throws {
+        for index in 1...4 {
+            try repository.git("commit", "--allow-empty", "-m", "Base \(index)")
+            try repository.write("stash-\(index).txt", "Stashed changes")
+            try repository.git("stash", "push", "-u", "-m", "Entry \(index)")
+        }
+        app.launchArguments += ["-historyGraphWidth", "54"]
+        launch()
+
+        let table = app.tables["Commit history"]
+        let stash = table.tableRows.containing(.staticText, identifier: "Entry 4").firstMatch
+        let commit = table.tableRows.containing(.staticText, identifier: "Base 4").firstMatch
+        XCTAssertTrue(stash.waitForExistence(timeout: 5))
+        XCTAssertLessThan(stash.frame.height, commit.frame.height)
+
+        let heading = app.splitters["Commit message column width"]
+        let messageX = heading.frame.midX
+        let scrollbar = app.scrollBars["Scroll graph horizontally"]
+        XCTAssertTrue(scrollbar.waitForExistence(timeout: 5))
+        scrollbar.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5)).click()
+        let offset = try XCTUnwrap((scrollbar.value as? NSNumber)?.doubleValue)
+        XCTAssertGreaterThan(offset, 0)
+        XCTAssertEqual(heading.frame.midX, messageX, accuracy: 1)
+
+        stash.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)).rightClick()
+        XCTAssertTrue(app.menuItems["Apply Stash"].exists)
+        XCTAssertTrue(app.menuItems["Pop Stash"].exists)
+        clickVisible(app.menuItems["Delete Stash…"])
+        clickVisible(app.buttons["Cancel"])
+        XCTAssertEqual(try repository.git("stash", "list", "--format=%gd").split(separator: "\n").count, 4)
+    }
+
     func testSelectStashesFromHistoryAndSidebar() throws {
         let namedTitle = "Login spacing: mobile"
         let unnamedTitle = "WIP · main"

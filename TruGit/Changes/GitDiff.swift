@@ -73,6 +73,9 @@ struct GitDiff: Sendable {
 
     let rows: [Row]
     let isBinary: Bool
+    var isTooLarge = false
+
+    private static let oversizedPreview = Self(rows: [], isBinary: false, isTooLarge: true)
 
     static func hunkStarts(in header: some StringProtocol) -> (before: Int, after: Int)? {
         let parts = header.split(separator: " ", maxSplits: 3)
@@ -117,11 +120,26 @@ struct GitDiff: Sendable {
             let trees = TreeComparison(base: commit.parents.first, tip: commit.id)
             data = try await GitRepository.git(["--literal-pathspecs"] + trees.arguments(options: options + ["-p"], paths: Array(paths.dropFirst())), in: request.root)
         case .stash(let part):
-            data = try await GitRepository.git(["--literal-pathspecs"] + part.trees.arguments(options: options + ["-p"], paths: Array(paths.dropFirst())), in: request.root)
+            return try await readStash(part, request: request, options: options + ["-p"], paths: Array(paths.dropFirst()))
         }
 
         var parser = PatchParser()
-        return parser.parse(data)
+        return parser.parse(data.split(separator: 0x0A))
+    }
+
+    private static func readStash(_ part: StashPart, request: DiffRequest, options: [String], paths: [String]) async throws -> Self {
+        let arguments = ["--literal-pathspecs"] + part.trees.arguments(options: options, paths: paths)
+        let data: Data
+        do {
+            data = try await GitRepository.git(arguments, in: request.root, maximumOutputBytes: 2 * 1024 * 1024)
+        } catch RepositoryReadError.outputLimitExceeded {
+            return oversizedPreview
+        }
+        let lines = data.split(separator: 0x0A)
+        // Bound both the number of diff view models and the work of wrapping a single line.
+        guard lines.count <= 15_000, lines.allSatisfy({ $0.count <= 16 * 1024 }) else { return oversizedPreview }
+        var parser = PatchParser()
+        return parser.parse(lines)
     }
 }
 
@@ -135,8 +153,8 @@ private struct PatchParser {
     private var isBinary = false
     private var hasMissingNewline = false
 
-    mutating func parse(_ data: Data) -> GitDiff {
-        for line in data.split(separator: 0x0A) {
+    mutating func parse(_ lines: [Data.SubSequence]) -> GitDiff {
+        for line in lines {
             consume(String(decoding: line, as: UTF8.self))
         }
         flushChanges()

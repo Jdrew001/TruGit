@@ -386,7 +386,7 @@ struct RepositoryWorkspace: View {
             HistoryView(snapshot: snapshot, pins: pinnedBranches, togglePin: toggleBranchPin,
                         selectedReference: selectedReference, pendingCommitBatch: tab.pendingCommitBatch, resumeBatchReview: resumeBatchReview, selection: $tab.historySelection,
                         jump: $tab.commitJump, worktreeFileCommit: tab.worktreeFileCommit, onSelectReference: selectReference, onCheckout: checkout, onTrack: { nameBranch(.track($0)) }, onPush: requestPush, onDrop: proposeDrop, openBatch: { commitBatch = $0 }, openActions: { source, preferred in showActions(source, preferred: preferred) }, createTag: { tagTarget = $0 }, canAct: canMoveBranches, referenceMenu: referenceActions, deletionChoices: deletionChoices, requestDelete: { deleting = $0 },
-                        showsDiff: tab.diff != nil, center: { if let diff = tab.diff { diffView(diff) } },
+                        stashMenuItems: stashMenuItems, showsDiff: tab.diff != nil, center: { if let diff = tab.diff { diffView(diff) } },
                         worktree: {
                             WorktreePanel(repository: snapshot.repository, branchColor: snapshot.colors.currentBranchColor(using: theme),
                                           draft: $tab.commitDraft, branch: current, remotes: snapshot.remotes,
@@ -529,15 +529,27 @@ struct RepositoryWorkspace: View {
         .background(theme.workspace.sidebar)
     }
 
-    @ViewBuilder
     private func stashActions(_ stash: GitStash) -> some View {
-        Button("Apply Stash", systemImage: "tray.and.arrow.down") { performBranchAction(.stashEntry(.apply, stash)) }
-            .disabled(!canMoveBranches || hasConflicts)
-        Button("Pop Stash", systemImage: "tray.and.arrow.up") { performBranchAction(.stashEntry(.pop, stash)) }
-            .disabled(!canMoveBranches || hasConflicts)
-        Divider()
-        Button("Delete Stash…", systemImage: "trash", role: .destructive) { stashToDelete = stash }
-            .disabled(!canChangeBranch)
+        ForEach(stashMenuItems(stash), id: \.title) { item in
+            if item.isDestructive { Divider() }
+            Button(item.title, systemImage: item.systemImage, role: item.isDestructive ? .destructive : nil, action: item.perform)
+                .disabled(!item.isEnabled)
+        }
+    }
+
+    private func stashMenuItems(_ stash: GitStash) -> [StashMenuItem] {
+        let canApply = canMoveBranches && !hasConflicts
+        return [
+            StashMenuItem(title: "Apply Stash", systemImage: "tray.and.arrow.down", isEnabled: canApply) {
+                performBranchAction(.stashEntry(.apply, stash))
+            },
+            StashMenuItem(title: "Pop Stash", systemImage: "tray.and.arrow.up", isEnabled: canApply) {
+                performBranchAction(.stashEntry(.pop, stash))
+            },
+            StashMenuItem(title: "Delete Stash…", systemImage: "trash", isEnabled: canChangeBranch, isDestructive: true) {
+                stashToDelete = stash
+            },
+        ]
     }
 
     @ViewBuilder
@@ -1105,6 +1117,7 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
     let referenceMenu: (RepositoryReference) -> ReferenceMenu
     let deletionChoices: (RepositoryReference) -> [BranchDeletion]
     let requestDelete: (BranchDeletion) -> Void
+    let stashMenuItems: (GitStash) -> [StashMenuItem]
     let showsDiff: Bool
     @ViewBuilder let center: () -> Center
     @ViewBuilder let worktree: () -> Worktree
@@ -1265,7 +1278,7 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
     private func commitList(_ graph: CommitGraph) -> some View {
         GeometryReader { geo in
             let viewportWidth = geo.size.width
-            let columns = HistoryColumns(width: viewportWidth, lanes: graph.laneCount,
+            let columns = HistoryColumns(width: viewportWidth, lanes: graph.laneCount, stashLanes: graph.stashLaneCount,
                                          preferred: preferredHistoryWidths, zoom: zoom)
             VStack(spacing: 0) {
                 if snapshot.references.contains(where: { $0.kind != .tag }) {
@@ -1313,7 +1326,7 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
                     historyScrolled: { historyOffset = $0 }, snapshot: snapshot, selection: $selection, jump: scrollRequest,
                     deletionChoices: deletionChoices, requestDelete: requestDelete, checkout: onCheckout,
                     pinnedIDs: Set(pins.map(\.id)), togglePin: togglePin,
-                    openActions: openActions, openBatch: openBatch, createTag: createTag, canAct: canAct,
+                    openActions: openActions, openBatch: openBatch, createTag: createTag, stashMenuItems: stashMenuItems, canAct: canAct,
                     onDrop: onDrop, expandedBadges: expandedBadges) { references, colorIndex in
             BranchBadges(groups: references, snapshot: snapshot, tint: Color(nsColor: BranchColors.graph(colorIndex, using: theme)),
                          badge: referenceBadge, actions: referenceMenu)
@@ -1903,37 +1916,30 @@ private struct StashInspector: View {
         let part: StashPart
         let files: [CommitFile]
         var id: StashPart.Kind { part.kind }
+
+        func filtered(by query: String) -> Self {
+            guard !query.isEmpty else { return self }
+            return Self(part: part, files: files.filter {
+                $0.path.localizedStandardContains(query) || ($0.originalPath?.localizedStandardContains(query) ?? false)
+            })
+        }
     }
+    private static let pageSize = 150
     @State private var sections: [Section]?
+    @State private var filter = ""
+    @State private var pages: [StashPart.Kind: Int] = [:]
     @State private var error: String?
 
     var body: some View {
         WorkspaceScrollView {
-            VStack(alignment: .leading, spacing: zoom(10)) {
+            LazyVStack(alignment: .leading, spacing: zoom(10)) {
                 Label(stash.displayName, systemImage: "tray.full").font(zoom.font(.headline))
                     .textSelection(.enabled)
                 Text(stash.selector + " · " + String(stash.id.prefix(10)))
                     .font(zoom.font(.caption).monospaced()).foregroundStyle(.secondary)
                 Divider()
                 if let sections {
-                    if sections.isEmpty { Text("This stash contains no file changes.").foregroundStyle(.secondary) }
-                    ForEach(sections) { section in
-                        Text("\(section.part.kind.rawValue) files (\(section.files.count))").font(zoom.font(.caption).weight(.semibold))
-                        ForEach(section.files) { file in
-                            let path = formatPath(file.path, original: file.originalPath)
-                            Button { open(.stash(section.part), file) } label: {
-                                HStack(spacing: zoom(5)) {
-                                    Image(systemName: file.status.icon).foregroundStyle(statusColor(file.status, using: theme))
-                                    Text(path).lineLimit(1).truncationMode(.middle)
-                                    Spacer(minLength: zoom(2))
-                                }.frame(minHeight: zoom(22)).contentShape(Rectangle())
-                            }.buttonStyle(.plain).font(zoom.font(.caption)).help(path)
-                            .contextMenu {
-                                Button("Open Diff") { open(.stash(section.part), file) }
-                                FileLocationMenu(root: root, path: file.path)
-                            }
-                        }
-                    }
+                    files(in: sections)
                 } else if let error { GitErrorDetails(title: "Couldn’t read stash", message: error) }
                 else { ProgressView().controlSize(.small) }
             }.padding(zoom(12)).frame(maxWidth: .infinity, alignment: .leading)
@@ -1942,12 +1948,58 @@ private struct StashInspector: View {
             do {
                 var result: [Section] = []
                 for part in stash.parts {
-                    let files = try await GitHistory.files(in: root, comparing: part.trees)
+                    let files = try await GitHistory.files(in: root, comparing: part.trees, maximumOutputBytes: 16 * 1024 * 1024)
                     try Task.checkCancellation()
                     if !files.isEmpty { result.append(Section(part: part, files: files)) }
                 }
                 sections = result
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+        }
+    }
+
+    @ViewBuilder
+    private func files(in sections: [Section]) -> some View {
+        if sections.contains(where: { $0.files.count > Self.pageSize }) {
+            TextField("Filter stash files", text: $filter)
+                .font(zoom.font(.caption))
+                .onChange(of: filter) { pages.removeAll() }
+        }
+        let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = sections.map { $0.filtered(by: query) }.filter { !$0.files.isEmpty }
+        if matches.isEmpty {
+            Text(sections.isEmpty ? "This stash contains no file changes." : "No stash files match your filter.")
+                .foregroundStyle(.secondary)
+        }
+        ForEach(matches) { section in
+            let page = min(pages[section.id, default: 0], (section.files.count - 1) / Self.pageSize)
+            let start = page * Self.pageSize
+            let end = min(start + Self.pageSize, section.files.count)
+            Text("\(section.part.kind.rawValue) files (\(section.files.count))").font(zoom.font(.caption).weight(.semibold))
+            if section.files.count > Self.pageSize {
+                HStack {
+                    Button("Previous", systemImage: "chevron.left") { pages[section.id] = page - 1 }.disabled(page == 0)
+                    Text("\(start + 1)–\(end) of \(section.files.count)").monospacedDigit()
+                    Button("Next", systemImage: "chevron.right") { pages[section.id] = page + 1 }.disabled(end == section.files.count)
+                }.font(zoom.font(.caption))
+            }
+            ForEach(section.files[start..<end]) { file in
+                fileRow(file, part: section.part)
+            }
+        }
+    }
+
+    private func fileRow(_ file: CommitFile, part: StashPart) -> some View {
+        let path = formatPath(file.path, original: file.originalPath)
+        return Button { open(.stash(part), file) } label: {
+            HStack(spacing: zoom(5)) {
+                Image(systemName: file.status.icon).foregroundStyle(statusColor(file.status, using: theme))
+                Text(path).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: zoom(2))
+            }.frame(minHeight: zoom(22)).contentShape(Rectangle())
+        }.buttonStyle(.plain).font(zoom.font(.caption)).help(path)
+        .contextMenu {
+            Button("Open Diff") { open(.stash(part), file) }
+            FileLocationMenu(root: root, path: file.path)
         }
     }
 }

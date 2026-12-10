@@ -84,7 +84,7 @@ struct GitRepository: Equatable, Sendable {
 
     static func git(_ arguments: [String], in folder: URL,
                     accepting exitCodes: Set<Int32> = [0], environment: [String: String] = [:],
-                    standardInput: FileHandle = .nullDevice) async throws -> Data {
+                    standardInput: FileHandle = .nullDevice, maximumOutputBytes: Int? = nil) async throws -> Data {
         let process = Process()
         let output = Pipe()
         let errors = Pipe()
@@ -110,11 +110,11 @@ struct GitRepository: Equatable, Sendable {
             exitStatus.finish()
             throw error
         }
-        async let standardOutput = readPipe(output.fileHandleForReading)
+        async let standardOutput = readPipe(output.fileHandleForReading, maximumBytes: maximumOutputBytes)
         async let standardError = readPipe(errors.fileHandleForReading)
         var statuses = exitStatuses.makeAsyncIterator()
         guard let status = await statuses.next() else { throw CancellationError() }
-        let (data, errorData) = await (standardOutput, standardError)
+        let (data, errorData) = try await (standardOutput, standardError)
 
         guard exitCodes.contains(status) else {
             // Some commands (including merge and commit) explain failures on stdout.
@@ -129,12 +129,24 @@ struct GitRepository: Equatable, Sendable {
         return data
     }
 
-    private static func readPipe(_ handle: FileHandle) async -> Data {
-        await withCheckedContinuation { continuation in
+    private static func readPipe(_ handle: FileHandle, maximumBytes: Int? = nil) async throws -> Data {
+        try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: handle.readDataToEndOfFile())
+                continuation.resume(with: Result { try readOutput(handle, maximumBytes: maximumBytes) })
             }
         }
+    }
+
+    private static func readOutput(_ handle: FileHandle, maximumBytes: Int?) throws -> Data {
+        guard let maximumBytes else { return try handle.readToEnd() ?? Data() }
+        // Closing the pipe at the limit stops Git from writing more preview data.
+        defer { try? handle.close() }
+        var output = Data()
+        while let chunk = try handle.read(upToCount: min(64 * 1024, maximumBytes - output.count + 1)), !chunk.isEmpty {
+            guard chunk.count <= maximumBytes - output.count else { throw RepositoryReadError.outputLimitExceeded }
+            output.append(chunk)
+        }
+        return output
     }
 
     private static func parseStatus(_ output: Data, root: URL, integration: GitIntegration?) throws -> Self {
@@ -240,11 +252,14 @@ struct FileChange: Identifiable, Equatable, Sendable {
 }
 
 enum RepositoryReadError: LocalizedError {
+    case outputLimitExceeded
     case commandFailed(String)
     case invalidOutput
 
     var errorDescription: String? {
         switch self {
+        case .outputLimitExceeded:
+            "Git returned more data than TruGit can preview."
         case .commandFailed(let message):
             message.isEmpty ? "Git could not read the selected folder." : message
         case .invalidOutput:

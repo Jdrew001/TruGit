@@ -20,6 +20,9 @@ struct DiffView: View {
             if let diff, !diff.rows.isEmpty {
                 DiffColumns(diff: diff, labels: request.source.labels,
                             syntax: CodeHighlighting(path: request.path))
+            } else if diff?.isTooLarge == true {
+                ContentUnavailableView("Diff Preview Too Large", systemImage: "doc",
+                                       description: Text("This file has too much changed text to preview in TruGit."))
             } else if let diff {
                 ContentUnavailableView(diff.isBinary ? "Binary File Changed" : "No Text Changes",
                                        systemImage: "doc")

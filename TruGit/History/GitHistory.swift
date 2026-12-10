@@ -279,9 +279,9 @@ enum GitHistory {
         try await files(in: root, comparing: TreeComparison(base: commit.parents.first, tip: commit.id))
     }
 
-    static func files(in root: URL, comparing trees: TreeComparison) async throws -> [CommitFile] {
+    static func files(in root: URL, comparing trees: TreeComparison, maximumOutputBytes: Int? = nil) async throws -> [CommitFile] {
         let options = ["--name-status", "-z", "-M", "--no-ext-diff", "--no-textconv"]
-        let output = try await GitRepository.git(trees.arguments(options: options), in: root)
+        let output = try await GitRepository.git(trees.arguments(options: options), in: root, maximumOutputBytes: maximumOutputBytes)
         var fields = output.split(separator: 0).makeIterator()
         var files: [CommitFile] = []
 

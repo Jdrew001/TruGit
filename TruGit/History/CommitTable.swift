@@ -5,8 +5,14 @@ private enum HistoryGraphStroke {
     static let laneInset: CGFloat = 14
     static let trailingLaneInset: CGFloat = 18
     static let laneSpacing: CGFloat = 25
+    static let stashLaneSpacing: CGFloat = 16
+    static let stashRowHeight: CGFloat = 22
     static let width: CGFloat = 2
     static let dash: [CGFloat] = [2, 3]
+
+    static func lanePosition(_ lane: Int, stashLanes: Int) -> CGFloat {
+        laneInset + CGFloat(min(lane, stashLanes)) * stashLaneSpacing + CGFloat(max(0, lane - stashLanes)) * laneSpacing
+    }
 
     static func visibleMarkerX(_ laneX: CGFloat, in graph: CGRect, zoom: AppZoom = .percent100) -> CGFloat {
         min(graph.maxX - zoom(trailingLaneInset), max(graph.minX + zoom(laneInset), laneX))
@@ -37,11 +43,12 @@ private enum HistoryGraphStroke {
 
 private struct HistoryGraphGeometry {
     let bounds: CGRect
-    let zoom: AppZoom
+    let columns: HistoryColumns
     let offset: CGFloat
+    private var zoom: AppZoom { columns.zoom }
 
     func x(for lane: Int) -> CGFloat {
-        bounds.minX + zoom(HistoryGraphStroke.laneInset + CGFloat(lane) * HistoryGraphStroke.laneSpacing) - offset
+        bounds.minX + columns.lanePosition(lane) - offset
     }
 
     func draw(_ segment: CommitGraph.Segment, colorIndex: Int? = nil, joining: Bool = false,
@@ -95,13 +102,16 @@ enum HistoryColumn: CaseIterable {
 struct HistoryColumns: Equatable {
     private let widths: [HistoryColumn: CGFloat]
     private let lanesWidth: CGFloat
+    private let stashLanes: Int
     let totalWidth: CGFloat
     let zoom: AppZoom
 
-    init(width viewportWidth: CGFloat, lanes: Int, preferred: [HistoryColumn: CGFloat] = [:], zoom: AppZoom = .percent100) {
+    init(width viewportWidth: CGFloat, lanes: Int, stashLanes: Int = 0,
+         preferred: [HistoryColumn: CGFloat] = [:], zoom: AppZoom = .percent100) {
         let width = viewportWidth / zoom.scale
-        let lanesWidth = HistoryGraphStroke.laneInset + HistoryGraphStroke.trailingLaneInset
-            + CGFloat(max(0, lanes - 1)) * HistoryGraphStroke.laneSpacing
+        self.stashLanes = stashLanes
+        let lanesWidth = HistoryGraphStroke.lanePosition(max(0, lanes - 1), stashLanes: stashLanes)
+            + HistoryGraphStroke.trailingLaneInset
         self.lanesWidth = zoom(lanesWidth)
         self.zoom = zoom
         let refs = min(216, max(72, width * 0.24))
@@ -127,6 +137,8 @@ struct HistoryColumns: Equatable {
     var author: CGFloat { self[.author] }
     var date: CGFloat { self[.date] }
     var graphScrollLimit: CGFloat { max(0, lanesWidth - graph) }
+
+    func lanePosition(_ lane: Int) -> CGFloat { zoom(HistoryGraphStroke.lanePosition(lane, stashLanes: stashLanes)) }
 
     func clampGraphOffset(_ offset: CGFloat) -> CGFloat { min(graphScrollLimit, max(0, offset)) }
 }
@@ -234,6 +246,14 @@ private struct HistoryGraphScroller: NSViewRepresentable {
     }
 }
 
+struct StashMenuItem {
+    let title: String
+    let systemImage: String
+    let isEnabled: Bool
+    var isDestructive = false
+    let perform: () -> Void
+}
+
 struct CommitTable<Badges: View>: NSViewRepresentable {
     @Environment(\.appTheme) private var theme
     private var zoom: AppZoom { columns.zoom }
@@ -255,6 +275,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
     let openActions: (RevisionPoint, RevisionOperation?) -> Void
     let openBatch: (CommitBatch) -> Void
     let createTag: (RevisionPoint) -> Void
+    let stashMenuItems: (GitStash) -> [StashMenuItem]
     let canAct: Bool
     let onDrop: (BranchDrag, RevisionPoint) -> Bool
     let expandedBadges: ([GraphReferenceBadge]) -> AnyView
@@ -264,7 +285,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let table = HistoryTableView()
-        table.branchMenu = { [weak coordinator = context.coordinator] index, ref in coordinator?.branchMenu(at: index, clicked: ref) }
+        table.contextMenuForRow = { [weak coordinator = context.coordinator] index, ref in coordinator?.contextMenu(at: index, clicked: ref) }
         table.hoverReferences = { [weak coordinator = context.coordinator] row in
             guard let coordinator, let point = coordinator.point(at: row), let badges = coordinator.badgesByCommit[point.oid] else { return nil }
             return (point.oid, badges, { coordinator.parent.expandedBadges(badges) })
@@ -375,6 +396,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             }
         }
         if zoomChanged {
+            table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<table.numberOfRows))
             let factor = zoom.scale / previousZoom.scale
             scroll.contentView.scroll(to: CGPoint(x: scrollOrigin.x * factor, y: scrollOrigin.y * factor))
             scroll.reflectScrolledClipView(scroll.contentView)
@@ -480,6 +502,11 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         }
 
         func numberOfRows(in tableView: NSTableView) -> Int { parent.graph.rows.count + commitOffset }
+
+        func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+            if (workingTreeOffset..<commitOffset).contains(row) { return parent.zoom(HistoryGraphStroke.stashRowHeight) }
+            return tableView.rowHeight
+        }
 
         func tableView(_ table: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             if parent.graph.hasWorkingTree && row == 0 {
@@ -594,7 +621,32 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             return parent.onDrop(drop.drag, drop.target)
         }
 
-        func branchMenu(at row: Int, clicked: RepositoryReference?) -> NSMenu? {
+        func contextMenu(at row: Int, clicked: RepositoryReference?) -> NSMenu? {
+            if let stash = stashRow(at: row)?.stash { return stashMenu(for: stash) }
+            return branchMenu(at: row, clicked: clicked)
+        }
+
+        private func stashMenu(for stash: GitStash) -> NSMenu {
+            let menu = NSMenu()
+            menu.autoenablesItems = false
+            for action in parent.stashMenuItems(stash) {
+                if action.isDestructive { menu.addItem(.separator()) }
+                let item = NSMenuItem(title: action.title, action: #selector(performStashAction(_:)), keyEquivalent: "")
+                item.image = NSImage(systemSymbolName: action.systemImage, accessibilityDescription: nil)
+                item.target = self
+                item.representedObject = action
+                item.isEnabled = action.isEnabled
+                menu.addItem(item)
+            }
+            return menu
+        }
+
+        @objc private func performStashAction(_ sender: NSMenuItem) {
+            guard let action = sender.representedObject as? StashMenuItem, action.isEnabled else { return }
+            action.perform()
+        }
+
+        private func branchMenu(at row: Int, clicked: RepositoryReference?) -> NSMenu? {
             guard let revision = clicked.map(RevisionPoint.init) ?? point(at: row) else { return nil }
             let point = RevisionPoint(commit: revision.oid)
             let branches = clicked.map { [$0] } ?? refs[point.oid] ?? []
@@ -895,11 +947,11 @@ final class HistoryTableView: NSTableView {
         }
     }
 
-    var branchMenu: ((Int, RepositoryReference?) -> NSMenu?)?
+    var contextMenuForRow: ((Int, RepositoryReference?) -> NSMenu?)?
 
     override func menu(for event: NSEvent) -> NSMenu? {
         let index = row(at: convert(event.locationInWindow, from: nil))
-        return branchMenu?(index, BranchMouseView.reference(at: event)) ?? super.menu(for: event)
+        return contextMenuForRow?(index, BranchMouseView.reference(at: event)) ?? super.menu(for: event)
     }
 }
 
@@ -1019,7 +1071,7 @@ private final class CommitCell: NSTableCellView {
     }
 
     private var graphGeometry: HistoryGraphGeometry {
-        HistoryGraphGeometry(bounds: graphBounds, zoom: zoom, offset: graphOffset)
+        HistoryGraphGeometry(bounds: graphBounds, columns: columns, offset: graphOffset)
     }
 
     func hoverAnchor(at location: NSPoint) -> NSRect? {
@@ -1224,7 +1276,7 @@ private struct WorkingTreeRow: View {
             Color.clear.frame(width: c.refs)
             Canvas { context, size in
                 let graphBounds = CGRect(origin: .zero, size: size)
-                let laneX = HistoryGraphGeometry(bounds: graphBounds, zoom: zoom, offset: graphOffset).x(for: lane)
+                let laneX = HistoryGraphGeometry(bounds: graphBounds, columns: columns, offset: graphOffset).x(for: lane)
                 let center = CGPoint(x: HistoryGraphStroke.visibleMarkerX(laneX, in: graphBounds, zoom: zoom), y: size.height / 2)
                 let stroke = StrokeStyle(lineWidth: zoom(HistoryGraphStroke.width), lineCap: .round,
                                          dash: HistoryGraphStroke.dash.map { zoom($0) })
@@ -1284,7 +1336,7 @@ private struct StashHistoryRow: View {
             Color.clear.frame(width: columns.refs)
             Canvas { context, size in
                 let bounds = CGRect(origin: .zero, size: size)
-                let geometry = HistoryGraphGeometry(bounds: bounds, zoom: zoom, offset: graphOffset)
+                let geometry = HistoryGraphGeometry(bounds: bounds, columns: columns, offset: graphOffset)
                 context.withCGContext { cg in
                     for segment in segments { geometry.draw(segment, theme: theme, in: cg) }
                     if let workingTreeLane {
@@ -1312,7 +1364,7 @@ private struct StashHistoryRow: View {
     private func drawMarker(in context: GraphicsContext, geometry: HistoryGraphGeometry) {
         let x = HistoryGraphStroke.visibleMarkerX(geometry.x(for: row.lane), in: geometry.bounds, zoom: zoom)
         let center = CGPoint(x: x, y: geometry.bounds.midY)
-        let box = CGRect(x: center.x - zoom(8), y: center.y - zoom(8), width: zoom(16), height: zoom(16))
+        let box = CGRect(x: center.x - zoom(7), y: center.y - zoom(7), width: zoom(14), height: zoom(14))
         let marker = Path(roundedRect: box, cornerRadius: zoom(3))
         let color = theme.pull.blue
         let stroke = StrokeStyle(lineWidth: zoom(1.5), lineCap: .round, dash: HistoryGraphStroke.dash.map { zoom($0) })
