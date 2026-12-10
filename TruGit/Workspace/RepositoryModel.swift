@@ -25,10 +25,11 @@ struct RepositorySnapshot: Identifiable, Sendable {
 
     func graphBadges(in graph: CommitGraph) -> [GraphReferenceBadge] {
         let ghosts = upstreamGhosts.filter { graph.indexByID[$0.reference.commitID] != nil }
-        guard !ghosts.isEmpty else { return referenceBadges }
+        guard !ghosts.isEmpty else { return GraphReferenceBadge.combiningReleasePairs(referenceBadges) }
         let representedRemotes = Set(ghosts.filter { $0.reference.kind == .remote }.map(\.reference.id))
         let otherReferences = references.filter { !representedRemotes.contains($0.id) }
-        return ghosts + GraphReferenceBadge.grouped(otherReferences, currentBranch: repository.branch, remoteNames: remotes)
+        let badges = GraphReferenceBadge.grouped(otherReferences, currentBranch: repository.branch, remoteNames: remotes)
+        return ghosts + GraphReferenceBadge.combiningReleasePairs(badges)
     }
 
     func incomingUpstream(for branch: RepositoryReference) -> RepositoryReference? {
@@ -556,10 +557,14 @@ final class RepositoryModel {
     func performBranchAction(_ action: GitBranchAction, in tab: RepositoryTab, retrying failureID: UUID? = nil, retryRoot: URL? = nil) {
         guard !isLoading else { return }
         isLoading = true
+        if case .worktree(.commit(let draft, _, let destination)) = action {
+            tab.commitActivity = .commit(amending: draft.amendment != nil, andPush: destination != nil)
+        }
         success = nil
         retryingFailureID = failureID
         Task {
             defer {
+                tab.commitActivity = nil
                 retryingFailureID = nil
                 isLoading = false
             }

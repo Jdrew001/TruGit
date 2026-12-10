@@ -210,6 +210,58 @@ final class PushTests: TruGitUITestCase {
         XCTAssertEqual(try repository.git("--git-dir", remote.path, "show", "main:new.txt"), "publish")
     }
 
+    func testTabToCommitAndPushShowsProgressUntilPushCompletes() throws {
+        let remote = try trackedRemote()
+        let before = try repository.git("rev-parse", "HEAD")
+        let release = remote.appendingPathComponent("allow-push")
+        let delay = """
+        for attempt in $(seq 1 150); do
+            if test -f "$1/allow-push"; then exec /usr/bin/git receive-pack "$1"; fi
+            /bin/sleep 0.1
+        done
+        exit 1
+        """
+        try repository.git("config", "remote.origin.receivepack", "/bin/sh -c '\(delay)' receive-pack")
+        defer { try? Data().write(to: release) }
+        try repository.write("keyboard.txt", "published by keyboard")
+        try repository.git("add", "keyboard.txt")
+
+        app.launchArguments += ["-commitButtonAction", "commitAndPush"]
+        launch()
+        let summary = app.textFields["Commit summary"]
+        let description = app.descendants(matching: .any).matching(identifier: "commit-description").firstMatch
+        let primary = app.buttons["commit-primary-action"]
+        enter("Keyboard submission", in: summary)
+        app.typeKey(.tab, modifierFlags: [])
+        app.typeText("Description entered by keyboard")
+        XCTAssertEqual(description.value as? String, "Description entered by keyboard")
+        app.typeKey(.tab, modifierFlags: [])
+        app.typeKey(.tab, modifierFlags: .shift)
+        app.typeKey("a", modifierFlags: .command)
+        app.typeText("Description edited after Shift-Tab")
+        XCTAssertEqual(description.value as? String, "Description edited after Shift-Tab")
+        app.typeKey(.tab, modifierFlags: [])
+        let focus = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        focus.name = "Commit and Push with keyboard focus"
+        focus.lifetime = .keepAlways
+        add(focus)
+        app.typeKey(.return, modifierFlags: [])
+
+        expectGit("Keyboard submission", ["log", "-1", "--format=%s"])
+        XCTAssertEqual(primary.label, "Committing and pushing…")
+        XCTAssertFalse(primary.isEnabled)
+        XCTAssertEqual(try repository.git("--git-dir", remote.path, "rev-parse", "main"), before)
+
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "Commit and Push while Git is running"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        try Data().write(to: release)
+        expectSuccess("Committed and pushed changes")
+        XCTAssertEqual(try repository.git("log", "-1", "--format=%b"), "Description edited after Shift-Tab")
+        XCTAssertEqual(try repository.git("--git-dir", remote.path, "rev-parse", "main"), try repository.git("rev-parse", "HEAD"))
+    }
+
     func testCombinedCommitRetryPushesTheSameCommit() throws {
         let remote = try trackedRemote()
         let offline = remote.deletingLastPathComponent().appendingPathComponent("offline.git")

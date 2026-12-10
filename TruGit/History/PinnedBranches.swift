@@ -15,11 +15,10 @@ struct PinnedBranchesBar: View {
 
     var body: some View {
         HStack(spacing: zoom(8)) {
-            pinLabel
-                .foregroundStyle(pins.isEmpty ? .secondary : theme.workspace.accent)
-                .font(zoom.font(.caption).weight(.semibold))
-                .fixedSize()
-            if !pins.isEmpty {
+            managePins
+            if pins.isEmpty {
+                Spacer(minLength: 0)
+            } else {
                 ScrollView(.horizontal) {
                     HStack(spacing: zoom(5)) {
                         ForEach(pins) { branch in chip(branch) }
@@ -28,36 +27,37 @@ struct PinnedBranchesBar: View {
                 .scrollIndicators(.hidden)
                 .defaultScrollAnchor(.leading)
                 .layoutPriority(1)
-            } else {
-                Spacer(minLength: 0)
-            }
-            Button {
-                choosingBranches.toggle()
-            } label: {
-                Image(systemName: "plus")
-                    .font(zoom.font(.caption).weight(.semibold))
-                    .frame(width: zoom(23), height: zoom(23))
-                    .background(theme.workspace.selection, in: RoundedRectangle(cornerRadius: zoom(5)))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Manage pinned branches")
-            .help("Pin local or remote branches")
-            .popover(isPresented: $choosingBranches, arrowEdge: .bottom) {
-                BranchPinPicker(snapshot: snapshot, pinnedIDs: Set(pins.map(\.id)), toggle: toggle)
             }
         }
         .padding(.horizontal, zoom(9))
-        .frame(height: zoom(35))
+        .frame(height: zoom(31))
         .background(theme.workspace.panel)
         .overlay(alignment: .bottom) { theme.workspace.divider.frame(height: 1) }
     }
 
-    @ViewBuilder
-    private var pinLabel: some View {
-        if compact && !pins.isEmpty {
-            Label("Pinned Branches", systemImage: "pin.fill").labelStyle(.iconOnly)
-        } else {
-            Label("Pinned Branches", systemImage: pins.isEmpty ? "pin" : "pin.fill")
+    private var managePins: some View {
+        Button { choosingBranches.toggle() } label: {
+            HStack(spacing: zoom(5)) {
+                Image(systemName: pins.isEmpty ? "pin" : "pin.fill")
+                if pins.isEmpty || !compact {
+                    Text(pins.isEmpty ? "Pin branches" : "Pinned")
+                }
+                if !pins.isEmpty {
+                    Image(systemName: "chevron.down").font(.system(size: zoom(8), weight: .semibold))
+                }
+            }
+            .font(zoom.font(.caption).weight(.medium))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, zoom(5))
+            .frame(height: zoom(23))
+            .fixedSize()
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Manage pinned branches")
+        .help("Pin local or remote branches")
+        .popover(isPresented: $choosingBranches, arrowEdge: .bottom) {
+            BranchPinPicker(snapshot: snapshot, pinnedIDs: Set(pins.map(\.id)), toggle: toggle)
         }
     }
 
@@ -76,10 +76,10 @@ struct PinnedBranchesBar: View {
             .frame(maxWidth: zoom(155))
             .padding(.horizontal, zoom(7))
             .frame(height: zoom(23))
-            .background(tint.opacity(selected || hoveredPin == branch.id ? 0.22 : 0.11),
+            .background(tint.opacity(selected ? 0.21 : hoveredPin == branch.id ? 0.11 : 0.05),
                         in: RoundedRectangle(cornerRadius: zoom(5)))
             .overlay {
-                RoundedRectangle(cornerRadius: zoom(5)).strokeBorder(tint.opacity(selected ? 0.65 : 0.24))
+                RoundedRectangle(cornerRadius: zoom(5)).strokeBorder(tint.opacity(selected ? 0.55 : 0.11))
                     .allowsHitTesting(false)
             }
             .contentShape(Rectangle())

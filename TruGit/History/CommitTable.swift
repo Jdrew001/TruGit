@@ -50,13 +50,16 @@ private struct HistoryGraphGeometry {
     }
 
     func draw(_ segment: CommitGraph.Segment, colorIndex: Int? = nil, joining: Bool = false,
-              theme: AppTheme, in cg: CGContext) {
+              emphasized: Bool, theme: AppTheme, in cg: CGContext) {
         let start = CGPoint(x: x(for: segment.fromLane), y: bounds.height * segment.fromHeight)
         let end = CGPoint(x: x(for: segment.toLane), y: bounds.height * segment.toHeight)
         let color: NSColor
         switch segment.style {
-        case .commit: color = BranchColors.graph(colorIndex ?? segment.color, using: theme).withAlphaComponent(0.94)
-        case .workingTree: color = theme.branches.workingTree
+        case .commit:
+            color = BranchColors.graph(colorIndex ?? segment.color, using: theme)
+                .withAlphaComponent(emphasized ? 1 : 0.58)
+        case .workingTree:
+            color = theme.branches.workingTree.withAlphaComponent(emphasized ? 1 : 0.76)
         }
         let dashed = segment.style != .commit
         cg.setLineWidth(zoom(HistoryGraphStroke.width))
@@ -127,6 +130,7 @@ struct HistoryColumns: Equatable {
 
     subscript(_ column: HistoryColumn) -> CGFloat { widths[column] ?? zoom(column.limits.lowerBound) }
     var refs: CGFloat { self[.refs] }
+    var referenceLabelWidth: CGFloat { max(0, refs - zoom(10)) }
     var graph: CGFloat { self[.graph] }
     var message: CGFloat { self[.message] }
     var author: CGFloat { self[.author] }
@@ -276,16 +280,15 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
     let canAct: Bool
     let onDrop: (BranchDrag, RevisionPoint) -> Bool
     let expandedBadges: ([GraphReferenceBadge]) -> AnyView
-    @ViewBuilder let badges: ([GraphReferenceBadge], Int) -> Badges
+    @ViewBuilder let badges: ([GraphReferenceBadge], Int, GraphReferencePromotion) -> Badges
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
         let table = HistoryTableView()
         table.contextMenuForRow = { [weak coordinator = context.coordinator] index, ref in coordinator?.contextMenu(at: index, clicked: ref) }
-        table.hoverReferences = { [weak coordinator = context.coordinator] row in
-            guard let coordinator, let point = coordinator.point(at: row), let badges = coordinator.badgesByCommit[point.oid] else { return nil }
-            return (point.oid, badges, { coordinator.parent.expandedBadges(badges) })
+        table.hoverReferences = { [weak coordinator = context.coordinator] row, dragging in
+            coordinator?.referencePreview(at: row, dragging: dragging)
         }
         table.root = snapshot.repository.root
         table.setDraggingSourceOperationMask(.copy, forLocal: true)
@@ -371,6 +374,9 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                     coordinator.badgesByCommit[anchor.commitID, default: []].append(badge)
                 }
             }
+            coordinator.promotedReferences = coordinator.promotedReferences.filter { commit, promotion in
+                coordinator.badgesByCommit[commit]?.contains { $0.id == promotion.badgeID } == true
+            }
             table.reloadData()
         } else if actionsChanged || themeChanged || avatarsChanged || zoomChanged || focusedReferenceChanged {
             // Hosted badges capture their colors and actions when their row is configured.
@@ -399,6 +405,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         let selectedRows = coordinator.indexes(for: selection)
         if selectedRows != table.selectedRowIndexes {
             table.selectRowIndexes(selectedRows, byExtendingSelection: false)
+            table.updateVisibleGraphSelection()
         }
         if let jump, coordinator.jump != jump, let index = graph.indexByID[jump.commitID] {
             coordinator.jump = jump
@@ -429,6 +436,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         fileprivate var counts = WorkingChangeCounts([])
         var refs: [String: [RepositoryReference]] = [:]
         var badgesByCommit: [String: [GraphReferenceBadge]] = [:]
+        var promotedReferences: [String: GraphReferencePromotion] = [:]
         var jump: CommitJump?
         var updating = false
         var selectedStashID: String?
@@ -488,6 +496,15 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
 
         func numberOfRows(in tableView: NSTableView) -> Int { parent.graph.rows.count + commitOffset }
 
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            let identifier = NSUserInterfaceItemIdentifier("historyRow")
+            let view = tableView.makeView(withIdentifier: identifier, owner: self) as? HistoryRowView ?? HistoryRowView()
+            view.identifier = identifier
+            view.selectionColor = NSColor(parent.theme.workspace.selection)
+            view.cornerRadius = parent.zoom(5)
+            return view
+        }
+
         func tableView(_ table: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             if parent.graph.hasWorkingTree && row == 0 {
                 let identifier = NSUserInterfaceItemIdentifier("workingTreeCell")
@@ -511,16 +528,34 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             let index = row - commitOffset
             let item = graph.rows[index]
             let badges = badgesByCommit[item.id] ?? []
+            cell.graphSelected = table.isRowSelected(row)
             cell.graphOffset = displayedGraphOffset
             cell.configure(item, columns: parent.columns,
                            head: item.id == parent.snapshot.repository.headID, theme: parent.theme,
                            preset: parent.avatarAppearance.preset(for: item.commit.avatarIdentity),
-                           badges: badges.isEmpty ? nil : AnyView(parent.badges(badges, item.color)
+                           badges: badges.isEmpty ? nil : AnyView(parent.badges(badges, item.color, referencePromotion(at: item.id))
                             .environment(\.appZoom, .constant(parent.zoom)).id(item.id)))
             cell.configureStashBadge(graph.stashesByBase[item.id] ?? [], selectedID: selectedStashID,
                                      open: { [weak self] badge in self?.openStashes(for: item.commit, from: badge) },
                                      menu: { [weak self] stashes in self?.stashBadgeMenu(for: stashes) })
             return cell
+        }
+
+        private func referencePromotion(at commit: String) -> GraphReferencePromotion {
+            if let promotion = promotedReferences[commit] { return promotion }
+            let promotion = GraphReferencePromotion()
+            promotedReferences[commit] = promotion
+            return promotion
+        }
+
+        func referencePreview(at row: Int, dragging: Bool) -> (String, [GraphReferenceBadge], () -> AnyView)? {
+            guard let point = point(at: row), let badges = badgesByCommit[point.oid] else { return nil }
+            let layout = GraphReferenceLayout(badges, available: parent.columns.referenceLabelWidth / parent.zoom.scale,
+                                              preferredID: promotedReferences[point.oid]?.badgeID,
+                                              isCheckedOut: parent.snapshot.isCheckedOut)
+            let shown = dragging ? badges : Array(layout.hidden)
+            guard !shown.isEmpty else { return nil }
+            return (point.oid, shown, { self.parent.expandedBadges(shown) })
         }
 
         func point(at row: Int) -> RevisionPoint? {
@@ -793,7 +828,8 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         }
 
         func tableViewSelectionDidChange(_ notification: Notification) {
-            guard !updating, let table = notification.object as? NSTableView else { return }
+            guard !updating, let table = notification.object as? HistoryTableView else { return }
+            table.updateVisibleGraphSelection()
             if parent.graph.hasWorkingTree && table.selectedRowIndexes == IndexSet(integer: 0) {
                 parent.selection = .workInProgress
             } else {
@@ -803,10 +839,27 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
     }
 }
 
+private final class HistoryRowView: NSTableRowView {
+    var selectionColor = NSColor.selectedContentBackgroundColor
+    var cornerRadius: CGFloat = 5
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        let selection = bounds.insetBy(dx: 0, dy: 1)
+        selectionColor.withAlphaComponent(isEmphasized ? 0.84 : 0.58).setFill()
+        NSBezierPath(roundedRect: selection, xRadius: cornerRadius, yRadius: cornerRadius).fill()
+    }
+}
+
 private final class HistoryCommitScrollView: NSScrollView {
     var scrollGraph: ((NSEvent) -> Bool)?
     var didScrollHorizontally: ((CGFloat) -> Void)?
     private var reportedOffset: CGFloat = 0
+
+    override func accessibilityChildren() -> [Any]? {
+        let children = super.accessibilityChildren()
+        guard let preview = (documentView as? HistoryTableView)?.referencePreview.accessibilityOverlay else { return children }
+        return (children ?? []) + [preview]
+    }
 
     override func reflectScrolledClipView(_ clipView: NSClipView) {
         super.reflectScrolledClipView(clipView)
@@ -832,12 +885,18 @@ final class HistoryTableView: NSTableView {
         self.theme = theme
         backgroundColor = NSColor(theme.workspace.history)
     }
+
+    func updateVisibleGraphSelection() {
+        enumerateAvailableRowViews { view, row in
+            (view.view(atColumn: 0) as? CommitCell)?.graphSelected = self.isRowSelected(row)
+        }
+    }
     private static let tables = NSHashTable<HistoryTableView>.weakObjects()
     var root: URL?
     var draggedCommits: BranchDrag?
 
     let referencePreview = GraphReferencePreview()
-    var hoverReferences: ((Int) -> (String, [GraphReferenceBadge], () -> AnyView)?)?
+    var hoverReferences: ((Int, Bool) -> (String, [GraphReferenceBadge], () -> AnyView)?)?
     private var departingCommit: String?
     private var mouseMonitor: Any?
     private var hoverArea: NSTrackingArea?
@@ -894,8 +953,8 @@ final class HistoryTableView: NSTableView {
         let location = convert(windowPoint, from: nil)
         let index = row(at: location)
         guard visibleRect.contains(location), index >= 0, let cell = view(atColumn: 0, row: index, makeIfNecessary: false) as? CommitCell,
-              let anchor = cell.hoverAnchor(at: cell.convert(location, from: self)),
-              let (commitID, badges, content) = hoverReferences?(index) else {
+              let anchor = cell.referenceAnchor(at: cell.convert(location, from: self), includeLabels: immediately),
+              let (commitID, badges, content) = hoverReferences?(index, immediately) else {
             departingCommit = nil
             referencePreview.dismiss()
             return
@@ -909,7 +968,7 @@ final class HistoryTableView: NSTableView {
             referencePreview.dismiss()
             return
         }
-        referencePreview.hover(badges, at: commitID, anchor: convert(anchor, from: cell), in: self,
+        referencePreview.hover(badges, at: immediately ? commitID : commitID + ":overflow", anchor: convert(anchor, from: cell), in: self,
                                theme: theme, zoom: zoom, immediately: immediately, content: content)
         referencePreview.updateHighlight(at: windowPoint, in: window)
     }
@@ -977,6 +1036,11 @@ private final class CommitCell: NSTableCellView {
     private var authorGlyph: NSImage?
     private var customAvatar: NSImage?
     private var theme = AppTheme.trugit
+    var graphSelected = false {
+        didSet {
+            if oldValue != graphSelected { needsDisplay = true }
+        }
+    }
     override var isFlipped: Bool { true }
 
     override init(frame: CGRect) {
@@ -1075,7 +1139,7 @@ private final class CommitCell: NSTableCellView {
         let textHeight = zoom(16)
         let y = (bounds.height - textHeight) / 2
         let messageX = c.refs + c.graph
-        host?.frame = CGRect(x: zoom(5), y: zoom(3), width: max(0, c.refs - zoom(10)), height: bounds.height - zoom(6))
+        host?.frame = CGRect(x: zoom(5), y: zoom(3), width: c.referenceLabelWidth, height: bounds.height - zoom(6))
         let reserved = stashBadge.map { $0.width(for: zoom) + zoom(6) } ?? 0
         let subjectWidth = max(0, c.message - zoom(10) - reserved)
         subject.frame = CGRect(x: messageX + zoom(5), y: y, width: subjectWidth, height: textHeight)
@@ -1101,11 +1165,16 @@ private final class CommitCell: NSTableCellView {
     }
 
     func hoverAnchor(at location: NSPoint) -> NSRect? {
+        referenceAnchor(at: location, includeLabels: true)
+    }
+
+    func referenceAnchor(at location: NSPoint, includeLabels: Bool) -> NSRect? {
         guard let host, let row else { return nil }
-        if host.frame.contains(location) { return host.frame }
+        if includeLabels && host.frame.contains(location) { return host.frame }
         let markerX = HistoryGraphStroke.visibleMarkerX(graphX(lane: row.column), in: graphBounds, zoom: zoom)
         let node = NSRect(x: markerX - zoom(11), y: bounds.midY - zoom(11), width: zoom(22), height: zoom(22))
-        return node.contains(location) ? host.frame : nil
+        guard node.contains(location) else { return nil }
+        return includeLabels ? host.frame : node
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -1128,19 +1197,19 @@ private final class CommitCell: NSTableCellView {
         cg.clip(to: CGRect(x: graphBounds.minX, y: 0, width: accent.maxX - graphBounds.minX, height: bounds.height))
         drawLanes(of: row, in: cg)
         drawNode(at: marker, tint: tint, isMerge: row.commit.parents.count > 1, pinned: pinned, in: cg)
-        cg.setFillColor(tint.cgColor)
+        cg.setFillColor(tint.withAlphaComponent(graphSelected ? 0.96 : 0.34).cgColor)
         cg.fill(accent)
     }
 
     private func drawRowTint(_ tint: NSColor, markerX: CGFloat, pinned: Bool, endingAt accent: CGRect, in cg: CGContext) {
         let start = max(graphBounds.minX, markerX - (pinned ? zoom(HistoryGraphStroke.laneInset) : 0))
-        cg.setFillColor(tint.withAlphaComponent(0.10).cgColor)
+        cg.setFillColor(tint.withAlphaComponent(graphSelected ? 0.15 : 0.038).cgColor)
         cg.fill(CGRect(x: start, y: accent.minY, width: accent.maxX - start, height: accent.height))
     }
 
     private func drawBranchLeader(_ tint: NSColor, to center: CGPoint, in cg: CGContext) {
         guard let host else { return }
-        cg.setFillColor(tint.withAlphaComponent(0.32).cgColor)
+        cg.setFillColor(tint.withAlphaComponent(graphSelected ? 0.60 : 0.22).cgColor)
         cg.fill(CGRect(x: host.frame.maxX, y: center.y - zoom(0.5), width: max(0, center.x - host.frame.maxX), height: zoom(1)))
     }
 
@@ -1152,17 +1221,18 @@ private final class CommitCell: NSTableCellView {
             let throughLanes = Set(row.segments.lazy.filter { $0.fromHeight == 0 && $0.toHeight == 1 }.map(\.fromLane))
             for turn in turns {
                 let joining = throughLanes.contains(turn.toLane)
-                drawSegment(turn, colorIndex: joining ? row.color : turn.color, joining: joining, in: cg)
+                drawSegment(turn, on: row.column, colorIndex: joining ? row.color : turn.color, joining: joining, in: cg)
             }
         }
         // Paint continuous lanes over crossings so they still read as uninterrupted tracks.
         for segment in row.segments where segment.fromLane == segment.toLane {
-            drawSegment(segment, colorIndex: segment.color, joining: false, in: cg)
+            drawSegment(segment, on: row.column, colorIndex: segment.color, joining: false, in: cg)
         }
     }
 
-    private func drawSegment(_ segment: CommitGraph.Segment, colorIndex: Int, joining: Bool, in cg: CGContext) {
-        graphGeometry.draw(segment, colorIndex: colorIndex, joining: joining, theme: theme, in: cg)
+    private func drawSegment(_ segment: CommitGraph.Segment, on lane: Int, colorIndex: Int, joining: Bool, in cg: CGContext) {
+        let emphasized = graphSelected && (segment.fromLane == lane || segment.toLane == lane)
+        graphGeometry.draw(segment, colorIndex: colorIndex, joining: joining, emphasized: emphasized, theme: theme, in: cg)
     }
 
     private func drawNode(at center: CGPoint, tint: NSColor, isMerge: Bool, pinned: Bool, in cg: CGContext) {
@@ -1171,15 +1241,16 @@ private final class CommitCell: NSTableCellView {
         let dot = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
         let surface = NSColor(theme.workspace.history).cgColor
         cg.saveGState()
-        if theme.neonGlowOpacity > 0 {
-            cg.setShadow(offset: .zero, blur: head ? 6 : 4, color: tint.withAlphaComponent(theme.neonGlowOpacity).cgColor)
+        if graphSelected || head {
+            let glow = theme.neonGlowOpacity * (graphSelected ? 1 : 0.45)
+            cg.setShadow(offset: .zero, blur: zoom(graphSelected ? 6 : 4), color: tint.withAlphaComponent(glow).cgColor)
         }
         cg.setLineDash(phase: 0, lengths: [])
-        if head {
-            let ring = dot.insetBy(dx: -zoom(2), dy: -zoom(2))
+        if head || graphSelected {
+            let ring = dot.insetBy(dx: -zoom(1.5), dy: -zoom(1.5))
             cg.setFillColor(surface)
             cg.fillEllipse(in: ring)
-            cg.setStrokeColor(tint.cgColor)
+            cg.setStrokeColor(tint.withAlphaComponent(graphSelected ? 1 : 0.75).cgColor)
             cg.setLineWidth(zoom(1))
             cg.strokeEllipse(in: ring)
         }

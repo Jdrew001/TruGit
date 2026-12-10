@@ -33,6 +33,8 @@ final class GraphReferencePreview {
     private var pendingCommit: String?
     private var pending: Task<Void, Never>?
 
+    var accessibilityOverlay: NSView? { overlay }
+
     func contains(_ point: NSPoint, in window: NSWindow?) -> Bool {
         guard let overlay, let window, overlay.window === window else { return false }
         return overlay.bounds.contains(overlay.convert(point, from: nil))
@@ -53,10 +55,6 @@ final class GraphReferencePreview {
         overlay = nil
         if hoverState.referenceID != nil { hoverState.referenceID = nil }
         scrolls = false
-    }
-
-    private static func nameWidth(_ name: String) -> CGFloat {
-        ceil((name as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: fontSize, weight: .medium)]).width)
     }
 
     func hover(_ badges: [GraphReferenceBadge], at id: String, anchor: NSRect, in table: NSTableView,
@@ -104,6 +102,8 @@ final class GraphReferencePreview {
          .background(theme.workspace.sidebar)
          .clipShape(shape)
          .overlay { shape.strokeBorder(theme.workspace.divider).allowsHitTesting(false) }
+         .accessibilityElement(children: .contain)
+         .accessibilityLabel("Commit references")
          .preferredColorScheme(.dark))
         view.sizingOptions = []
         view.identifier = .init("expandedGraphReferences")
@@ -126,10 +126,8 @@ final class GraphReferencePreview {
 
     private func preferredWidth(_ badges: [GraphReferenceBadge]) -> CGFloat {
         let width = badges.map { badge in
-            // Reserve room for the location icons and the local branch's Switch button.
-            let controls: CGFloat = badge.reference.kind == .local ? 90 : 36
-            let remote: CGFloat = badge.reference.kind == .local && !badge.remotes.isEmpty ? 19 : 0
-            return Self.nameWidth(badge.name) + controls + remote
+            let switchButton: CGFloat = badge.reference.kind == .local && !badge.isUpstreamGhost ? 64 : 0
+            return badge.width(checkedOut: false) + 14 + switchButton
         }.max() ?? 0
         return max(132, width)
     }

@@ -15,6 +15,12 @@ struct GraphBranchInspector: View {
 
     @State private var comparison: (range: String, status: String)?
 
+    private struct BranchAction {
+        let title: String
+        let shortTitle: String
+        let perform: () -> Void
+    }
+
     var body: some View {
         let local = snapshot.checkoutBranch(for: reference)
         let remote = reference.kind == .remote ? reference : snapshot.remoteBranch(for: reference)
@@ -25,17 +31,28 @@ struct GraphBranchInspector: View {
                     .font(zoom.font(.caption).weight(.medium)).foregroundStyle(.secondary)
                 Spacer()
                 if atCommit.count > 1 {
-                    Menu("At this commit (\(atCommit.count))") {
+                    Menu("\(atCommit.count) refs") {
                         ForEach(atCommit) { ref in
                             Button(ref.kind.label + " · " + ref.name) { select(ref) }
                         }
-                    }.fixedSize().font(zoom.font(.caption))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .tint(Color.secondary)
+                    .controlSize(.small)
+                    .fixedSize()
+                    .accessibilityLabel("References at this commit, \(atCommit.count)")
                 }
             }
-            Label { Text(verbatim: reference.name) } icon: { ReferenceLocationIcon(reference: reference, size: 15) }
-                .font(zoom.font(.headline))
-                .foregroundStyle(snapshot.colors.color(for: reference, using: theme))
-                .lineLimit(2).truncationMode(.middle).help(reference.name)
+            HStack(spacing: zoom(8)) {
+                Label { Text(verbatim: reference.name) } icon: { ReferenceLocationIcon(reference: reference, size: 13) }
+                    .font(zoom.font(.callout).weight(.semibold))
+                    .foregroundStyle(snapshot.colors.color(for: reference, using: theme))
+                    .lineLimit(2).truncationMode(.middle)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .help(reference.name)
+                actionControl(branchActions(local))
+            }
             if let local, snapshot.isCheckedOut(local) {
                 Label(reference.kind == .remote ? "Checked out locally as " + local.name : "Checked out in this worktree",
                       systemImage: "checkmark.circle.fill")
@@ -52,17 +69,6 @@ struct GraphBranchInspector: View {
                 Label(owner.isPrunable ? "Unavailable worktree: " + owner.id.lastPathComponent : "Checked out in " + owner.id.lastPathComponent,
                       systemImage: owner.isPrunable ? "exclamationmark.triangle" : "folder")
                     .font(zoom.font(.callout)).lineLimit(2).truncationMode(.middle).help(owner.id.path)
-            }
-            if reference.kind != .tag {
-                ViewThatFits(in: .horizontal) {
-                    HStack { actions(local) }
-                    VStack(alignment: .leading) { actions(local) }
-                }
-                .controlSize(.small)
-                if reference.kind == .remote, let local, local.commitID != reference.commitID {
-                    Button(zoomed: "Create a local branch at the remote tip…") { track(reference) }
-                        .buttonStyle(.link).font(zoom.font(.callout)).disabled(!canAct)
-                }
             }
         }
         .padding(zoom(10)).frame(maxWidth: .infinity, alignment: .leading)
@@ -91,21 +97,65 @@ struct GraphBranchInspector: View {
     }
 
     @ViewBuilder
-    private func actions(_ local: RepositoryReference?) -> some View {
-        if let local {
-            if !snapshot.isCheckedOut(local) {
-                Button(snapshot.checkoutTitle(for: local)) { checkout(reference) }
-                    .buttonStyle(.borderedProminent).disabled(!canAct)
+    private func actionControl(_ actions: [BranchAction]) -> some View {
+        if let primary = actions.first {
+            HStack(spacing: 0) {
+                Button(action: primary.perform) {
+                    Text(primary.shortTitle)
+                        .font(zoom.font(.caption).weight(.semibold))
+                        .lineLimit(1)
+                        .padding(.horizontal, zoom(8))
+                        .frame(height: zoom(24))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(primary.title)
+                .help(primary.title)
+
+                if actions.count > 1 {
+                    Rectangle().fill(theme.workspace.divider)
+                        .frame(width: 1, height: zoom(15))
+                    Menu {
+                        ForEach(actions.dropFirst(), id: \.title) { action in
+                            Button(zoomed: action.title, action: action.perform)
+                        }
+                    } label: {
+                        Text(verbatim: "⋮").font(.system(size: zoom(16), weight: .semibold))
+                    }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .tint(Color.secondary)
+                    .frame(width: zoom(23), height: zoom(24))
+                    .accessibilityLabel("More Branch Actions")
+                    .help("More branch actions")
+                }
             }
-        } else if reference.kind == .remote {
-            Button("Switch to " + reference.name) { checkout(reference) }
-                .buttonStyle(.borderedProminent).disabled(!canAct)
+            .fixedSize()
+            .background(theme.workspace.divider.opacity(0.55), in: RoundedRectangle(cornerRadius: zoom(5)))
+            .controlSize(.small)
+            .disabled(!canAct)
         }
+    }
+
+    private func branchActions(_ local: RepositoryReference?) -> [BranchAction] {
+        guard reference.kind != .tag else { return [] }
+        var actions: [BranchAction] = []
+        if let local, !snapshot.isCheckedOut(local) {
+            actions.append(BranchAction(title: snapshot.checkoutTitle(for: local), shortTitle: "Switch") { checkout(reference) })
+        } else if local == nil && reference.kind == .remote {
+            actions.append(BranchAction(title: "Switch to " + reference.name, shortTitle: "Switch") { checkout(reference) })
+        }
+
         if reference.kind == .local && reference.pushUpstream == nil {
-            Button(zoomed: "Publish Branch") { push(reference) }.disabled(!canAct)
+            actions.append(BranchAction(title: "Publish Branch", shortTitle: "Publish") { push(reference) })
+        }
+        if reference.kind == .remote, let local, local.commitID != reference.commitID {
+            actions.append(BranchAction(title: "Create a local branch at the remote tip…",
+                                        shortTitle: "Create Branch") { track(reference) })
         }
         if snapshot.canMergeBranches(from: reference) {
-            Button(zoomed: "Merge into…") { merge(reference) }.disabled(!canAct)
+            actions.append(BranchAction(title: "Merge into…", shortTitle: "Merge") { merge(reference) })
         }
+        return actions
     }
 }
