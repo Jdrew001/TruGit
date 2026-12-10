@@ -16,6 +16,7 @@ enum CommitButtonAction: String, CaseIterable {
 struct WorktreePanel: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let repository: GitRepository
     let branchColor: Color
     @Binding var draft: CommitDraft
@@ -23,6 +24,8 @@ struct WorktreePanel: View {
     let remotes: [String]
     let canCombine: Bool
     let busy: Bool
+    let commitActivity: CommitActivity?
+    let pushing: Bool
     let canPush: Bool
     let pushHelp: String
     let push: () -> Void
@@ -42,6 +45,9 @@ struct WorktreePanel: View {
     @State private var unstagedCollapsed = false
     @State private var stagedCollapsed = false
     @State private var unstagedFraction: CGFloat = 0.5
+    @FocusState private var commitFocus: CommitFormFocus?
+
+    private enum CommitFormFocus: Hashable { case summary, description, action }
 
     private var available: Bool {
         !busy && repository.integration == nil && !repository.changes.contains { $0.staged == .conflict }
@@ -78,6 +84,24 @@ struct WorktreePanel: View {
         case .push: canPush
         case .commitAndPush: canCommit && canCombine
         }
+    }
+
+    private var actionProgress: CommitActivity? {
+        if let commitActivity { return commitActivity }
+        return selectedAction == .push && pushing ? .push : nil
+    }
+
+    private func moveCommitFocus(_ key: KeyPress) -> KeyPress.Result {
+        guard key.modifiers.intersection([.command, .control, .option]).isEmpty else { return .ignored }
+        let backwards = key.modifiers.contains(.shift)
+        switch commitFocus {
+        case .summary where !backwards: commitFocus = .description
+        case .description where backwards: commitFocus = .summary
+        case .description where actionEnabled: commitFocus = .action
+        case .action where backwards: commitFocus = .description
+        default: return .ignored
+        }
+        return .handled
     }
 
     private func commit() {
@@ -126,15 +150,47 @@ struct WorktreePanel: View {
     private var commitActionButton: some View {
         let shortcut: (() -> Void)? = canCommit ? { commit() } : nil
         let amending = draft.amendment != nil
-        let title = selectedAction.title(amending: amending)
+        let progress = actionProgress
+        let title = progress?.title ?? selectedAction.title(amending: amending)
+        let highlighted = actionEnabled || progress != nil
+        let keyboardFocused = actionEnabled && commitFocus == .action
         return HStack(spacing: 0) {
             Button(action: runSelectedAction) {
-                Text(title).fontWeight(.semibold)
-                    .frame(maxWidth: .infinity, minHeight: zoom(26)).contentShape(Rectangle())
+                HStack(spacing: zoom(6)) {
+                    if progress != nil { Image(systemName: "hourglass").accessibilityHidden(true) }
+                    Text(title).fontWeight(.semibold).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, minHeight: zoom(26)).contentShape(Rectangle())
+                .background {
+                    if progress != nil && !reduceMotion {
+                        CommitButtonGlimmer().clipShape(RoundedRectangle(cornerRadius: zoom(5)))
+                    } else if keyboardFocused {
+                        RoundedRectangle(cornerRadius: zoom(5)).fill(theme.workspace.commitButtonLabel.opacity(0.12))
+                    }
+                }
+                .overlay(alignment: .trailing) {
+                    if keyboardFocused {
+                        Image(systemName: "return")
+                            .font(.system(size: zoom(9), weight: .semibold))
+                            .padding(.trailing, zoom(8))
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                    }
+                }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(CommitPrimaryButtonStyle())
+            .focusable(actionEnabled)
+            .focused($commitFocus, equals: .action)
+            .focusEffectDisabled()
+            .onKeyPress(keys: [.return, .space], phases: .down) { key in
+                guard actionEnabled,
+                      key.modifiers.intersection([.command, .control, .option, .shift]).isEmpty else { return .ignored }
+                runSelectedAction()
+                return .handled
+            }
             .disabled(!actionEnabled)
-            .opacity(actionEnabled ? 1 : 0.55)
+            .opacity(highlighted ? 1 : 0.55)
+            .accessibilityIdentifier("commit-primary-action")
             .help(selectedAction == .commitAndPush ? combinedHelp : selectedAction == .push ? pushHelp : "Save staged changes locally")
             Rectangle().fill(theme.workspace.commitButtonLabel.opacity(0.3)).frame(width: 1, height: zoom(16))
             Menu {
@@ -156,7 +212,7 @@ struct WorktreePanel: View {
         .background {
             let accent = theme.workspace.commitButton
             RoundedRectangle(cornerRadius: zoom(5))
-                .fill(accent.opacity(actionEnabled ? 0.85 : 0.45))
+                .fill(accent.opacity(highlighted ? 0.85 : 0.45))
                 .shadow(color: accent.opacity(actionEnabled ? theme.neonGlowOpacity : 0), radius: 5)
         }
     }
@@ -210,18 +266,6 @@ struct WorktreePanel: View {
                 if let previousError {
                     GitErrorDetails(title: "Couldn’t Load Previous Commit", message: previousError)
                 }
-                HStack {
-                    TextField("Commit summary", text: $draft.active.summary)
-                        .textFieldStyle(.plain)
-                    Text("\(72 - draft.active.summary.count)")
-                        .font(zoom.font(.caption).monospacedDigit())
-                        .foregroundStyle(draft.active.summary.count > 72 ? Color.orange : .secondary)
-                        .help("Characters remaining in the suggested 72-character summary")
-                }
-                .padding(zoom(7)).background(theme.workspace.history, in: RoundedRectangle(cornerRadius: zoom(4)))
-                TextField("Description", text: $draft.active.body, axis: .vertical)
-                    .lineLimit(2...4).textFieldStyle(.plain)
-                    .padding(zoom(7)).background(theme.workspace.history, in: RoundedRectangle(cornerRadius: zoom(4)))
                 if selectedAction == .commitAndPush, branch?.pushUpstream == nil, canCombine, !remotes.isEmpty {
                     if let upstream = branch?.upstreamTarget, let publishRemote {
                         Text("Change upstream from " + upstream.displayName + " to " + publishRemote + "/" + repository.branch)
@@ -231,12 +275,28 @@ struct WorktreePanel: View {
                         ForEach(remotes, id: \.self) { Text($0).tag(Optional($0)) }
                     }
                 }
+                HStack {
+                    TextField("Commit summary", text: $draft.active.summary)
+                        .textFieldStyle(.plain)
+                        .focused($commitFocus, equals: .summary)
+                    Text("\(72 - draft.active.summary.count)")
+                        .font(zoom.font(.caption).monospacedDigit())
+                        .foregroundStyle(draft.active.summary.count > 72 ? Color.orange : .secondary)
+                        .help("Characters remaining in the suggested 72-character summary")
+                }
+                .padding(zoom(7)).background(theme.workspace.history, in: RoundedRectangle(cornerRadius: zoom(4)))
+                TextField("Description", text: $draft.active.body, axis: .vertical)
+                    .lineLimit(2...4).textFieldStyle(.plain)
+                    .focused($commitFocus, equals: .description)
+                    .accessibilityIdentifier("commit-description")
+                    .padding(zoom(7)).background(theme.workspace.history, in: RoundedRectangle(cornerRadius: zoom(4)))
                 if selectedAction == .commitAndPush, canCombine, branch?.pushUpstream == nil, remotes.isEmpty {
                     Text("Choose a push destination when you continue.")
                         .font(zoom.font(.caption)).foregroundStyle(.secondary)
                 }
                 commitActionButton
             }
+            .onKeyPress(.tab, phases: .down, action: moveCommitFocus)
             .disabled(busy)
             .font(zoom.font(.caption)).padding(zoom(9))
         }
@@ -312,6 +372,30 @@ struct WorktreePanel: View {
         .frame(minHeight: zoom(unstagedCollapsed && stagedCollapsed ? 56 : 80))
     }
 
+}
+
+private struct CommitPrimaryButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.84 : 1)
+    }
+}
+
+private struct CommitButtonGlimmer: View {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
+            let cycle = 1.6
+            let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: cycle) / cycle
+            GeometryReader { geometry in
+                let width = geometry.size.width
+                LinearGradient(colors: [.clear, .white.opacity(0.24), .clear], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: width * 0.45)
+                    .offset(x: width * (1.45 * phase - 0.45))
+            }
+            .clipped()
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
 }
 
 

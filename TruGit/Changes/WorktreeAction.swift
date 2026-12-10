@@ -19,6 +19,21 @@ struct CommitDraft: Sendable {
     }
 }
 
+enum CommitActivity: Sendable {
+    case commit(amending: Bool, andPush: Bool)
+    case push
+
+    var title: String {
+        switch self {
+        case .commit(false, false): "Committing…"
+        case .commit(true, false): "Amending…"
+        case .commit(false, true): "Committing and pushing…"
+        case .commit(true, true): "Amending and pushing…"
+        case .push: "Pushing…"
+        }
+    }
+}
+
 struct CommitPushDestination: Sendable {
     let branch: String
     enum Route: Sendable {

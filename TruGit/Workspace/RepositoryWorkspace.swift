@@ -412,7 +412,8 @@ struct RepositoryWorkspace: View {
                             WorktreePanel(repository: snapshot.repository, branchColor: snapshot.colors.currentBranchColor(using: theme),
                                           draft: $tab.commitDraft, branch: current, remotes: snapshot.remotes,
                                           canCombine: canMoveBranches && (current != nil || snapshot.repository.headID == nil),
-                                          busy: !canChangeBranch, canPush: canMoveBranches && current != nil, pushHelp: pushHelp(for: current),
+                                          busy: !canChangeBranch, commitActivity: tab.commitActivity, pushing: tab.pushingTo != nil,
+                                          canPush: canMoveBranches && current != nil, pushHelp: pushHelp(for: current),
                                           push: { if let current { requestPush(current) } },
                                           openChange: openWorkingTreeDiff,
                                           perform: { performBranchAction(.worktree($0)) })

@@ -33,6 +33,7 @@ final class RepositoryTab: Identifiable {
     }
     var selection: RepositorySelection? = .history
     var pushingTo: String?
+    var commitActivity: CommitActivity?
     var switchUndo: SwitchStep?
     var switchRedo: SwitchStep?
     var referenceFilter = ""

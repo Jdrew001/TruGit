@@ -557,10 +557,14 @@ final class RepositoryModel {
     func performBranchAction(_ action: GitBranchAction, in tab: RepositoryTab, retrying failureID: UUID? = nil, retryRoot: URL? = nil) {
         guard !isLoading else { return }
         isLoading = true
+        if case .worktree(.commit(let draft, _, let destination)) = action {
+            tab.commitActivity = .commit(amending: draft.amendment != nil, andPush: destination != nil)
+        }
         success = nil
         retryingFailureID = failureID
         Task {
             defer {
+                tab.commitActivity = nil
                 retryingFailureID = nil
                 isLoading = false
             }
