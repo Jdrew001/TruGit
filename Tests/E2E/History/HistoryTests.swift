@@ -364,6 +364,69 @@ final class HistoryTests: TruGitUITestCase {
         XCTAssertEqual(messageHeader.frame.midX, messageX, accuracy: 1)
     }
 
+    func testCommitInspectorShowsTitleAboveMetadataMessageAndFiles() throws {
+        let subject = "Document deployment steps"
+        let message = "Include the staging checklist for the next release."
+        try repository.git("switch", "-c", "feature/staging-checklist")
+        try repository.write("checklist.md", "Staging checklist")
+        try repository.git("add", "checklist.md")
+        try repository.git("commit", "-m", subject, "-m", message)
+        let sha = String(try repository.git("rev-parse", "HEAD").prefix(7))
+        try repository.git("tag", "staging-preview")
+        try repository.git("switch", "main")
+        try repository.git("commit", "--allow-empty", "-m", "Update main")
+        try repository.git("merge", "--no-ff", "-m", "Merge staging checklist", "feature/staging-checklist")
+
+        app.launchArguments += ["-appTheme", "cyberpunk2077", "-historyInspectorWidth", "246"]
+        launch()
+        let graphTitle = app.tables["Commit history"].staticTexts[subject].firstMatch
+        clickVisible(graphTitle)
+
+        let hash = app.staticTexts["commit:  " + sha].firstMatch
+        let body = app.staticTexts.matching(NSPredicate(format: "value == %@ OR label == %@", message, message)).firstMatch
+        let files = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Changed files")).firstMatch
+        let changedFile = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "checklist.md")).firstMatch
+        let primaryAction = app.buttons["Switch to feature/staging-checklist"].firstMatch
+        let more = app.menuButtons["More Branch Actions"].firstMatch
+        let refs = app.menuButtons["References at this commit, 2"].firstMatch
+        let branchTitle = app.staticTexts
+            .matching(NSPredicate(format: "value == %@", "feature/staging-checklist")).firstMatch
+        for element in [hash, body, files, changedFile, primaryAction, more, refs, branchTitle] {
+            XCTAssertTrue(element.waitForExistence(timeout: 5), "Missing \(element)")
+        }
+        let titles = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "value == %@ OR label == %@", subject, subject))
+        let title = try XCTUnwrap(titles.allElementsBoundByIndex.first { $0.frame.minX >= files.frame.minX - 1 })
+        XCTAssertLessThan(title.frame.maxY, hash.frame.minY)
+        XCTAssertLessThan(hash.frame.maxY, body.frame.minY)
+        XCTAssertLessThan(body.frame.maxY, files.frame.minY)
+        XCTAssertLessThan(files.frame.maxY, changedFile.frame.minY)
+        XCTAssertLessThan(refs.frame.maxY, branchTitle.frame.minY)
+        XCTAssertLessThanOrEqual(branchTitle.frame.maxX, primaryAction.frame.minX)
+        XCTAssertEqual(branchTitle.frame.midY, primaryAction.frame.midY, accuracy: 3)
+        XCTAssertEqual(primaryAction.frame.midY, more.frame.midY, accuracy: 2)
+
+        XCTAssertFalse(app.buttons["Publish Branch"].exists)
+        XCTAssertFalse(app.buttons["Merge into…"].exists)
+        clickVisible(more)
+        XCTAssertTrue(app.menuItems["Publish Branch"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.menuItems["Merge into…"].exists)
+        app.typeKey(.escape, modifierFlags: [])
+
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "Branch actions beside a long reference name"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        hash.rightClick()
+        XCTAssertTrue(app.menuItems["Copy Commit SHA"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.menuItems["Copy Commit Summary"].firstMatch.exists)
+        app.typeKey(.escape, modifierFlags: [])
+        clickVisible(changedFile)
+        expectText("Staging checklist")
+    }
+
     func testViewAllFilesLoadsUnchangedContentFromSelectedCommit() throws {
         try repository.write("guide.txt", "Published instructions")
         try repository.git("add", ".")

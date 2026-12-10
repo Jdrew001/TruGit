@@ -50,13 +50,16 @@ private struct HistoryGraphGeometry {
     }
 
     func draw(_ segment: CommitGraph.Segment, colorIndex: Int? = nil, joining: Bool = false,
-              theme: AppTheme, in cg: CGContext) {
+              emphasized: Bool, theme: AppTheme, in cg: CGContext) {
         let start = CGPoint(x: x(for: segment.fromLane), y: bounds.height * segment.fromHeight)
         let end = CGPoint(x: x(for: segment.toLane), y: bounds.height * segment.toHeight)
         let color: NSColor
         switch segment.style {
-        case .commit: color = BranchColors.graph(colorIndex ?? segment.color, using: theme).withAlphaComponent(0.94)
-        case .workingTree: color = theme.branches.workingTree
+        case .commit:
+            color = BranchColors.graph(colorIndex ?? segment.color, using: theme)
+                .withAlphaComponent(emphasized ? 1 : 0.58)
+        case .workingTree:
+            color = theme.branches.workingTree.withAlphaComponent(emphasized ? 1 : 0.76)
         }
         let dashed = segment.style != .commit
         cg.setLineWidth(zoom(HistoryGraphStroke.width))
@@ -402,6 +405,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         let selectedRows = coordinator.indexes(for: selection)
         if selectedRows != table.selectedRowIndexes {
             table.selectRowIndexes(selectedRows, byExtendingSelection: false)
+            table.updateVisibleGraphSelection()
         }
         if let jump, coordinator.jump != jump, let index = graph.indexByID[jump.commitID] {
             coordinator.jump = jump
@@ -492,6 +496,15 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
 
         func numberOfRows(in tableView: NSTableView) -> Int { parent.graph.rows.count + commitOffset }
 
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            let identifier = NSUserInterfaceItemIdentifier("historyRow")
+            let view = tableView.makeView(withIdentifier: identifier, owner: self) as? HistoryRowView ?? HistoryRowView()
+            view.identifier = identifier
+            view.selectionColor = NSColor(parent.theme.workspace.selection)
+            view.cornerRadius = parent.zoom(5)
+            return view
+        }
+
         func tableView(_ table: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             if parent.graph.hasWorkingTree && row == 0 {
                 let identifier = NSUserInterfaceItemIdentifier("workingTreeCell")
@@ -515,6 +528,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             let index = row - commitOffset
             let item = graph.rows[index]
             let badges = badgesByCommit[item.id] ?? []
+            cell.graphSelected = table.isRowSelected(row)
             cell.graphOffset = displayedGraphOffset
             cell.configure(item, columns: parent.columns,
                            head: item.id == parent.snapshot.repository.headID, theme: parent.theme,
@@ -814,13 +828,25 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         }
 
         func tableViewSelectionDidChange(_ notification: Notification) {
-            guard !updating, let table = notification.object as? NSTableView else { return }
+            guard !updating, let table = notification.object as? HistoryTableView else { return }
+            table.updateVisibleGraphSelection()
             if parent.graph.hasWorkingTree && table.selectedRowIndexes == IndexSet(integer: 0) {
                 parent.selection = .workInProgress
             } else {
                 parent.selection = HistorySelection.selectedCommits(commits(in: table.selectedRowIndexes).map(\.id))
             }
         }
+    }
+}
+
+private final class HistoryRowView: NSTableRowView {
+    var selectionColor = NSColor.selectedContentBackgroundColor
+    var cornerRadius: CGFloat = 5
+
+    override func drawSelection(in dirtyRect: NSRect) {
+        let selection = bounds.insetBy(dx: 0, dy: 1)
+        selectionColor.withAlphaComponent(isEmphasized ? 0.84 : 0.58).setFill()
+        NSBezierPath(roundedRect: selection, xRadius: cornerRadius, yRadius: cornerRadius).fill()
     }
 }
 
@@ -858,6 +884,12 @@ final class HistoryTableView: NSTableView {
     func applyTheme(_ theme: AppTheme) {
         self.theme = theme
         backgroundColor = NSColor(theme.workspace.history)
+    }
+
+    func updateVisibleGraphSelection() {
+        enumerateAvailableRowViews { view, row in
+            (view.view(atColumn: 0) as? CommitCell)?.graphSelected = self.isRowSelected(row)
+        }
     }
     private static let tables = NSHashTable<HistoryTableView>.weakObjects()
     var root: URL?
@@ -1004,6 +1036,11 @@ private final class CommitCell: NSTableCellView {
     private var authorGlyph: NSImage?
     private var customAvatar: NSImage?
     private var theme = AppTheme.trugit
+    var graphSelected = false {
+        didSet {
+            if oldValue != graphSelected { needsDisplay = true }
+        }
+    }
     override var isFlipped: Bool { true }
 
     override init(frame: CGRect) {
@@ -1160,19 +1197,19 @@ private final class CommitCell: NSTableCellView {
         cg.clip(to: CGRect(x: graphBounds.minX, y: 0, width: accent.maxX - graphBounds.minX, height: bounds.height))
         drawLanes(of: row, in: cg)
         drawNode(at: marker, tint: tint, isMerge: row.commit.parents.count > 1, pinned: pinned, in: cg)
-        cg.setFillColor(tint.cgColor)
+        cg.setFillColor(tint.withAlphaComponent(graphSelected ? 0.96 : 0.34).cgColor)
         cg.fill(accent)
     }
 
     private func drawRowTint(_ tint: NSColor, markerX: CGFloat, pinned: Bool, endingAt accent: CGRect, in cg: CGContext) {
         let start = max(graphBounds.minX, markerX - (pinned ? zoom(HistoryGraphStroke.laneInset) : 0))
-        cg.setFillColor(tint.withAlphaComponent(0.10).cgColor)
+        cg.setFillColor(tint.withAlphaComponent(graphSelected ? 0.15 : 0.038).cgColor)
         cg.fill(CGRect(x: start, y: accent.minY, width: accent.maxX - start, height: accent.height))
     }
 
     private func drawBranchLeader(_ tint: NSColor, to center: CGPoint, in cg: CGContext) {
         guard let host else { return }
-        cg.setFillColor(tint.withAlphaComponent(0.32).cgColor)
+        cg.setFillColor(tint.withAlphaComponent(graphSelected ? 0.60 : 0.22).cgColor)
         cg.fill(CGRect(x: host.frame.maxX, y: center.y - zoom(0.5), width: max(0, center.x - host.frame.maxX), height: zoom(1)))
     }
 
@@ -1184,17 +1221,18 @@ private final class CommitCell: NSTableCellView {
             let throughLanes = Set(row.segments.lazy.filter { $0.fromHeight == 0 && $0.toHeight == 1 }.map(\.fromLane))
             for turn in turns {
                 let joining = throughLanes.contains(turn.toLane)
-                drawSegment(turn, colorIndex: joining ? row.color : turn.color, joining: joining, in: cg)
+                drawSegment(turn, on: row.column, colorIndex: joining ? row.color : turn.color, joining: joining, in: cg)
             }
         }
         // Paint continuous lanes over crossings so they still read as uninterrupted tracks.
         for segment in row.segments where segment.fromLane == segment.toLane {
-            drawSegment(segment, colorIndex: segment.color, joining: false, in: cg)
+            drawSegment(segment, on: row.column, colorIndex: segment.color, joining: false, in: cg)
         }
     }
 
-    private func drawSegment(_ segment: CommitGraph.Segment, colorIndex: Int, joining: Bool, in cg: CGContext) {
-        graphGeometry.draw(segment, colorIndex: colorIndex, joining: joining, theme: theme, in: cg)
+    private func drawSegment(_ segment: CommitGraph.Segment, on lane: Int, colorIndex: Int, joining: Bool, in cg: CGContext) {
+        let emphasized = graphSelected && (segment.fromLane == lane || segment.toLane == lane)
+        graphGeometry.draw(segment, colorIndex: colorIndex, joining: joining, emphasized: emphasized, theme: theme, in: cg)
     }
 
     private func drawNode(at center: CGPoint, tint: NSColor, isMerge: Bool, pinned: Bool, in cg: CGContext) {
@@ -1203,15 +1241,16 @@ private final class CommitCell: NSTableCellView {
         let dot = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
         let surface = NSColor(theme.workspace.history).cgColor
         cg.saveGState()
-        if theme.neonGlowOpacity > 0 {
-            cg.setShadow(offset: .zero, blur: head ? 6 : 4, color: tint.withAlphaComponent(theme.neonGlowOpacity).cgColor)
+        if graphSelected || head {
+            let glow = theme.neonGlowOpacity * (graphSelected ? 1 : 0.45)
+            cg.setShadow(offset: .zero, blur: zoom(graphSelected ? 6 : 4), color: tint.withAlphaComponent(glow).cgColor)
         }
         cg.setLineDash(phase: 0, lengths: [])
-        if head {
-            let ring = dot.insetBy(dx: -zoom(2), dy: -zoom(2))
+        if head || graphSelected {
+            let ring = dot.insetBy(dx: -zoom(1.5), dy: -zoom(1.5))
             cg.setFillColor(surface)
             cg.fillEllipse(in: ring)
-            cg.setStrokeColor(tint.cgColor)
+            cg.setStrokeColor(tint.withAlphaComponent(graphSelected ? 1 : 0.75).cgColor)
             cg.setLineWidth(zoom(1))
             cg.strokeEllipse(in: ring)
         }
