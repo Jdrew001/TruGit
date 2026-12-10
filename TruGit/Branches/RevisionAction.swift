@@ -144,87 +144,43 @@ struct RevisionAction {
             throw RepositoryReadError.commandFailed("Finish the current Git operation first.")
         }
         try await source.validate(in: root)
-        if operation.namesRef {
-            let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty, !name.hasPrefix("-"), !name.hasPrefix("@{-") else {
-                throw RepositoryReadError.commandFailed("Enter a valid Git reference name.")
-            }
-            let args: [String]
-            switch operation {
-            case .publish:
-                guard source.isLocal, !remoteName.isEmpty else { throw RepositoryReadError.commandFailed("Choose a remote.") }
-                let configured = try await GitRepository.git(["remote"], in: root)
-                guard String(decoding: configured, as: UTF8.self).split(separator: "\n").contains(Substring(remoteName)) else {
-                    throw RepositoryReadError.commandFailed("The selected remote is no longer configured.")
-                }
-                let destination = "refs/heads/" + name
-                _ = try await GitRepository.git(["check-ref-format", destination], in: root)
-                args = ["push", "--set-upstream", "--force-with-lease=" + destination + ":", "--", remoteName,
-                        source.id + ":" + destination]
-            case .rename:
-                guard source.isLocal else { throw RepositoryReadError.commandFailed("Choose a local branch to rename.") }
-                args = ["branch", "-m", "--", source.name, name]
-            case .createBranch: args = ["branch", "--", name, source.oid]
-            case .tag:
-                let message = tagMessage.trimmingCharacters(in: .whitespacesAndNewlines)
-                let annotation = message.isEmpty ? [] : ["-a", "-m", message]
-                args = ["tag"] + annotation + ["--", name, source.oid]
-            default: throw RepositoryReadError.invalidOutput
-            }
-            _ = try await GitRepository.git(args, in: root)
-            if operation == .tag, let remote = pushTagTo {
-                do {
-                    try await Self.pushTag(name, at: source.oid, to: remote, in: root)
-                } catch {
-                    throw RepositoryReadError.commandFailed("Created “" + name + "” locally. Pushing to “" + remote + "” failed. Retry from the tag’s sidebar menu.\n\n" + error.localizedDescription)
-                }
-            }
-            return
+        if !operation.namesRef && operation != .checkout {
+            try await target.validate(in: root)
         }
-        if operation == .checkout {
-            try await switchTo(source, in: root)
-            return
-        }
-        try await target.validate(in: root)
-        if operation.pushes {
-            guard source.isLocal, let ref = target.reference, ref.kind == .remote,
-                  let remote = ref.remoteTarget, try await RemoteBranchTarget.resolve(ref, in: root) == remote else {
-                throw RepositoryReadError.commandFailed("The remote branch mapping changed. Review the destination again.")
-            }
-            let lease = "--force-with-lease=" + remote.ref + ":" + target.oid
-            let options = operation == .forcePush ? [lease] : []
-            _ = try await GitRepository.git(["push"] + options + ["--", remote.remote, source.oid + ":" + remote.ref], in: root)
-            return
-        }
-        if operation == .reset, resetMode == .hard {
-            let repo = try await GitRepository.read(at: root)
-            guard repo.branch == target.name || repo.changes.isEmpty else {
-                throw RepositoryReadError.commandFailed("Switch to the target branch first or save this worktree’s uncommitted changes.")
-            }
-        }
-        guard let branch = operation.checkoutBranch(source: source, target: target) else { throw RepositoryReadError.invalidOutput }
-        try await switchTo(branch, in: root)
-        let arguments: [String]
+        try await strategy.run(self, in: root)
+    }
+
+    private var strategy: any RevisionOperationStrategy {
         switch operation {
-        case .rebase:
-            arguments = ["rebase", "--no-autostash", "--no-update-refs", target.oid]
-        case .merge:
-            arguments = ["merge", "--no-ff", "--no-squash", "--no-autostash", "--no-edit", "-m",
-                         "Merge \(source.reference == nil ? "commit" : "branch") '\(source.name)' into '\(target.name)'", "--", source.oid]
-        case .fastForward:
-            arguments = ["merge", "--ff-only", "--no-squash", "--no-autostash", "--", source.oid]
-        case .cherryPick, .revert:
-            let parent = mainline.map { ["-m", String($0)] } ?? []
-            if let batchPlan {
-                try await batchPlan.run(operation == .revert ? .revert : .cherryPick, in: root, onto: target, mainline: mainline)
-                return
-            }
-            arguments = [operation == .cherryPick ? "cherry-pick" : "revert", "--no-edit"] + parent + [source.oid]
-        case .reset:
-            arguments = ["reset", "--" + resetMode.rawValue, source.oid]
-        case .push, .forcePush, .publish, .checkout, .rename, .tag, .createBranch: return
+        case .merge: MergeRevisionStrategy()
+        case .fastForward: FastForwardRevisionStrategy()
+        case .rebase: RebaseRevisionStrategy()
+        case .cherryPick: CherryPickRevisionStrategy()
+        case .revert: RevertRevisionStrategy()
+        case .push: PushRevisionStrategy()
+        case .forcePush: ForcePushRevisionStrategy()
+        case .checkout: CheckoutRevisionStrategy()
+        case .reset: ResetRevisionStrategy()
+        case .createBranch: CreateBranchRevisionStrategy()
+        case .rename: RenameBranchRevisionStrategy()
+        case .tag: CreateTagRevisionStrategy()
+        case .publish: PublishRevisionStrategy()
         }
-        _ = try await GitRepository.git(arguments, in: root)
+    }
+
+    fileprivate func validatedName() throws -> String {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !name.hasPrefix("-"), !name.hasPrefix("@{-") else {
+            throw RepositoryReadError.commandFailed("Enter a valid Git reference name.")
+        }
+        return name
+    }
+
+    fileprivate func checkoutDestination(in root: URL) async throws {
+        guard let branch = operation.checkoutBranch(source: source, target: target) else {
+            throw RepositoryReadError.invalidOutput
+        }
+        try await switchTo(branch, in: root)
     }
 
     static func pushTag(_ name: String, at commit: String, to remote: String, in root: URL) async throws {
@@ -242,7 +198,7 @@ struct RevisionAction {
         _ = try await GitRepository.git(["push", "--no-follow-tags", "--", remote, oid + ":" + ref], in: root)
     }
 
-    private func switchTo(_ point: RevisionPoint, in root: URL) async throws {
+    fileprivate func switchTo(_ point: RevisionPoint, in root: URL) async throws {
         guard point.isLocal else { throw RepositoryReadError.commandFailed("Choose a local branch for this operation.") }
         let head = try await GitRepository.git(["symbolic-ref", "-q", "HEAD"], in: root, accepting: [0, 1])
         if String(decoding: head.dropLast(), as: UTF8.self) != point.id {
@@ -251,5 +207,152 @@ struct RevisionAction {
             }
             try await GitBranchAction.switchTo(point.name).run(in: root)
         }
+    }
+}
+
+private protocol RevisionOperationStrategy {
+    func run(_ action: RevisionAction, in root: URL) async throws
+}
+
+private protocol CheckedOutRevisionCommand: RevisionOperationStrategy {
+    func arguments(for action: RevisionAction) -> [String]
+}
+
+private extension CheckedOutRevisionCommand {
+    func run(_ action: RevisionAction, in root: URL) async throws {
+        try await action.checkoutDestination(in: root)
+        _ = try await GitRepository.git(arguments(for: action), in: root)
+    }
+}
+
+private final class MergeRevisionStrategy: CheckedOutRevisionCommand {
+    func arguments(for action: RevisionAction) -> [String] {
+        let kind = action.source.reference == nil ? "commit" : "branch"
+        let message = "Merge \(kind) '\(action.source.name)' into '\(action.target.name)'"
+        return ["merge", "--no-ff", "--no-squash", "--no-autostash", "--no-edit", "-m", message, "--", action.source.oid]
+    }
+}
+
+private final class FastForwardRevisionStrategy: CheckedOutRevisionCommand {
+    func arguments(for action: RevisionAction) -> [String] {
+        ["merge", "--ff-only", "--no-squash", "--no-autostash", "--", action.source.oid]
+    }
+}
+
+private final class RebaseRevisionStrategy: CheckedOutRevisionCommand {
+    func arguments(for action: RevisionAction) -> [String] {
+        ["rebase", "--no-autostash", "--no-update-refs", action.target.oid]
+    }
+}
+
+private final class CherryPickRevisionStrategy: RevisionOperationStrategy {
+    func run(_ action: RevisionAction, in root: URL) async throws {
+        try await applyCommit(.cherryPick, action: action, in: root)
+    }
+}
+
+private final class RevertRevisionStrategy: RevisionOperationStrategy {
+    func run(_ action: RevisionAction, in root: URL) async throws {
+        try await applyCommit(.revert, action: action, in: root)
+    }
+}
+
+private func applyCommit(_ operation: CommitBatchOperation, action: RevisionAction, in root: URL) async throws {
+    try await action.checkoutDestination(in: root)
+    if let batchPlan = action.batchPlan {
+        try await batchPlan.run(operation, in: root, onto: action.target, mainline: action.mainline)
+        return
+    }
+    let parent = action.mainline.map { ["-m", String($0)] } ?? []
+    _ = try await GitRepository.git([operation.gitCommand, "--no-edit"] + parent + [action.source.oid], in: root)
+}
+
+private final class PushRevisionStrategy: RevisionOperationStrategy {
+    func run(_ action: RevisionAction, in root: URL) async throws {
+        let remote = try await reviewedPushTarget(for: action, in: root)
+        _ = try await GitRepository.git(["push", "--", remote.remote, action.source.oid + ":" + remote.ref], in: root)
+    }
+}
+
+private final class ForcePushRevisionStrategy: RevisionOperationStrategy {
+    func run(_ action: RevisionAction, in root: URL) async throws {
+        let remote = try await reviewedPushTarget(for: action, in: root)
+        let lease = "--force-with-lease=" + remote.ref + ":" + action.target.oid
+        _ = try await GitRepository.git(["push", lease, "--", remote.remote, action.source.oid + ":" + remote.ref], in: root)
+    }
+}
+
+private func reviewedPushTarget(for action: RevisionAction, in root: URL) async throws -> RemoteBranchTarget {
+    guard action.source.isLocal, let ref = action.target.reference, ref.kind == .remote,
+          let remote = ref.remoteTarget, try await RemoteBranchTarget.resolve(ref, in: root) == remote else {
+        throw RepositoryReadError.commandFailed("The remote branch mapping changed. Review the destination again.")
+    }
+    return remote
+}
+
+private final class CheckoutRevisionStrategy: RevisionOperationStrategy {
+    func run(_ action: RevisionAction, in root: URL) async throws {
+        try await action.switchTo(action.source, in: root)
+    }
+}
+
+private final class ResetRevisionStrategy: RevisionOperationStrategy {
+    func run(_ action: RevisionAction, in root: URL) async throws {
+        if action.resetMode == .hard {
+            let repo = try await GitRepository.read(at: root)
+            guard repo.branch == action.target.name || repo.changes.isEmpty else {
+                throw RepositoryReadError.commandFailed("Switch to the target branch first or save this worktree’s uncommitted changes.")
+            }
+        }
+        try await action.checkoutDestination(in: root)
+        _ = try await GitRepository.git(["reset", "--" + action.resetMode.rawValue, action.source.oid], in: root)
+    }
+}
+
+private final class CreateBranchRevisionStrategy: RevisionOperationStrategy {
+    func run(_ action: RevisionAction, in root: URL) async throws {
+        let name = try action.validatedName()
+        _ = try await GitRepository.git(["branch", "--", name, action.source.oid], in: root)
+    }
+}
+
+private final class RenameBranchRevisionStrategy: RevisionOperationStrategy {
+    func run(_ action: RevisionAction, in root: URL) async throws {
+        let name = try action.validatedName()
+        guard action.source.isLocal else { throw RepositoryReadError.commandFailed("Choose a local branch to rename.") }
+        _ = try await GitRepository.git(["branch", "-m", "--", action.source.name, name], in: root)
+    }
+}
+
+private final class CreateTagRevisionStrategy: RevisionOperationStrategy {
+    func run(_ action: RevisionAction, in root: URL) async throws {
+        let name = try action.validatedName()
+        let message = action.tagMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        let annotation = message.isEmpty ? [] : ["-a", "-m", message]
+        _ = try await GitRepository.git(["tag"] + annotation + ["--", name, action.source.oid], in: root)
+        guard let remote = action.pushTagTo else { return }
+        do {
+            try await RevisionAction.pushTag(name, at: action.source.oid, to: remote, in: root)
+        } catch {
+            let recovery = "Created “\(name)” locally. Pushing to “\(remote)” failed. Retry from the tag’s sidebar menu."
+            throw RepositoryReadError.commandFailed(recovery + "\n\n" + error.localizedDescription)
+        }
+    }
+}
+
+private final class PublishRevisionStrategy: RevisionOperationStrategy {
+    func run(_ action: RevisionAction, in root: URL) async throws {
+        let name = try action.validatedName()
+        let remote = action.remoteName
+        guard action.source.isLocal, !remote.isEmpty else { throw RepositoryReadError.commandFailed("Choose a remote.") }
+        let configured = try await GitRepository.git(["remote"], in: root)
+        guard String(decoding: configured, as: UTF8.self).split(separator: "\n").contains(Substring(remote)) else {
+            throw RepositoryReadError.commandFailed("The selected remote is no longer configured.")
+        }
+        let destination = "refs/heads/" + name
+        _ = try await GitRepository.git(["check-ref-format", destination], in: root)
+        let lease = "--force-with-lease=" + destination + ":"
+        _ = try await GitRepository.git(["push", "--set-upstream", lease, "--", remote,
+                                         action.source.id + ":" + destination], in: root)
     }
 }

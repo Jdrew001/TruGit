@@ -55,6 +55,8 @@ enum GitIntegration: String, Sendable {
 enum GitBranchAction: Sendable {
     case fetch
     case pushTag(RepositoryReference, remote: String)
+    case deleteLocalTag(RepositoryReference)
+    case deleteRemoteTag(RemoteTagDeletion)
     case revision(RevisionAction)
     case skipIntegration(GitIntegration)
     case pull(RepositoryReference), push(RepositoryReference), stash
@@ -70,177 +72,39 @@ enum GitBranchAction: Sendable {
     case continueIntegration(GitIntegration)
     case abortIntegration(GitIntegration)
 
-    var successMessage: String {
-        switch self {
-        case .pushTag(let tag, let remote): "Pushed tag “\(tag.name)” to \(remote)"
-        case .fetch: "Fetch succeeded"
-        case .revision(let action): action.operation.rawValue + " succeeded"
-        case .skipIntegration: "Skipped commit"
-        case .pull(let branch): "Pulled changes into \(branch.name)"
-        case .push(let branch): "Pushed " + (pushDestination ?? branch.name)
-        case .publish(let branch, let remote, _): "Published \(branch.name) to \(remote)"
-        case .stash: "Stash succeeded"
-        case .stashEntry(.apply, _): "Applied stash"
-        case .stashEntry(.pop, _): "Popped stash"
-        case .stashEntry(.delete, _): "Deleted stash"
-        case .switchTo(let name), .replaySwitch(_, _, let name): "Switched to \(name)"
-        case .createAndSwitch(let name, _), .track(let name, _): "Created branch “\(name)”"
-        case .deleteBranch: "Deleted branch"
-        case .resolve: "Staged conflict resolution"
-        case .continueIntegration(let integration): "Continued " + integration.rawValue
-        case .abortIntegration(let integration): "Aborted " + integration.rawValue
-        case .worktree(.stage): "Staged changes"
-        case .worktree(.unstage): "Unstaged changes"
-        case .worktree(.discardUnstaged): "Discarded changes"
-        case .worktree(.commit(_, _, .some)): "Committed and pushed changes"
-        case .worktree(.commit): "Commit succeeded"
-        }
-    }
-
-    var failureTitle: String {
-        switch self {
-        case .pushTag: "Couldn’t push tag"
-        case .fetch: "Fetch failed"
-        case .revision(let action): action.operation.rawValue + " stopped"
-        case .skipIntegration: "Couldn’t skip commit"
-        case .pull: "Pull failed"
-        case .push, .publish: "Push failed"
-        case .stash: "Couldn’t stash changes"
-        case .stashEntry(.apply, _): "Couldn’t apply stash"
-        case .stashEntry(.pop, _): "Couldn’t pop stash"
-        case .stashEntry(.delete, _): "Couldn’t delete stash"
-        case .switchTo, .replaySwitch: "Couldn’t switch branches"
-        case .createAndSwitch, .track: "Couldn’t create branch"
-        case .deleteBranch: "Couldn’t finish branch deletion"
-        case .resolve: "Couldn’t stage conflict resolution"
-        case .continueIntegration(let integration): "Couldn’t continue " + integration.rawValue
-        case .abortIntegration(let integration): "Couldn’t abort " + integration.rawValue
-        case .worktree(.stage): "Couldn’t stage changes"
-        case .worktree(.unstage): "Couldn’t unstage changes"
-        case .worktree(.commit): "Commit failed"
-        case .worktree(.discardUnstaged): "Couldn’t discard changes"
-        }
-    }
-
-    var pushDestination: String? {
-        switch self {
-        case .publish(let branch, let remote, _): return remote + "/" + branch.name
-        case .push(let branch): return branch.upstreamTarget?.displayName
-        case .revision(let action) where action.operation == .publish: return action.remoteName + "/" + action.name
-        case .revision(let action) where action.operation.pushes: return action.target.name
-        case .worktree(.commit(_, _, let push?)):
-            switch push.route {
-            case .publish(let remote, _, _): return remote + "/" + push.branch
-            case .upstream(let target): return target.displayName
-            }
-        default: return nil
-        }
-    }
-
-    var returnsToHistory: Bool {
-        if pushDestination != nil { return false }
-        if case .pushTag = self { return false }
-        if case .revision(let action) = self, action.operation == .tag { return false }
-        if case .fetch = self { return false }
-        if case .worktree = self { return false }
-        if case .resolve = self { return false }
-        if case .stashEntry = self { return false }
-        return true
-    }
-
-    var canPauseForConflicts: Bool {
-        switch self {
-        case .revision(let action): [.rebase, .merge, .cherryPick, .revert].contains(action.operation)
-        case .continueIntegration, .skipIntegration: true
-        default: false
-        }
-    }
+    var successMessage: String { strategy.successMessage }
+    var failureTitle: String { strategy.failureTitle }
+    var pushDestination: String? { strategy.pushDestination }
+    var returnsToHistory: Bool { strategy.returnsToHistory }
+    var canPauseForConflicts: Bool { strategy.canPauseForConflicts }
 
     func run(in root: URL) async throws {
-        let arguments: [String]
-        switch self {
-        case .pushTag(let tag, let remote):
-            try await RevisionAction.pushTag(tag.name, at: tag.commitID, to: remote, in: root)
-            return
-        case .fetch: arguments = ["fetch", "--all"]
-        case .revision(let action):
-            try await action.run(in: root)
-            return
-        case .skipIntegration(let integration):
-            arguments = [integration.gitCommand, "--skip"]
-        case .publish(let branch, let remote, let url):
-            guard branch.pushUpstream == nil, try await GitIntegration.read(in: root) == nil else {
-                throw RepositoryReadError.commandFailed("The branch state changed. Review the push again.")
-            }
-            _ = try await reviewedUpstream(of: branch, in: root)
-            let destination = CommitPushDestination(branch: branch.name, route: .publish(remote: remote, newURL: url))
-            try await destination.configureRemoteIfNeeded(in: root)
-            _ = try await GitRepository.git(["remote", "get-url", "--push", "--", remote], in: root)
-            arguments = ["push", "--set-upstream", "--", remote, branch.id + ":" + branch.id]
-        case .push(let branch):
-            guard branch.pushUpstream != nil, try await GitIntegration.read(in: root) == nil,
-                  let upstream = try await reviewedUpstream(of: branch, in: root) else {
-                throw RepositoryReadError.commandFailed("The branch state changed. Review the push again.")
-            }
-            arguments = ["push", "--", upstream.remote, branch.commitID + ":" + upstream.ref]
-        case .pull(let branch):
-            let state = try await GitRepository.read(at: root)
-            guard state.branch == branch.name, state.headID == branch.commitID, state.integration == nil,
-                  let upstream = try await reviewedUpstream(of: branch, in: root) else {
-                throw RepositoryReadError.commandFailed("The current branch or its upstream changed. Refresh and try again.")
-            }
-            arguments = ["pull", "--ff-only", "--no-rebase", "--", upstream.remote, upstream.ref]
-        case .deleteBranch(let deletion, let forceLocal):
-            try await deletion.run(in: root, forceLocal: forceLocal)
-            return
-        case .stash: arguments = ["stash", "push", "--include-untracked"]
-        case .stashEntry(let action, let stash):
-            try await action.run(on: stash, in: root)
-            return
-        case .replaySwitch(let branch, let head, let target):
-            let state = try await GitRepository.read(at: root)
-            guard state.branch == branch, state.headID == head, state.integration == nil else {
-                throw RepositoryReadError.commandFailed("The branch changed. Refresh before switching.")
-            }
-            arguments = ["switch", "--no-guess", "--", target]
-        case .worktree(let action):
-            try await action.run(in: root)
-            return
-        case .switchTo(let name):
-            arguments = ["switch", "--no-guess", "--", name]
-        case .createAndSwitch(let name, let start):
-            arguments = ["switch", "-c", name, "--", start.commitID]
-        case .track(let name, let remote):
-            arguments = ["switch", "--track", "-c", name, "--", remote.id]
-        case .resolve(let conflict, let resolution):
-            try await conflict.apply(resolution, in: root)
-            return
-        case .continueIntegration(let integration):
-            arguments = ["-c", "core.editor=/usr/bin/true", integration.gitCommand, "--continue"]
-        case .abortIntegration(let integration):
-            arguments = [integration.gitCommand, "--abort"]
-        }
-        _ = try await GitRepository.git(arguments, in: root)
+        try await strategy.run(in: root)
     }
 
-    /// Validate the selected ref independently of the worktree's checked-out branch.
-    private func reviewedUpstream(of branch: RepositoryReference, in root: URL) async throws -> RemoteBranchTarget? {
-        let format = "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)"
-        let data = try await GitRepository.git(["for-each-ref", format, branch.id], in: root)
-        let fields = data.dropLast().split(separator: 0, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
-        guard fields.count == 5, branch.kind == .local, fields[0] == branch.id, fields[1] == branch.commitID,
-              fields[2] == (branch.upstreamID ?? "") else {
-            throw RepositoryReadError.commandFailed("The branch or its upstream changed. Refresh and try again.")
+    private var strategy: any GitBranchActionStrategy {
+        switch self {
+        case .fetch: FetchRemotesStrategy()
+        case .pushTag(let tag, let remote): PushTagStrategy(tag: tag, remote: remote)
+        case .deleteLocalTag(let tag): DeleteLocalTagStrategy(tag: tag)
+        case .deleteRemoteTag(let deletion): DeleteRemoteTagStrategy(deletion: deletion)
+        case .revision(let action): RevisionStrategy(action: action)
+        case .skipIntegration(let integration): SkipIntegrationStrategy(integration: integration)
+        case .pull(let branch): PullBranchStrategy(branch: branch)
+        case .push(let branch): PushBranchStrategy(branch: branch)
+        case .stash: StashChangesStrategy()
+        case .publish(let branch, let remote, let url): PublishBranchStrategy(branch: branch, remote: remote, newURL: url)
+        case .stashEntry(let action, let stash): StashEntryStrategy(action: action, stash: stash)
+        case .replaySwitch(let branch, let head, let target): ReplaySwitchStrategy(branch: branch, expectedHead: head, target: target)
+        case .deleteBranch(let deletion, let forceLocal): DeleteBranchStrategy(deletion: deletion, forceLocal: forceLocal)
+        case .worktree(let action): WorktreeStrategy(action: action)
+        case .switchTo(let name): SwitchBranchStrategy(name: name)
+        case .createAndSwitch(let name, let start): CreateAndSwitchStrategy(name: name, start: start)
+        case .track(let name, let remote): TrackBranchStrategy(name: name, remote: remote)
+        case .resolve(let conflict, let resolution): ResolveConflictStrategy(conflict: conflict, resolution: resolution)
+        case .continueIntegration(let integration): ContinueIntegrationStrategy(integration: integration)
+        case .abortIntegration(let integration): AbortIntegrationStrategy(integration: integration)
         }
-        guard branch.upstreamID != nil else { return nil }
-        guard !fields[3].isEmpty, fields[4].hasPrefix("refs/heads/") else {
-            throw RepositoryReadError.commandFailed("The upstream does not identify a destination branch.")
-        }
-        let upstream = RemoteBranchTarget(remote: fields[3], ref: fields[4])
-        guard upstream == branch.upstreamTarget else {
-            throw RepositoryReadError.commandFailed("The remote destination changed. Review the branch again.")
-        }
-        return upstream
     }
 }
 

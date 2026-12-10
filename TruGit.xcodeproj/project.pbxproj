@@ -26,6 +26,9 @@
 		A0000000000000000000013C /* RepositoryTabDrag.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0000000000000000000013D /* RepositoryTabDrag.swift */; };
 		A00000000000000000000120 /* CodeHighlighting.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000121 /* CodeHighlighting.swift */; };
 		A00000000000000000000122 /* GitBranchAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000123 /* GitBranchAction.swift */; };
+		A00000000000000000000290 /* GitBranchActionStrategy.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000291 /* GitBranchActionStrategy.swift */; };
+		A00000000000000000000292 /* GitRemoteActionStrategies.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000293 /* GitRemoteActionStrategies.swift */; };
+		A00000000000000000000294 /* DeleteRemoteTagSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000295 /* DeleteRemoteTagSheet.swift */; };
 		A00000000000000000000124 /* BranchDrag.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000125 /* BranchDrag.swift */; };
 		000000000000000000000068 /* RevisionAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000058 /* RevisionAction.swift */; };
 		000000000000000000000069 /* RevisionActionsSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000059 /* RevisionActionsSheet.swift */; };
@@ -148,6 +151,9 @@
 		A0000000000000000000013D /* RepositoryTabDrag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepositoryTabDrag.swift; sourceTree = "<group>"; };
 		A00000000000000000000121 /* CodeHighlighting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeHighlighting.swift; sourceTree = "<group>"; };
 		A00000000000000000000123 /* GitBranchAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitBranchAction.swift; sourceTree = "<group>"; };
+		A00000000000000000000291 /* GitBranchActionStrategy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitBranchActionStrategy.swift; sourceTree = "<group>"; };
+		A00000000000000000000293 /* GitRemoteActionStrategies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitRemoteActionStrategies.swift; sourceTree = "<group>"; };
+		A00000000000000000000295 /* DeleteRemoteTagSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeleteRemoteTagSheet.swift; sourceTree = "<group>"; };
 		A00000000000000000000125 /* BranchDrag.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BranchDrag.swift; sourceTree = "<group>"; };
 		000000000000000000000058 /* RevisionAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RevisionAction.swift; sourceTree = "<group>"; };
 		000000000000000000000059 /* RevisionActionsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RevisionActionsSheet.swift; sourceTree = "<group>"; };
@@ -382,12 +388,15 @@
 			isa = PBXGroup;
 			children = (
 				A00000000000000000000123 /* GitBranchAction.swift */,
+				A00000000000000000000291 /* GitBranchActionStrategy.swift */,
+				A00000000000000000000293 /* GitRemoteActionStrategies.swift */,
 				A00000000000000000000125 /* BranchDrag.swift */,
 				000000000000000000000058 /* RevisionAction.swift */,
 				000000000000000000000059 /* RevisionActionsSheet.swift */,
 				BA11C4000000000000000002 /* MergeBranchesSheet.swift */,
 				BA11C4000000000000000004 /* GraphBranchInspector.swift */,
 				B670D744A584411EB350831B /* CreateTagSheet.swift */,
+				A00000000000000000000295 /* DeleteRemoteTagSheet.swift */,
 				00000000000000000000005A /* CommitBatch.swift */,
 				00000000000000000000005B /* CommitBatchPlan.swift */,
 			);
@@ -677,6 +686,7 @@
 				BA11C4000000000000000001 /* MergeBranchesSheet.swift in Sources */,
 				BA11C4000000000000000003 /* GraphBranchInspector.swift in Sources */,
 				B670D744A584411EB350831A /* CreateTagSheet.swift in Sources */,
+				A00000000000000000000294 /* DeleteRemoteTagSheet.swift in Sources */,
 				00000000000000000000006A /* CommitBatch.swift in Sources */,
 				00000000000000000000006B /* CommitBatchPlan.swift in Sources */,
 				A00000000000000000000126 /* GitConflict.swift in Sources */,
@@ -689,6 +699,8 @@
 				A00000000000000000000136 /* WorktreeAction.swift in Sources */,
 				A00000000000000000000138 /* WorktreePanel.swift in Sources */,
 				A00000000000000000000122 /* GitBranchAction.swift in Sources */,
+				A00000000000000000000290 /* GitBranchActionStrategy.swift in Sources */,
+				A00000000000000000000292 /* GitRemoteActionStrategies.swift in Sources */,
 				A00000000000000000000120 /* CodeHighlighting.swift in Sources */,
 				A0000000000000000000001C /* RepositoryTabs.swift in Sources */,
 				A0000000000000000000013A /* RepositorySession.swift in Sources */,

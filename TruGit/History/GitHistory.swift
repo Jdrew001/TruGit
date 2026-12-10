@@ -36,6 +36,7 @@ struct RepositoryReference: Identifiable, Hashable, Sendable {
     let kind: Kind
     let commitID: String
     let upstreamID: String?
+    let tagObjectID: String?
     var upstreamTarget: RemoteBranchTarget? = nil
     var remoteTarget: RemoteBranchTarget? = nil
 
@@ -189,6 +190,7 @@ enum GitHistory {
             return RepositoryReference(
                 id: fields[0], name: String(fields[0].dropFirst(kind.prefix.count)),
                 kind: kind, commitID: commitID, upstreamID: fields[6].isEmpty ? nil : fields[6],
+                tagObjectID: kind == .tag ? fields[1] : nil,
                 upstreamTarget: !fields[7].isEmpty && fields[8].hasPrefix("refs/heads/") ? RemoteBranchTarget(remote: fields[7], ref: fields[8]) : nil,
                 remoteTarget: target, isGitHubRemote: target.map { gitHubRemotes.contains($0.remote) } ?? false
             )

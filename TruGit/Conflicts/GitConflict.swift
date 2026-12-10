@@ -185,26 +185,38 @@ struct GitConflict: Sendable {
             let resolved = try text.resolved(using: choices)
             try write(resolved, mode: mode, to: url)
         case .edited(let bytes, let choice):
-            let mode: Int
-            if let choice {
-                let side = choice == .left ? left : right
-                guard choice != .both, let side, ["100644", "100755"].contains(side.mode) else { throw ConflictError.special }
-                mode = side.mode == "100755" ? 0o755 : 0o644
-            } else {
-                guard case .regular(_, let currentMode) = state, text != nil else { throw ConflictError.special }
-                mode = currentMode
-            }
-            try write(bytes, mode: mode, to: url)
+            try write(bytes, mode: editedFileMode(for: choice), to: url)
         case .side(let choice):
-            guard choice != .both else { throw ConflictError.incomplete }
-            if (choice == .left ? left : right) == nil {
-                _ = try await GitRepository.git(["--literal-pathspecs", "rm", "-f", "--", path], in: root)
-                return
-            }
-            _ = try await GitRepository.git(["--literal-pathspecs", "checkout", choice == .left ? "--ours" : "--theirs", "--", path], in: root)
+            try await stageSide(choice, in: root)
+            return
         case .workingCopy:
             guard text?.hunks.isEmpty != false else { throw ConflictError.incomplete }
         }
+        try await stageResolution(in: root)
+    }
+
+    private func editedFileMode(for choice: ConflictChoice?) throws -> Int {
+        guard let choice else {
+            guard case .regular(_, let mode) = state, text != nil else { throw ConflictError.special }
+            return mode
+        }
+        guard choice != .both, let side = choice == .left ? left : right,
+              ["100644", "100755"].contains(side.mode) else { throw ConflictError.special }
+        return side.mode == "100755" ? 0o755 : 0o644
+    }
+
+    private func stageSide(_ choice: ConflictChoice, in root: URL) async throws {
+        guard choice != .both else { throw ConflictError.incomplete }
+        guard (choice == .left ? left : right) != nil else {
+            _ = try await GitRepository.git(["--literal-pathspecs", "rm", "-f", "--", path], in: root)
+            return
+        }
+        let side = choice == .left ? "--ours" : "--theirs"
+        _ = try await GitRepository.git(["--literal-pathspecs", "checkout", side, "--", path], in: root)
+        try await stageResolution(in: root)
+    }
+
+    private func stageResolution(in root: URL) async throws {
         _ = try await GitRepository.git(["--literal-pathspecs", "add", "--all", "--", path], in: root)
     }
 

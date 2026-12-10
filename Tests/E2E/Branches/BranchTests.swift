@@ -117,6 +117,82 @@ final class BranchTests: TruGitUITestCase {
         XCTAssertEqual(try repository.git("--git-dir", remote.path, "rev-parse", "verified-release^{}"), try repository.git("rev-parse", "HEAD"))
     }
 
+    func testDeleteLocalTagCanBeCancelledAndPreservesRemoteTag() throws {
+        let remote = repository.root.appendingPathComponent(".git/tags.git")
+        let ref = "refs/tags/release"
+        try repository.git("init", "--bare", remote.path)
+        try repository.git("remote", "add", "origin", remote.path)
+        try repository.git("tag", "-a", "release", "-m", "QA release")
+        try repository.git("tag", "keep-tag")
+        try repository.git("push", "origin", ref)
+        let original = try repository.git("rev-parse", ref)
+        launch()
+
+        let section = app.buttons["Tags, 2"]
+        if section.value as? String == "Collapsed" { clickVisible(section) }
+        let row = app.buttons["release, Tag"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.rightClick()
+        clickVisible(app.menuItems["Delete Local Tag…"])
+        clickVisible(app.buttons["Cancel"])
+        XCTAssertEqual(try repository.git("rev-parse", ref), original)
+
+        row.rightClick()
+        clickVisible(app.menuItems["Delete Local Tag…"])
+        clickVisible(app.buttons["Delete Local Tag"])
+        expectSuccess("Deleted local tag “release”")
+        expectGit("keep-tag", ["tag", "--list"])
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(try repository.git("--git-dir", remote.path, "rev-parse", ref), original)
+    }
+
+    func testDeleteRemoteTagsUsesPushDestinationAndKeepsLocalTag() throws {
+        let fetch = repository.root.appendingPathComponent(".git/fetch.git")
+        let push = repository.root.appendingPathComponent(".git/push.git")
+        let shared = "refs/tags/shared-tag"
+        let remoteOnly = "refs/tags/remote-only"
+        try repository.git("init", "--bare", fetch.path)
+        try repository.git("init", "--bare", push.path)
+        try repository.git("remote", "add", "origin", fetch.path)
+        try repository.git("remote", "set-url", "--push", "origin", push.path)
+        try repository.git("tag", "-a", "shared-tag", "-m", "Shared QA tag")
+        try repository.git("tag", "remote-only")
+        try repository.git("push", fetch.path, shared)
+        try repository.git("push", push.path, shared, remoteOnly)
+        try repository.git("config", "url.\(fetch.path).pushInsteadOf", push.path)
+        let remoteOnlyID = try repository.git("rev-parse", remoteOnly)
+        let sharedID = try repository.git("rev-parse", shared)
+        try repository.git("tag", "-d", "remote-only")
+        launch()
+
+        func reviewRemoteOnlyTag() {
+            app.menuButtons["Actions"].click()
+            app.menuItems["Delete Remote Tag…"].click()
+            clickVisible(app.sheets.staticTexts["remote-only"])
+        }
+
+        reviewRemoteOnlyTag()
+        clickVisible(app.sheets.buttons["Cancel"])
+        XCTAssertEqual(try repository.git("--git-dir", push.path, "rev-parse", remoteOnly), remoteOnlyID)
+
+        reviewRemoteOnlyTag()
+        clickVisible(app.sheets.buttons["Delete Remote Tag"])
+        expectSuccess("Deleted tag “remote-only” from origin")
+        expectGit("shared-tag", ["--git-dir", push.path, "tag", "--list"])
+
+        let section = app.buttons["Tags, 1"]
+        if section.value as? String == "Collapsed" { clickVisible(section) }
+        let row = app.buttons["shared-tag, Tag"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.rightClick()
+        app.menuItems["Delete Remote Tag…"].click()
+        clickVisible(app.sheets.buttons["Delete Remote Tag"])
+        expectSuccess("Deleted tag “shared-tag” from origin")
+        expectGit("", ["--git-dir", push.path, "tag", "--list"])
+        XCTAssertEqual(try repository.git("rev-parse", shared), sharedID)
+        XCTAssertEqual(try repository.git("--git-dir", fetch.path, "rev-parse", shared), sharedID)
+    }
+
     func testMergeChangesTreeAndCreatesTwoParentCommit() throws {
         try repository.git("switch", "-c", "topic")
         try repository.write("topic.txt", "merged content")

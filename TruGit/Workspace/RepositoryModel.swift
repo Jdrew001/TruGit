@@ -530,7 +530,6 @@ final class RepositoryModel {
     func performBranchAction(_ action: GitBranchAction, in tab: RepositoryTab, retrying failureID: UUID? = nil, retryRoot: URL? = nil) {
         guard !isLoading else { return }
         isLoading = true
-
         success = nil
         retryingFailureID = failureID
         Task {
@@ -538,106 +537,147 @@ final class RepositoryModel {
                 retryingFailureID = nil
                 isLoading = false
             }
-            do {
-                if let retryRoot, retryRoot != tab.root {
-                    let original = try await readWorktree(at: retryRoot, from: tab.snapshot)
-                    activateWorktree(original, in: tab)
-                }
-                if let owner = try await destinationWorktree(for: action, from: tab) {
-                    activateWorktree(owner, in: tab)
-                    let checkoutOnly: Bool
-                    switch action {
-                    case .switchTo: checkoutOnly = true
-                    case .revision(let request): checkoutOnly = request.operation == .checkout
-                    default: checkoutOnly = false
-                    }
-                    if checkoutOnly {
-                        success = Success(message: "Switched to worktree for " + owner.repository.branch)
-                        if owner.repository.integration != nil || !owner.repository.changes.isEmpty {
-                            tab.showWorkInProgress()
-                        } else if tab.pendingCommitBatch == nil, let branch = owner.checkedOutBranch {
-                            tab.selectReference(branch)
-                        }
-                        return
-                    }
-                }
-            } catch {
-                failure = Failure(title: action.failureTitle, message: error.localizedDescription)
-                return
+            await runAndRefreshBranchAction(action, in: tab, retrying: failureID, retryRoot: retryRoot)
+        }
+    }
+
+    private func runAndRefreshBranchAction(
+        _ action: GitBranchAction, in tab: RepositoryTab, retrying failureID: UUID?, retryRoot: URL?
+    ) async {
+        do {
+            guard try await prepareWorktreeForBranchAction(action, in: tab, retryRoot: retryRoot) else { return }
+        } catch {
+            failure = Failure(title: action.failureTitle, message: error.localizedDescription)
+            return
+        }
+
+        let before = tab.snapshot.repository
+        let actionFailure = await executeBranchAction(action, in: tab, root: before.root, retrying: failureID)
+        if await finishWorktreeRemovalIfNeeded(for: action, in: tab, actionFailure: actionFailure) { return }
+
+        do {
+            let snapshot = try await Self.readSnapshot(at: before.root)
+            tab.snapshot = snapshot
+            if actionFailure == nil { updateSwitchHistory(for: action, before: before, after: snapshot, in: tab) }
+            navigateAfterBranchAction(action, succeeded: actionFailure == nil, in: tab)
+        } catch {
+            if let actionFailure {
+                failure = Failure(title: actionFailure.title, message: actionFailure.message + "\n\nRefresh also failed.\n" + error.localizedDescription,
+                                  retry: actionFailure.retry)
+            } else {
+                failure = Failure(title: "Couldn’t Refresh Repository", message: error.localizedDescription)
             }
-            let before = tab.snapshot.repository
-            let root = before.root
-            tab.pushingTo = action.pushDestination
-            let actionError = await runBranchAction(action, in: root)
-            if actionError == nil { success = Success(message: action.successMessage) }
-            tab.pushingTo = nil
-            let pushFailure = actionError as? CommitPushFailure
-            let failureTitle = pushFailure == nil ? action.failureTitle : "Committed locally · Push failed"
-            let retry = pushFailure?.push.flatMap { RemoteRetry($0, in: root, pinPush: true) }
-                ?? (failureID != nil && failure?.id == failureID ? failure?.retry : nil)
-                ?? RemoteRetry(action, in: root)
-            if actionError == nil || pushFailure != nil, case .worktree(let work) = action {
-                tab.diff = nil
-                if case .commit = work { tab.commitDraft = CommitDraft() }
+            return
+        }
+
+        if let actionFailure {
+            failure = actionFailure
+        } else if let failureID, failure?.id == failureID {
+            failure = nil
+        }
+    }
+
+    /// Returns false when switching worktrees has already fulfilled the checkout.
+    private func prepareWorktreeForBranchAction(
+        _ action: GitBranchAction, in tab: RepositoryTab, retryRoot: URL?
+    ) async throws -> Bool {
+        if let retryRoot, retryRoot != tab.root {
+            let original = try await readWorktree(at: retryRoot, from: tab.snapshot)
+            activateWorktree(original, in: tab)
+        }
+        guard let owner = try await destinationWorktree(for: action, from: tab) else { return true }
+        activateWorktree(owner, in: tab)
+
+        switch action {
+        case .switchTo: break
+        case .revision(let request) where request.operation == .checkout: break
+        default: return true
+        }
+
+        success = Success(message: "Switched to worktree for " + owner.repository.branch)
+        if owner.repository.integration != nil || !owner.repository.changes.isEmpty {
+            tab.showWorkInProgress()
+        } else if tab.pendingCommitBatch == nil, let branch = owner.checkedOutBranch {
+            tab.selectReference(branch)
+        }
+        return false
+    }
+
+    private func executeBranchAction(
+        _ action: GitBranchAction, in tab: RepositoryTab, root: URL, retrying failureID: UUID?
+    ) async -> Failure? {
+        tab.pushingTo = action.pushDestination
+        let actionError = await runBranchAction(action, in: root)
+        if actionError == nil { success = Success(message: action.successMessage) }
+        tab.pushingTo = nil
+
+        let pushFailure = actionError as? CommitPushFailure
+        if actionError == nil || pushFailure != nil, case .worktree(let work) = action {
+            tab.diff = nil
+            if case .commit = work { tab.commitDraft = CommitDraft() }
+        }
+        guard let actionError else { return nil }
+
+        let title = pushFailure == nil ? action.failureTitle : "Committed locally · Push failed"
+        let retry = pushFailure?.push.flatMap { RemoteRetry($0, in: root, pinPush: true) }
+            ?? (failureID != nil && failure?.id == failureID ? failure?.retry : nil)
+            ?? RemoteRetry(action, in: root)
+        return Failure(title: title, message: actionError.localizedDescription, retry: retry)
+    }
+
+    private func finishWorktreeRemovalIfNeeded(
+        for action: GitBranchAction, in tab: RepositoryTab, actionFailure: Failure?
+    ) async -> Bool {
+        guard case .deleteBranch(let deletion, _) = action, let tree = deletion.worktree else { return false }
+        do {
+            let refreshed = try await Self.readSnapshot(at: deletion.commandRoot)
+            guard reconcileRemovedWorktree(tree, in: tab, with: refreshed) else { return false }
+            if let actionFailure {
+                failure = Failure(title: action.failureTitle, message: actionFailure.message)
             }
-            if case .deleteBranch(let deletion, _) = action, let tree = deletion.worktree {
-                do {
-                    let refreshed = try await Self.readSnapshot(at: deletion.commandRoot)
-                    if reconcileRemovedWorktree(tree, in: tab, with: refreshed) {
-                        if let actionError { failure = Failure(title: action.failureTitle, message: actionError.localizedDescription) }
-                        return
-                    }
-                } catch {
-                    failure = Failure(title: action.failureTitle, message: (actionError ?? error).localizedDescription)
-                    return
-                }
+        } catch {
+            failure = Failure(title: action.failureTitle, message: actionFailure?.message ?? error.localizedDescription)
+        }
+        return true
+    }
+
+    private func updateSwitchHistory(
+        for action: GitBranchAction, before: GitRepository, after snapshot: RepositorySnapshot, in tab: RepositoryTab
+    ) {
+        if case .switchTo = action, before.branch != snapshot.repository.branch,
+           let head = snapshot.repository.headID, before.headID != nil,
+           snapshot.references.contains(where: { $0.kind == .local && $0.name == before.branch }) {
+            tab.switchUndo = SwitchStep(from: snapshot.repository.branch, head: head, to: before.branch)
+            tab.switchRedo = nil
+        } else if case .replaySwitch(let from, _, let to) = action, let head = snapshot.repository.headID {
+            let reverse = SwitchStep(from: to, head: head, to: from)
+            if tab.switchUndo?.from == from {
+                tab.switchUndo = nil
+                tab.switchRedo = reverse
+            } else {
+                tab.switchRedo = nil
+                tab.switchUndo = reverse
             }
-            do {
-                let snapshot = try await Self.readSnapshot(at: root)
-                tab.snapshot = snapshot
-                if actionError == nil {
-                    if case .switchTo = action, before.branch != snapshot.repository.branch,
-                       let head = snapshot.repository.headID, before.headID != nil,
-                       snapshot.references.contains(where: { $0.kind == .local && $0.name == before.branch }) {
-                        tab.switchUndo = SwitchStep(from: snapshot.repository.branch, head: head, to: before.branch)
-                        tab.switchRedo = nil
-                    } else if case .replaySwitch(let from, _, let to) = action, let head = snapshot.repository.headID {
-                        let reverse = SwitchStep(from: to, head: head, to: from)
-                        if tab.switchUndo?.from == from { tab.switchUndo = nil; tab.switchRedo = reverse }
-                        else { tab.switchRedo = nil; tab.switchUndo = reverse }
-                    } else {
-                        tab.switchUndo = nil
-                        tab.switchRedo = nil
-                    }
-                }
-                if snapshot.repository.integration != nil {
-                    if actionError == nil || action.canPauseForConflicts { tab.diff = nil }
-                    tab.showWorkInProgress()
-                } else if case .stashEntry(let operation, _) = action, operation != .delete,
-                          !snapshot.repository.changes.isEmpty, actionError == nil || snapshot.repository.changes.contains(where: { $0.staged == .conflict }) {
-                    tab.diff = nil
-                    tab.showWorkInProgress()
-                } else if actionError == nil && action.returnsToHistory {
-                    tab.diff = nil
-                    tab.selection = .history
-                    if let head = snapshot.repository.headID {
-                        tab.commitJump = CommitJump(commitID: head)
-                    }
-                }
-            } catch {
-                if let actionError {
-                    failure = Failure(title: failureTitle, message: actionError.localizedDescription + "\n\nRefresh also failed.\n" + error.localizedDescription,
-                                      retry: retry)
-                } else {
-                    failure = Failure(title: "Couldn’t Refresh Repository", message: error.localizedDescription)
-                }
-                return
-            }
-            if let actionError {
-                failure = Failure(title: failureTitle, message: actionError.localizedDescription,
-                                  retry: retry)
-            } else if let failureID, failure?.id == failureID {
-                failure = nil
+        } else {
+            tab.switchUndo = nil
+            tab.switchRedo = nil
+        }
+    }
+
+    private func navigateAfterBranchAction(_ action: GitBranchAction, succeeded: Bool, in tab: RepositoryTab) {
+        let repository = tab.snapshot.repository
+        if repository.integration != nil {
+            if succeeded || action.canPauseForConflicts { tab.diff = nil }
+            tab.showWorkInProgress()
+        } else if case .stashEntry(let operation, _) = action, operation != .delete,
+                  !repository.changes.isEmpty, succeeded || repository.changes.contains(where: { $0.staged == .conflict }) {
+            tab.diff = nil
+            tab.showWorkInProgress()
+        } else if succeeded && action.returnsToHistory {
+            tab.diff = nil
+            tab.selection = .history
+            if let head = repository.headID {
+                tab.commitJump = CommitJump(commitID: head)
             }
         }
     }

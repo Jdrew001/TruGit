@@ -30,6 +30,8 @@ struct RepositoryWorkspace: View {
     @State private var commitBatch: CommitBatch?
     @State private var deleting: BranchDeletion?
     @State private var stashToDelete: GitStash?
+    @State private var tagToDelete: RepositoryReference?
+    @State private var remoteTagReview: RemoteTagReview?
 
     private var snapshot: RepositorySnapshot { tab.snapshot }
     private var repositoryPinKey: String { snapshot.commonDirectory.path }
@@ -125,6 +127,15 @@ struct RepositoryWorkspace: View {
         } message: { stash in
             Text("Remove \(stash.selector) “\(stash.subject)” from this repository’s stash list?")
         }
+        .alert("Delete Local Tag?", isPresented: confirmingTagDeletion, presenting: tagToDelete) { tag in
+            Button("Delete Local Tag", role: .destructive) {
+                if canMoveBranches { performBranchAction(.deleteLocalTag(tag)) }
+            }
+            .disabled(!canMoveBranches)
+            Button("Cancel", role: .cancel) {}
+        } message: { tag in
+            Text("Delete “\(tag.name)” from this local repository?")
+        }
         .sheet(item: $publishBranch) { branch in
             PublishBranchSheet(branch: branch, remotes: snapshot.remotes) { remote, url in
                 performBranchAction(.publish(branch, remote: remote, newURL: url))
@@ -135,6 +146,13 @@ struct RepositoryWorkspace: View {
             CreateTagSheet(point: point, tags: Set(snapshot.references.filter { $0.kind == .tag }.map(\.name)),
                            remotes: snapshot.remotes) { performBranchAction(.revision($0)) }
                 .appZoomTypography()
+        }
+        .sheet(item: $remoteTagReview) { review in
+            DeleteRemoteTagSheet(review: review, canDelete: canMoveBranches && tab.root == review.root) { deletion in
+                guard canMoveBranches, tab.root == review.root else { return }
+                performBranchAction(.deleteRemoteTag(deletion))
+            }
+            .appZoomTypography()
         }
         .sheet(item: $deleting) { choice in
             BranchDeletePrompt(choice: choice) { deletion, force in
@@ -238,6 +256,7 @@ struct RepositoryWorkspace: View {
                     Button("Branch Actions…", systemImage: "arrow.triangle.branch") { showActions(RevisionPoint(current)) }
                         .disabled(!canMoveBranches)
                 }
+                if !snapshot.remotes.isEmpty { remoteTagDeleteButton() }
                 Button("Fetch All Remotes", systemImage: "arrow.down.to.line") { performBranchAction(.fetch) }.disabled(!canChangeBranch)
                 Button("Refresh Repository", action: refresh).disabled(!canChangeBranch)
                 Button("Reveal Repository in Finder") { NSWorkspace.shared.activateFileViewerSelecting([tab.root]) }
@@ -321,6 +340,10 @@ struct RepositoryWorkspace: View {
 
     private var namingBranch: Binding<Bool> {
         Binding(get: { branchDraft != nil }, set: { if !$0 { branchDraft = nil } })
+    }
+
+    private var confirmingTagDeletion: Binding<Bool> {
+        Binding(get: { tagToDelete != nil }, set: { if !$0 { tagToDelete = nil } })
     }
 
     private var trimmedBranchName: String {
@@ -913,10 +936,21 @@ struct RepositoryWorkspace: View {
         Button("Copy Commit Hash", systemImage: "number") {
             copy(reference.commitID)
         }
-        if reference.kind != .tag {
-            Divider()
+        Divider()
+        if reference.kind == .tag {
+            Button("Delete Local Tag…", systemImage: "trash", role: .destructive) { tagToDelete = reference }
+                .disabled(!canMoveBranches || reference.tagObjectID == nil)
+            if !snapshot.remotes.isEmpty { remoteTagDeleteButton(preferredTag: reference.name) }
+        } else {
             deletionMenu(reference)
         }
+    }
+
+    private func remoteTagDeleteButton(preferredTag: String? = nil) -> some View {
+        Button("Delete Remote Tag…", systemImage: "trash") {
+            remoteTagReview = RemoteTagReview(root: tab.root, remotes: snapshot.remotes, preferredTag: preferredTag)
+        }
+        .disabled(!canMoveBranches)
     }
 
     private func deletionChoices(_ ref: RepositoryReference) -> [BranchDeletion] {

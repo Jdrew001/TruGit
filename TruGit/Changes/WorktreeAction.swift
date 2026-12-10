@@ -98,48 +98,104 @@ enum WorktreeAction: Sendable {
         guard repo.integration == nil, !repo.changes.contains(where: { $0.staged == .conflict }) else {
             throw RepositoryReadError.commandFailed("Resolve the current Git operation before changing the index here.")
         }
-        let args: [String]
+        try await strategy.run(in: root, repository: repo)
+    }
+
+    private var strategy: any WorktreeOperationStrategy {
         switch self {
-        case .stage(let paths):
-            args = ["--literal-pathspecs", "add", "-A", "--"] + (paths ?? ["."])
-        case .unstage(let paths):
-            args = ["--literal-pathspecs", "reset", "-q", "--"] + (paths ?? ["."])
+        case .stage(let paths): StageWorktreeStrategy(paths: paths)
+        case .unstage(let paths): UnstageWorktreeStrategy(paths: paths)
         case .commit(let draft, let head, let destination):
-            guard destination == nil || destination?.branch == repo.branch else {
-                throw RepositoryReadError.commandFailed("The current branch changed. Review your staged changes again.")
-            }
-            guard head == repo.headID, draft.amendment == nil || (head != nil && draft.amendHead == head) else {
-                throw RepositoryReadError.commandFailed("HEAD changed. Review the current commit before committing.")
-            }
-            let message = draft.active
-            let summary = message.summary.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !summary.isEmpty else { throw RepositoryReadError.commandFailed("Enter a commit summary.") }
-            try await destination?.configureRemoteIfNeeded(in: root)
-            args = ["commit"] + (draft.amendment == nil ? [] : ["--amend"])
-                + ["-m", summary] + (message.body.isEmpty ? [] : ["-m", message.body])
-        case .discardUnstaged(let reviewed):
-            let current = Dictionary(uniqueKeysWithValues: repo.changes.map { ($0.id, $0) })
-            let unstaged = reviewed
-            guard !unstaged.isEmpty, unstaged.allSatisfy({ $0.workingTree != nil && current[$0.id] == $0 }) else {
-                throw RepositoryReadError.commandFailed("The file list changed. Review the unstaged changes again.")
-            }
-            let newFiles = unstaged.filter { $0.workingTree == .untracked }
-            for file in newFiles {
-                let values = try root.appendingPathComponent(file.path).resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-                guard values.isDirectory != true || values.isSymbolicLink == true else {
-                    throw RepositoryReadError.commandFailed("Manage the untracked directory \(file.path) separately.")
-                }
-            }
-            let tracked = unstaged.filter { $0.workingTree != .untracked }.map(\.path)
-            if !tracked.isEmpty {
-                _ = try await GitRepository.git(["--literal-pathspecs", "restore", "--worktree", "--"] + tracked, in: root)
-            }
-            for file in newFiles {
-                try FileManager.default.trashItem(at: root.appendingPathComponent(file.path), resultingItemURL: nil)
-            }
-            return
+            CommitWorktreeStrategy(draft: draft, expectedHead: head, destination: destination)
+        case .discardUnstaged(let changes): DiscardWorktreeStrategy(reviewed: changes)
         }
-        _ = try await GitRepository.git(args, in: root)
-        if case .commit(_, _, let destination) = self { try await destination?.pushCommittedChanges(in: root) }
+    }
+}
+
+private protocol WorktreeOperationStrategy {
+    func run(in root: URL, repository: GitRepository) async throws
+}
+
+private final class StageWorktreeStrategy: WorktreeOperationStrategy {
+    private let paths: [String]?
+
+    init(paths: [String]?) {
+        self.paths = paths
+    }
+
+    func run(in root: URL, repository _: GitRepository) async throws {
+        _ = try await GitRepository.git(["--literal-pathspecs", "add", "-A", "--"] + (paths ?? ["."]), in: root)
+    }
+}
+
+private final class UnstageWorktreeStrategy: WorktreeOperationStrategy {
+    private let paths: [String]?
+
+    init(paths: [String]?) {
+        self.paths = paths
+    }
+
+    func run(in root: URL, repository _: GitRepository) async throws {
+        _ = try await GitRepository.git(["--literal-pathspecs", "reset", "-q", "--"] + (paths ?? ["."]), in: root)
+    }
+}
+
+private final class CommitWorktreeStrategy: WorktreeOperationStrategy {
+    private let draft: CommitDraft
+    private let expectedHead: String?
+    private let destination: CommitPushDestination?
+
+    init(draft: CommitDraft, expectedHead: String?, destination: CommitPushDestination?) {
+        self.draft = draft
+        self.expectedHead = expectedHead
+        self.destination = destination
+    }
+
+    func run(in root: URL, repository: GitRepository) async throws {
+        guard destination == nil || destination?.branch == repository.branch else {
+            throw RepositoryReadError.commandFailed("The current branch changed. Review your staged changes again.")
+        }
+        guard expectedHead == repository.headID,
+              draft.amendment == nil || (expectedHead != nil && draft.amendHead == expectedHead) else {
+            throw RepositoryReadError.commandFailed("HEAD changed. Review the current commit before committing.")
+        }
+        let message = draft.active
+        let summary = message.summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !summary.isEmpty else { throw RepositoryReadError.commandFailed("Enter a commit summary.") }
+
+        try await destination?.configureRemoteIfNeeded(in: root)
+        let amend = draft.amendment == nil ? [] : ["--amend"]
+        let body = message.body.isEmpty ? [] : ["-m", message.body]
+        _ = try await GitRepository.git(["commit"] + amend + ["-m", summary] + body, in: root)
+        try await destination?.pushCommittedChanges(in: root)
+    }
+}
+
+private final class DiscardWorktreeStrategy: WorktreeOperationStrategy {
+    private let reviewed: [FileChange]
+
+    init(reviewed: [FileChange]) {
+        self.reviewed = reviewed
+    }
+
+    func run(in root: URL, repository: GitRepository) async throws {
+        let current = Dictionary(uniqueKeysWithValues: repository.changes.map { ($0.id, $0) })
+        guard !reviewed.isEmpty, reviewed.allSatisfy({ $0.workingTree != nil && current[$0.id] == $0 }) else {
+            throw RepositoryReadError.commandFailed("The file list changed. Review the current changes again.")
+        }
+        let newFiles = reviewed.filter { $0.workingTree == .untracked }
+        for file in newFiles {
+            let values = try root.appendingPathComponent(file.path).resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard values.isDirectory != true || values.isSymbolicLink == true else {
+                throw RepositoryReadError.commandFailed("Manage the untracked directory \(file.path) separately.")
+            }
+        }
+        let tracked = reviewed.filter { $0.workingTree != .untracked }.map(\.path)
+        if !tracked.isEmpty {
+            _ = try await GitRepository.git(["--literal-pathspecs", "restore", "--worktree", "--"] + tracked, in: root)
+        }
+        for file in newFiles {
+            try FileManager.default.trashItem(at: root.appendingPathComponent(file.path), resultingItemURL: nil)
+        }
     }
 }

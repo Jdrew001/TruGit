@@ -28,20 +28,10 @@ struct ConflictDiffView: View {
                 Spacer()
                 if let document {
                     Button(zoomed: "Save and Stage") {
-                        if let draft, draft.remaining == 0 {
-                            if draft.hasManualEdits {
-                                save(document, .edited(Data(draft.string.utf8), side: fileChoice))
-                            } else if let fileChoice {
-                                save(document, .side(fileChoice))
-                            } else {
-                                save(document, .hunks(draft.choices))
-                            }
-                        } else if let fileChoice {
-                            save(document, .side(fileChoice))
-                        }
+                        if let resolution = resolutionToSave() { save(document, resolution) }
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(busy || stale || !(draft.map { $0.remaining == 0 } ?? (fileChoice != nil)))
+                    .disabled(!canSaveResolution)
                 }
             }
             .padding(zoom(12))
@@ -101,6 +91,18 @@ struct ConflictDiffView: View {
                 document = nil
             }
         }
+    }
+
+    private var canSaveResolution: Bool {
+        !busy && !stale && (draft.map { $0.remaining == 0 } ?? (fileChoice != nil))
+    }
+
+    private func resolutionToSave() -> ConflictResolution? {
+        guard canSaveResolution else { return nil }
+        guard let draft else { return fileChoice.map(ConflictResolution.side) }
+        if draft.hasManualEdits { return .edited(Data(draft.string.utf8), side: fileChoice) }
+        if let fileChoice { return .side(fileChoice) }
+        return .hunks(draft.choices)
     }
 
     private func conflictPanes(_ text: ConflictText) -> some View {
