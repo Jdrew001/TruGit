@@ -25,10 +25,11 @@ struct RepositorySnapshot: Identifiable, Sendable {
 
     func graphBadges(in graph: CommitGraph) -> [GraphReferenceBadge] {
         let ghosts = upstreamGhosts.filter { graph.indexByID[$0.reference.commitID] != nil }
-        guard !ghosts.isEmpty else { return referenceBadges }
+        guard !ghosts.isEmpty else { return GraphReferenceBadge.combiningReleasePairs(referenceBadges) }
         let representedRemotes = Set(ghosts.filter { $0.reference.kind == .remote }.map(\.reference.id))
         let otherReferences = references.filter { !representedRemotes.contains($0.id) }
-        return ghosts + GraphReferenceBadge.grouped(otherReferences, currentBranch: repository.branch, remoteNames: remotes)
+        let badges = GraphReferenceBadge.grouped(otherReferences, currentBranch: repository.branch, remoteNames: remotes)
+        return ghosts + GraphReferenceBadge.combiningReleasePairs(badges)
     }
 
     func incomingUpstream(for branch: RepositoryReference) -> RepositoryReference? {

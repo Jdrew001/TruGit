@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 
 /// One displayed name can point to several independently actionable Git refs.
@@ -67,14 +68,64 @@ struct GraphReferenceBadge: Identifiable, Sendable {
         }
     }
 
+    static func combiningReleasePairs(_ badges: [Self]) -> [Self] {
+        let prefix = "shipstack/releases/"
+        let tags = Dictionary(uniqueKeysWithValues: badges.filter { $0.reference.kind == .tag }.map { ($0.name, $0.reference) })
+        var remotesByTag: [String: [RepositoryReference]] = [:]
+        var pairedIDs = Set<String>()
+        for badge in badges where !badge.isUpstreamGhost && badge.reference.kind == .remote && badge.name.hasPrefix(prefix) {
+            let version = String(badge.name.dropFirst(prefix.count))
+            guard let tag = tags[version], !badge.remotes.isEmpty,
+                  badge.remotes.allSatisfy({ $0.commitID == tag.commitID }) else { continue }
+            remotesByTag[tag.id, default: []].append(contentsOf: badge.remotes)
+            pairedIDs.insert(badge.id)
+        }
+        return badges.compactMap { badge in
+            if pairedIDs.contains(badge.id) { return nil }
+            guard let remotes = remotesByTag[badge.id] else { return badge }
+            return Self(name: badge.name, reference: badge.reference, remotes: remotes)
+        }
+    }
+
     func width(checkedOut: Bool) -> CGFloat {
         let checkedOut = checkedOut && !isUpstreamGhost
         let font = NSFont.systemFont(ofSize: 11, weight: checkedOut ? .semibold : .medium)
         let nameWidth = (name as NSString).size(withAttributes: [.font: font]).width
-        let paired = reference.kind == .local && !remotes.isEmpty
-        let indicatorWidth = behindCount > 0 ? CGFloat(16 + String(behindCount).count * 6) : 21
-        return ceil(nameWidth) + 10 + indicatorWidth + (paired ? 17 : 0) + (checkedOut ? 15 : 0)
+        let paired = reference.kind != .remote && !remotes.isEmpty
+        let indicatorWidth = behindCount > 0 ? CGFloat(16 + String(behindCount).count * 6) : 17
+        return ceil(nameWidth) + 10 + indicatorWidth + (paired ? 14 : 0) + (checkedOut ? 13 : 0)
     }
+}
+
+struct GraphReferenceLayout {
+    let visible: ArraySlice<GraphReferenceBadge>
+    let hidden: ArraySlice<GraphReferenceBadge>
+
+    init(_ badges: [GraphReferenceBadge], available: CGFloat, preferredID: String?,
+         isCheckedOut: (RepositoryReference) -> Bool) {
+        let ordered = preferredID.flatMap { id in badges.first { $0.id == id } }.map { preferred in
+            [preferred] + badges.filter { $0.id != preferred.id }
+        } ?? badges
+        var used: CGFloat = 0
+        var count = ordered.count
+        for (index, badge) in ordered.enumerated() {
+            used += badge.width(checkedOut: isCheckedOut(badge.reference)) + (index == 0 ? 0 : 4)
+            let remaining = ordered.count - index - 1
+            let overflow: CGFloat = remaining == 0 ? 0 : CGFloat(23 + String(remaining).count * 6)
+            if used + overflow > available {
+                let roomForTruncatedBadge = available >= 48 + overflow
+                count = index == 0 && (remaining == 0 || roomForTruncatedBadge) ? 1 : index
+                break
+            }
+        }
+        visible = ordered.prefix(count)
+        hidden = ordered.dropFirst(count)
+    }
+}
+
+@MainActor @Observable
+final class GraphReferencePromotion {
+    var badgeID: String?
 }
 
 /// The branch name opens the local tip when available. Each location opens its own tip.
@@ -91,16 +142,18 @@ struct BranchLocationLabel<MenuItems: View>: View {
     var body: some View {
         HStack(spacing: 0) {
             target(badge.reference) {
-                HStack(spacing: zoom(4)) {
+                HStack(spacing: zoom(3)) {
                     if checkedOut {
-                        Image(systemName: "checkmark").fontWeight(.bold).frame(width: zoom(11))
+                        Image(systemName: "checkmark").fontWeight(.bold).frame(width: zoom(10))
                     }
+                    if badge.reference.kind == .tag { glyph(badge.reference).foregroundStyle(.secondary) }
                     Text(verbatim: badge.name)
                         .lineLimit(1)
-                        .truncationMode(.tail)
+                        .truncationMode(.middle)
+                        .layoutPriority(1)
                     if badge.behindCount > 0 {
                         BranchBehindCount(count: badge.behindCount).opacity(0.78)
-                    } else if badge.reference.kind != .remote || badge.remotes.count == 1 {
+                    } else if badge.reference.kind == .local || (badge.reference.kind == .remote && badge.remotes.count == 1) {
                         glyph(badge.reference)
                     }
                 }
@@ -123,21 +176,22 @@ struct BranchLocationLabel<MenuItems: View>: View {
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .accessibilityLabel("Remotes for " + badge.name)
                 .help(badge.remotes.map(\.name).joined(separator: ", "))
-            } else if badge.reference.kind == .local, let remote = badge.remotes.first {
+            } else if badge.reference.kind != .remote, let remote = badge.remotes.first {
                 target(remote) { glyph(remote) }.fixedSize()
             }
         }
     }
 
     private func glyph(_ ref: RepositoryReference) -> some View {
-        ReferenceLocationIcon(reference: ref).frame(width: zoom(17), height: zoom(17))
+        ReferenceLocationIcon(reference: ref).frame(width: zoom(14), height: zoom(17))
     }
 
     private func target(_ ref: RepositoryReference, @ViewBuilder content: () -> some View) -> some View {
         let location = checkedOut && ref.kind == .local ? "checked-out local branch" : ref.locationLabel
         let upstreamStatus = badge.upstreamStatus
         let behind = ref.id == badge.reference.id ? badge.behindDetail : nil
-        let hint = [upstreamStatus ?? (ref.name + " · " + location), behind, String(ref.commitID.prefix(7))]
+        let description = ref.kind == .tag ? "Tag" : ref.name + " · " + location
+        let hint = [upstreamStatus ?? description, behind, String(ref.commitID.prefix(7))]
             .compactMap { $0 }.joined(separator: " · ")
         return content()
             .contentShape(Rectangle())

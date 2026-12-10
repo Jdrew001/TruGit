@@ -127,6 +127,7 @@ struct HistoryColumns: Equatable {
 
     subscript(_ column: HistoryColumn) -> CGFloat { widths[column] ?? zoom(column.limits.lowerBound) }
     var refs: CGFloat { self[.refs] }
+    var referenceLabelWidth: CGFloat { max(0, refs - zoom(10)) }
     var graph: CGFloat { self[.graph] }
     var message: CGFloat { self[.message] }
     var author: CGFloat { self[.author] }
@@ -276,16 +277,15 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
     let canAct: Bool
     let onDrop: (BranchDrag, RevisionPoint) -> Bool
     let expandedBadges: ([GraphReferenceBadge]) -> AnyView
-    @ViewBuilder let badges: ([GraphReferenceBadge], Int) -> Badges
+    @ViewBuilder let badges: ([GraphReferenceBadge], Int, GraphReferencePromotion) -> Badges
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSScrollView {
         let table = HistoryTableView()
         table.contextMenuForRow = { [weak coordinator = context.coordinator] index, ref in coordinator?.contextMenu(at: index, clicked: ref) }
-        table.hoverReferences = { [weak coordinator = context.coordinator] row in
-            guard let coordinator, let point = coordinator.point(at: row), let badges = coordinator.badgesByCommit[point.oid] else { return nil }
-            return (point.oid, badges, { coordinator.parent.expandedBadges(badges) })
+        table.hoverReferences = { [weak coordinator = context.coordinator] row, dragging in
+            coordinator?.referencePreview(at: row, dragging: dragging)
         }
         table.root = snapshot.repository.root
         table.setDraggingSourceOperationMask(.copy, forLocal: true)
@@ -371,6 +371,9 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                     coordinator.badgesByCommit[anchor.commitID, default: []].append(badge)
                 }
             }
+            coordinator.promotedReferences = coordinator.promotedReferences.filter { commit, promotion in
+                coordinator.badgesByCommit[commit]?.contains { $0.id == promotion.badgeID } == true
+            }
             table.reloadData()
         } else if actionsChanged || themeChanged || avatarsChanged || zoomChanged || focusedReferenceChanged {
             // Hosted badges capture their colors and actions when their row is configured.
@@ -429,6 +432,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         fileprivate var counts = WorkingChangeCounts([])
         var refs: [String: [RepositoryReference]] = [:]
         var badgesByCommit: [String: [GraphReferenceBadge]] = [:]
+        var promotedReferences: [String: GraphReferencePromotion] = [:]
         var jump: CommitJump?
         var updating = false
         var selectedStashID: String?
@@ -515,12 +519,29 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             cell.configure(item, columns: parent.columns,
                            head: item.id == parent.snapshot.repository.headID, theme: parent.theme,
                            preset: parent.avatarAppearance.preset(for: item.commit.avatarIdentity),
-                           badges: badges.isEmpty ? nil : AnyView(parent.badges(badges, item.color)
+                           badges: badges.isEmpty ? nil : AnyView(parent.badges(badges, item.color, referencePromotion(at: item.id))
                             .environment(\.appZoom, .constant(parent.zoom)).id(item.id)))
             cell.configureStashBadge(graph.stashesByBase[item.id] ?? [], selectedID: selectedStashID,
                                      open: { [weak self] badge in self?.openStashes(for: item.commit, from: badge) },
                                      menu: { [weak self] stashes in self?.stashBadgeMenu(for: stashes) })
             return cell
+        }
+
+        private func referencePromotion(at commit: String) -> GraphReferencePromotion {
+            if let promotion = promotedReferences[commit] { return promotion }
+            let promotion = GraphReferencePromotion()
+            promotedReferences[commit] = promotion
+            return promotion
+        }
+
+        func referencePreview(at row: Int, dragging: Bool) -> (String, [GraphReferenceBadge], () -> AnyView)? {
+            guard let point = point(at: row), let badges = badgesByCommit[point.oid] else { return nil }
+            let layout = GraphReferenceLayout(badges, available: parent.columns.referenceLabelWidth / parent.zoom.scale,
+                                              preferredID: promotedReferences[point.oid]?.badgeID,
+                                              isCheckedOut: parent.snapshot.isCheckedOut)
+            let shown = dragging ? badges : Array(layout.hidden)
+            guard !shown.isEmpty else { return nil }
+            return (point.oid, shown, { self.parent.expandedBadges(shown) })
         }
 
         func point(at row: Int) -> RevisionPoint? {
@@ -808,6 +829,12 @@ private final class HistoryCommitScrollView: NSScrollView {
     var didScrollHorizontally: ((CGFloat) -> Void)?
     private var reportedOffset: CGFloat = 0
 
+    override func accessibilityChildren() -> [Any]? {
+        let children = super.accessibilityChildren()
+        guard let preview = (documentView as? HistoryTableView)?.referencePreview.accessibilityOverlay else { return children }
+        return (children ?? []) + [preview]
+    }
+
     override func reflectScrolledClipView(_ clipView: NSClipView) {
         super.reflectScrolledClipView(clipView)
         guard clipView === contentView, clipView.bounds.minX != reportedOffset else { return }
@@ -837,7 +864,7 @@ final class HistoryTableView: NSTableView {
     var draggedCommits: BranchDrag?
 
     let referencePreview = GraphReferencePreview()
-    var hoverReferences: ((Int) -> (String, [GraphReferenceBadge], () -> AnyView)?)?
+    var hoverReferences: ((Int, Bool) -> (String, [GraphReferenceBadge], () -> AnyView)?)?
     private var departingCommit: String?
     private var mouseMonitor: Any?
     private var hoverArea: NSTrackingArea?
@@ -894,8 +921,8 @@ final class HistoryTableView: NSTableView {
         let location = convert(windowPoint, from: nil)
         let index = row(at: location)
         guard visibleRect.contains(location), index >= 0, let cell = view(atColumn: 0, row: index, makeIfNecessary: false) as? CommitCell,
-              let anchor = cell.hoverAnchor(at: cell.convert(location, from: self)),
-              let (commitID, badges, content) = hoverReferences?(index) else {
+              let anchor = cell.referenceAnchor(at: cell.convert(location, from: self), includeLabels: immediately),
+              let (commitID, badges, content) = hoverReferences?(index, immediately) else {
             departingCommit = nil
             referencePreview.dismiss()
             return
@@ -909,7 +936,7 @@ final class HistoryTableView: NSTableView {
             referencePreview.dismiss()
             return
         }
-        referencePreview.hover(badges, at: commitID, anchor: convert(anchor, from: cell), in: self,
+        referencePreview.hover(badges, at: immediately ? commitID : commitID + ":overflow", anchor: convert(anchor, from: cell), in: self,
                                theme: theme, zoom: zoom, immediately: immediately, content: content)
         referencePreview.updateHighlight(at: windowPoint, in: window)
     }
@@ -1075,7 +1102,7 @@ private final class CommitCell: NSTableCellView {
         let textHeight = zoom(16)
         let y = (bounds.height - textHeight) / 2
         let messageX = c.refs + c.graph
-        host?.frame = CGRect(x: zoom(5), y: zoom(3), width: max(0, c.refs - zoom(10)), height: bounds.height - zoom(6))
+        host?.frame = CGRect(x: zoom(5), y: zoom(3), width: c.referenceLabelWidth, height: bounds.height - zoom(6))
         let reserved = stashBadge.map { $0.width(for: zoom) + zoom(6) } ?? 0
         let subjectWidth = max(0, c.message - zoom(10) - reserved)
         subject.frame = CGRect(x: messageX + zoom(5), y: y, width: subjectWidth, height: textHeight)
@@ -1101,11 +1128,16 @@ private final class CommitCell: NSTableCellView {
     }
 
     func hoverAnchor(at location: NSPoint) -> NSRect? {
+        referenceAnchor(at: location, includeLabels: true)
+    }
+
+    func referenceAnchor(at location: NSPoint, includeLabels: Bool) -> NSRect? {
         guard let host, let row else { return nil }
-        if host.frame.contains(location) { return host.frame }
+        if includeLabels && host.frame.contains(location) { return host.frame }
         let markerX = HistoryGraphStroke.visibleMarkerX(graphX(lane: row.column), in: graphBounds, zoom: zoom)
         let node = NSRect(x: markerX - zoom(11), y: bounds.midY - zoom(11), width: zoom(22), height: zoom(22))
-        return node.contains(location) ? host.frame : nil
+        guard node.contains(location) else { return nil }
+        return includeLabels ? host.frame : node
     }
 
     override func draw(_ dirtyRect: NSRect) {

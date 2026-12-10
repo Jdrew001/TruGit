@@ -1414,9 +1414,9 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
                     pinnedIDs: Set(pins.map(\.id)), togglePin: togglePin,
                     openActions: openActions, openBatch: openBatch, createTag: createTag,
                     selectStash: selectStash, stashMenuItems: stashMenuItems, canAct: canAct,
-                    onDrop: onDrop, expandedBadges: expandedBadges) { references, colorIndex in
+                    onDrop: onDrop, expandedBadges: expandedBadges) { references, colorIndex, promotion in
             BranchBadges(groups: references, snapshot: snapshot, tint: Color(nsColor: BranchColors.graph(colorIndex, using: theme)),
-                         badge: referenceBadge, actions: referenceMenu)
+                         promotion: promotion, badge: referenceBadge, actions: referenceMenu)
         }
     }
 
@@ -1488,18 +1488,21 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
         let focusedGhost = badge.isUpstreamGhost && selectedReference?.id == badge.reference.id
         let color = snapshot.colors.graphColor(for: badge.ghostOf ?? badge.reference, using: theme)
         let shape = RoundedRectangle(cornerRadius: zoom(4))
-        let fill = current ? 0.36 : 0.22
+        let fill = current ? 0.26 : 0.10
+        let background = badge.reference.kind == .tag ? Color.primary.opacity(0.07) : color.opacity(fill)
         return locationLabel(badge)
             .font(.system(size: zoom(11), weight: current ? .semibold : .medium))
             .foregroundStyle(Color.white.opacity(current ? 1 : 0.88))
             .padding(.horizontal, zoom(5))
             .padding(.vertical, zoom(1))
-            .background(color.opacity(badge.isUpstreamGhost ? (focusedGhost ? 0.15 : 0.04) : fill), in: shape)
+            .background(badge.isUpstreamGhost ? color.opacity(focusedGhost ? 0.15 : 0.04) : background, in: shape)
             .overlay {
                 if badge.isUpstreamGhost {
                     shape.strokeBorder(color.opacity(focusedGhost ? 0.80 : 0.48),
                                        style: StrokeStyle(lineWidth: zoom(1), dash: [zoom(2), zoom(2)]))
                         .allowsHitTesting(false)
+                } else if current {
+                    shape.strokeBorder(color.opacity(0.35)).allowsHitTesting(false)
                 }
             }
     }
@@ -1873,32 +1876,29 @@ private struct CommitSearch: View {
 
 private struct BranchBadges<Badge: View, Actions: View>: View {
     @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.appTheme) private var theme
     let groups: [GraphReferenceBadge]
     let snapshot: RepositorySnapshot
     let tint: Color
+    let promotion: GraphReferencePromotion
     @ViewBuilder let badge: (GraphReferenceBadge) -> Badge
     @ViewBuilder let actions: (RepositoryReference) -> Actions
-    @State private var pinnedID: String?
-
     var body: some View {
         GeometryReader { geo in
-            let ordered = pinnedID.flatMap { id in groups.first { $0.id == id } }.map { pinned in
-                [pinned] + groups.filter { $0.id != pinned.id }
-            } ?? groups
-            let widths = ordered.map { $0.width(checkedOut: snapshot.isCheckedOut($0.reference)) }
-            let count = visibleCount(widths, available: geo.size.width / zoom.scale)
-            let hidden = ordered.dropFirst(count)
+            let layout = GraphReferenceLayout(groups, available: geo.size.width / zoom.scale,
+                                              preferredID: promotion.badgeID, isCheckedOut: snapshot.isCheckedOut)
             HStack(spacing: 0) {
-                HStack(spacing: zoom(3)) {
-                    ForEach(ordered.prefix(count)) { group in badge(group) }
-                    if !hidden.isEmpty { overflow(hidden) }
+                HStack(spacing: zoom(4)) {
+                    ForEach(layout.visible) { group in badge(group) }
+                    if !layout.hidden.isEmpty { overflow(layout.hidden) }
                 }
                 .layoutPriority(1)
-                Rectangle().fill(tint.opacity(0.32)).frame(height: 1)
+                Rectangle().fill(tint.opacity(0.20)).frame(height: 1)
                     .accessibilityHidden(true)
                     .allowsHitTesting(false)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .clipped()
         }
     }
 
@@ -1906,7 +1906,7 @@ private struct BranchBadges<Badge: View, Actions: View>: View {
         Menu {
             ForEach(hidden) { group in
                 Menu(group.upstreamStatus ?? group.name) {
-                    Button("Show Label in Graph") { pinnedID = group.id }
+                    Button("Show Label in Graph") { promotion.badgeID = group.id }
                     Divider()
                     if group.references.count == 1 {
                         actions(group.reference)
@@ -1919,6 +1919,11 @@ private struct BranchBadges<Badge: View, Actions: View>: View {
             }
         } label: {
             Text("+\(hidden.count)").font(.system(size: zoom(10), weight: .semibold))
+                .monospacedDigit()
+                .padding(.horizontal, zoom(4))
+                .padding(.vertical, zoom(2))
+                .foregroundStyle(.secondary)
+                .background(theme.workspace.selection.opacity(0.65), in: RoundedRectangle(cornerRadius: zoom(4)))
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden)
         .fixedSize().layoutPriority(1)
@@ -1926,16 +1931,6 @@ private struct BranchBadges<Badge: View, Actions: View>: View {
         .help("Show other branches and tags at this commit")
     }
 
-    private func visibleCount(_ widths: [CGFloat], available: CGFloat) -> Int {
-        var used: CGFloat = 0
-        for (index, width) in widths.enumerated() {
-            used += width + (index == 0 ? 0 : 3)
-            let remaining = widths.count - index - 1
-            let menuWidth = remaining == 0 ? 0 : CGFloat(16 + String(remaining).count * 7)
-            if used + menuWidth > available { return max(1, index) }
-        }
-        return widths.count
-    }
 }
 
 private struct SelectorStyle: ViewModifier {

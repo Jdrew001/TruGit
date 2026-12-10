@@ -1,6 +1,66 @@
 import XCTest
 
 final class HistoryTests: TruGitUITestCase {
+    func testReferenceHoverOnlyShowsLabelsMissingFromTheRow() throws {
+        try repository.git("tag", "v1.2.3")
+        try repository.git("tag", "zzz-secondary-release")
+        app.launchArguments += ["-historyBranchTagWidth", "190"]
+        launch()
+
+        let table = app.tables["Commit history"]
+        let inline = table.buttons["v1.2.3, Tag"]
+        XCTAssertTrue(inline.waitForExistence(timeout: 5))
+        XCTAssertTrue(table.menuButtons["Show 1 more labels"].exists)
+        let hidden = app.buttons.matching(identifier: "zzz-secondary-release, Tag")
+        let hiddenCopies = hidden.count
+        let visible = app.buttons.matching(identifier: "v1.2.3, Tag")
+        let inlineCopies = visible.count
+
+        inline.hover()
+        let noPreview = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in hidden.count > hiddenCopies }, object: nil)
+        noPreview.isInverted = true
+        XCTAssertEqual(XCTWaiter.wait(for: [noPreview], timeout: 0.5), .completed)
+
+        let divider = app.splitters["Branch / Tag column width"]
+        table.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+            dx: divider.frame.maxX + 14 - table.frame.minX, dy: inline.frame.midY - table.frame.minY
+        )).hover()
+        let preview = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in hidden.count > hiddenCopies }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [preview], timeout: 5), .completed)
+        XCTAssertEqual(visible.count, inlineCopies)
+    }
+
+    func testGeneratedReleaseBranchSharesItsMatchingTagLabel() throws {
+        let remote = repository.root.appendingPathComponent(".git/release-fixture.git")
+        try repository.git("init", "--bare", remote.path)
+        try repository.git("remote", "add", "origin", remote.path)
+        try repository.git("tag", "v1.2.3")
+        try repository.git("tag", "v1.2.4")
+        try repository.git("push", "origin", "HEAD:refs/heads/shipstack/releases/v1.2.3")
+        try repository.git("commit", "--allow-empty", "-m", "Later release branch")
+        try repository.git("push", "origin", "HEAD:refs/heads/shipstack/releases/v1.2.4")
+        app.launchArguments += ["-historyBranchTagWidth", "320"]
+        launch()
+
+        let table = app.tables["Commit history"]
+        let tag = table.buttons["v1.2.3, Tag"]
+        let companion = table.buttons["origin/shipstack/releases/v1.2.3, Remote"]
+        let differentTip = table.buttons["origin/shipstack/releases/v1.2.4, Remote"]
+        XCTAssertTrue(companion.waitForExistence(timeout: 5))
+        XCTAssertTrue(tag.exists)
+        XCTAssertEqual(tag.frame.midY, companion.frame.midY, accuracy: 1)
+        XCTAssertLessThan(abs(companion.frame.minX - tag.frame.maxX), 8)
+        XCTAssertTrue(differentTip.exists)
+        XCTAssertLessThan(differentTip.frame.midY, table.buttons["v1.2.4, Tag"].frame.midY)
+        clickVisible(companion)
+        expectText("commit:  " + String(try repository.git("rev-parse", "v1.2.3").prefix(7)))
+
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "Compact branch and release labels"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
+
     func testLargeStashPagesFilesAndBoundsDiffPreview() throws {
         for index in 0..<4_200 {
             try repository.write(String(format: "file-%05d.txt", index), "Small stashed change")
@@ -141,7 +201,7 @@ final class HistoryTests: TruGitUITestCase {
 
         launch()
         let table = app.tables["Commit history"]
-        let merge = table.staticTexts["Merged zulu"].firstMatch
+        let merge = table.staticTexts.matching(NSPredicate(format: "value CONTAINS %@", "Merged zulu")).firstMatch
         let zulu = table.staticTexts["Zulu tip"].firstMatch
         let alpha = table.staticTexts["Alpha tip"].firstMatch
         let middle = table.staticTexts["Middle tip"].firstMatch
@@ -150,16 +210,16 @@ final class HistoryTests: TruGitUITestCase {
         let alphaChip = app.buttons["Show pinned branch alpha in graph"]
         let pinnedSidebar = app.buttons["Pinned Branches, 2"]
 
-        let zuluSidebar = app.buttons["zulu, Local"].firstMatch
-        XCTAssertTrue(zuluSidebar.waitForExistence(timeout: 10))
-        zuluSidebar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
-        clickVisible(app.menuItems["Pin Branch"])
-        XCTAssertTrue(zuluChip.waitForExistence(timeout: 5))
         clickVisible(manage)
-        clickVisible(app.buttons["Pin alpha"])
-        XCTAssertTrue(app.buttons["Unpin alpha"].firstMatch.waitForExistence(timeout: 5))
+        clickVisible(app.buttons["Pin zulu"])
+        XCTAssertTrue(app.buttons["Unpin zulu"].firstMatch.waitForExistence(timeout: 5))
         app.typeKey(.escape, modifierFlags: [])
 
+        let alphaSidebar = app.buttons["alpha, Local"].firstMatch
+        XCTAssertTrue(alphaSidebar.waitForExistence(timeout: 10))
+        alphaSidebar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
+        clickVisible(app.menuItems["Pin Branch"])
+        XCTAssertTrue(zuluChip.waitForExistence(timeout: 5))
         XCTAssertTrue(alphaChip.waitForExistence(timeout: 5))
         XCTAssertTrue(pinnedSidebar.waitForExistence(timeout: 5))
         clickVisible(alphaChip)
@@ -169,7 +229,7 @@ final class HistoryTests: TruGitUITestCase {
         XCTAssertLessThan(alpha.frame.minY, middle.frame.minY)
 
         let sort = app.descendants(matching: .any).matching(identifier: "Sort branches").firstMatch
-        let alphaSidebar = app.buttons["alpha, Local"].firstMatch
+        let zuluSidebar = app.buttons["zulu, Local"].firstMatch
         clickVisible(sort)
         clickVisible(app.menuItems["Name A–Z"])
         XCTAssertLessThan(alphaSidebar.frame.minY, zuluSidebar.frame.minY)
