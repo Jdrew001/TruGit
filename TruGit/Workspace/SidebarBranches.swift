@@ -18,6 +18,7 @@ enum SidebarBranchRow: Identifiable {
         let count: Int
         let depth: Int
         let containsCurrentBranch: Bool
+        let behindBranchCount: Int
     }
 
     case branch(GraphReferenceBadge, name: String, depth: Int)
@@ -85,7 +86,8 @@ enum SidebarBranchRow: Identifiable {
             let name = String(branch.name)
             let path = parent + name
             rows.append(.folder(Folder(name: name, path: path, count: children.count, depth: depth,
-                                       containsCurrentBranch: currentBranch?.hasPrefix(path + "/") == true)))
+                                       containsCurrentBranch: currentBranch?.hasPrefix(path + "/") == true,
+                                       behindBranchCount: children.filter { $0.badge.behindCount > 0 }.count)))
             if isExpanded(path) {
                 appendRows(children.map(\.next), parent: path + "/", depth: depth + 1,
                            currentBranch: currentBranch, order: order, isExpanded: isExpanded, to: &rows)

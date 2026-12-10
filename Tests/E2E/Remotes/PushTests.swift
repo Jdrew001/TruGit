@@ -64,6 +64,56 @@ final class PushTests: TruGitUITestCase {
         expectText("commit:  " + String(incoming.prefix(7)))
     }
 
+    func testGhostsMarkTheUpstreamTipsOfOtherBehindBranches() throws {
+        _ = try trackedRemote()
+        let base = try repository.git("rev-parse", "HEAD")
+        let tree = try repository.git("rev-parse", "HEAD^{tree}")
+        let releaseFirst = try repository.git("commit-tree", tree, "-p", base, "-m", "First incoming release")
+        let releaseTip = try repository.git("commit-tree", tree, "-p", releaseFirst, "-m", "Incoming release tip")
+        let featureTip = try repository.git("commit-tree", tree, "-p", base, "-m", "Incoming feature tip")
+        let localTip = try repository.git("commit-tree", tree, "-p", base, "-m", "Local only change")
+        try repository.git("push", "origin", releaseTip + ":refs/heads/release", featureTip + ":refs/heads/feature")
+        try repository.git("branch", "--track", "release", "origin/release")
+        try repository.git("branch", "--track", "team/mirror", "origin/release")
+        try repository.git("branch", "--track", "feature", "origin/feature")
+        try repository.git("branch", "--track", "ahead", "origin/main")
+        try repository.git("update-ref", "refs/heads/release", base)
+        try repository.git("update-ref", "refs/heads/team/mirror", base)
+        try repository.git("update-ref", "refs/heads/feature", localTip)
+        try repository.git("update-ref", "refs/heads/ahead", localTip)
+        app.launchArguments += ["-historyBranchTagWidth", "300"]
+        launch()
+
+        let graph = app.tables["Commit history"]
+        let release = graph.tableRows.containing(.staticText, identifier: "Incoming release tip").firstMatch
+        let feature = graph.tableRows.containing(.staticText, identifier: "Incoming feature tip").firstMatch
+        let releaseGhost = release.buttons["release is behind origin/release"]
+        let mirrorGhost = release.buttons["team/mirror is behind origin/release"]
+        let featureGhost = feature.buttons["feature is behind origin/feature"]
+        XCTAssertTrue(releaseGhost.waitForExistence(timeout: 10))
+        XCTAssertTrue(mirrorGhost.exists)
+        XCTAssertTrue(featureGhost.exists)
+        XCTAssertEqual(releaseGhost.value as? String, "2 commits behind")
+        XCTAssertEqual(featureGhost.value as? String, "1 commit behind")
+        XCTAssertFalse(graph.buttons["main is behind origin/main"].exists)
+        XCTAssertFalse(graph.buttons["ahead is behind origin/main"].exists)
+        XCTAssertFalse(app.buttons["Show upstream for ahead"].exists)
+        let folder = app.buttons["branch-folder-team"]
+        clickVisible(folder)
+        XCTAssertEqual(folder.value as? String, "Collapsed, 1 branch behind")
+
+        let sidebarFeature = app.buttons["feature, Local"].firstMatch
+        XCTAssertEqual(sidebarFeature.value as? String, "1 commit behind origin/feature")
+        clickVisible(app.buttons["Show upstream for feature"])
+        expectText("commit:  " + String(featureTip.prefix(7)))
+        XCTAssertEqual(try repository.git("branch", "--show-current"), "main")
+
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "Behind counts at local and upstream branch tips"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
+
     func testOpeningRepositoryFetchesWithoutBlockingWorkspace() throws {
         let remote = try trackedRemote()
         let gitFolder = remote.deletingLastPathComponent()

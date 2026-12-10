@@ -5,13 +5,11 @@ private enum HistoryGraphStroke {
     static let laneInset: CGFloat = 14
     static let trailingLaneInset: CGFloat = 18
     static let laneSpacing: CGFloat = 25
-    static let stashLaneSpacing: CGFloat = 16
-    static let stashRowHeight: CGFloat = 22
     static let width: CGFloat = 2
     static let dash: [CGFloat] = [2, 3]
 
-    static func lanePosition(_ lane: Int, stashLanes: Int) -> CGFloat {
-        laneInset + CGFloat(min(lane, stashLanes)) * stashLaneSpacing + CGFloat(max(0, lane - stashLanes)) * laneSpacing
+    static func lanePosition(_ lane: Int) -> CGFloat {
+        laneInset + CGFloat(lane) * laneSpacing
     }
 
     static func visibleMarkerX(_ laneX: CGFloat, in graph: CGRect, zoom: AppZoom = .percent100) -> CGFloat {
@@ -59,7 +57,6 @@ private struct HistoryGraphGeometry {
         switch segment.style {
         case .commit: color = BranchColors.graph(colorIndex ?? segment.color, using: theme).withAlphaComponent(0.94)
         case .workingTree: color = theme.branches.workingTree
-        case .stash: color = NSColor(theme.pull.blue)
         }
         let dashed = segment.style != .commit
         cg.setLineWidth(zoom(HistoryGraphStroke.width))
@@ -102,15 +99,13 @@ enum HistoryColumn: CaseIterable {
 struct HistoryColumns: Equatable {
     private let widths: [HistoryColumn: CGFloat]
     private let lanesWidth: CGFloat
-    private let stashLanes: Int
     let totalWidth: CGFloat
     let zoom: AppZoom
 
-    init(width viewportWidth: CGFloat, lanes: Int, stashLanes: Int = 0,
+    init(width viewportWidth: CGFloat, lanes: Int,
          preferred: [HistoryColumn: CGFloat] = [:], zoom: AppZoom = .percent100) {
         let width = viewportWidth / zoom.scale
-        self.stashLanes = stashLanes
-        let lanesWidth = HistoryGraphStroke.lanePosition(max(0, lanes - 1), stashLanes: stashLanes)
+        let lanesWidth = HistoryGraphStroke.lanePosition(max(0, lanes - 1))
             + HistoryGraphStroke.trailingLaneInset
         self.lanesWidth = zoom(lanesWidth)
         self.zoom = zoom
@@ -138,7 +133,7 @@ struct HistoryColumns: Equatable {
     var date: CGFloat { self[.date] }
     var graphScrollLimit: CGFloat { max(0, lanesWidth - graph) }
 
-    func lanePosition(_ lane: Int) -> CGFloat { zoom(HistoryGraphStroke.lanePosition(lane, stashLanes: stashLanes)) }
+    func lanePosition(_ lane: Int) -> CGFloat { zoom(HistoryGraphStroke.lanePosition(lane)) }
 
     func clampGraphOffset(_ offset: CGFloat) -> CGFloat { min(graphScrollLimit, max(0, offset)) }
 }
@@ -267,6 +262,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
     let snapshot: RepositorySnapshot
     @Binding var selection: HistorySelection?
     let jump: CommitJump?
+    let focusedReferenceID: String?
     let deletionChoices: (RepositoryReference) -> [BranchDeletion]
     let requestDelete: (BranchDeletion) -> Void
     let checkout: (RepositoryReference) -> Void
@@ -275,6 +271,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
     let openActions: (RevisionPoint, RevisionOperation?) -> Void
     let openBatch: (CommitBatch) -> Void
     let createTag: (RevisionPoint) -> Void
+    let selectStash: (GitStash) -> Void
     let stashMenuItems: (GitStash) -> [StashMenuItem]
     let canAct: Bool
     let onDrop: (BranchDrag, RevisionPoint) -> Bool
@@ -338,6 +335,9 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         let scrollOrigin = scroll.contentView.bounds.origin
         let actionsChanged = coordinator.parent.canAct != canAct
         let avatarsChanged = coordinator.parent.avatarAppearance != avatarAppearance
+        let focusedReferenceChanged = coordinator.parent.focusedReferenceID != focusedReferenceID
+        let stashSelectionChanged = coordinator.selectedStashID != selection?.stashID
+        coordinator.selectedStashID = selection?.stashID
         let offset = columns.clampGraphOffset(graphOffset)
         let offsetChanged = coordinator.displayedGraphOffset != offset
         updateColumnLayout(in: scroll, table: table)
@@ -354,6 +354,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         coordinator.updating = true
         defer { coordinator.updating = false }
         if coordinator.graphID != graph.id || coordinator.snapshotID != snapshot.id {
+            coordinator.stashPopover.close()
             coordinator.graphID = graph.id
             coordinator.snapshotID = snapshot.id
             coordinator.counts = WorkingChangeCounts(snapshot.repository.changes)
@@ -371,23 +372,18 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                 }
             }
             table.reloadData()
-        } else if actionsChanged || themeChanged || avatarsChanged || zoomChanged {
+        } else if actionsChanged || themeChanged || avatarsChanged || zoomChanged || focusedReferenceChanged {
             // Hosted badges capture their colors and actions when their row is configured.
             table.reloadData()
-        } else if layoutChanged || offsetChanged {
+        } else if layoutChanged || offsetChanged || stashSelectionChanged {
             table.enumerateAvailableRowViews { rowView, _ in
                 let cell = rowView.view(atColumn: 0)
                 if let cell = cell as? CommitCell {
                     if layoutChanged { cell.columns = columns }
                     cell.graphOffset = offset
+                    if stashSelectionChanged { cell.updateStashSelection(coordinator.selectedStashID) }
                 }
                 if let cell = cell as? NSHostingView<WorkingTreeRow> {
-                    var content = cell.rootView
-                    content.columns = columns
-                    content.graphOffset = offset
-                    cell.rootView = content
-                }
-                if let cell = cell as? NSHostingView<StashHistoryRow> {
                     var content = cell.rootView
                     content.columns = columns
                     content.graphOffset = offset
@@ -396,7 +392,6 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             }
         }
         if zoomChanged {
-            table.noteHeightOfRows(withIndexesChanged: IndexSet(integersIn: 0..<table.numberOfRows))
             let factor = zoom.scale / previousZoom.scale
             scroll.contentView.scroll(to: CGPoint(x: scrollOrigin.x * factor, y: scrollOrigin.y * factor))
             scroll.reflectScrolledClipView(scroll.contentView)
@@ -436,6 +431,9 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         var badgesByCommit: [String: [GraphReferenceBadge]] = [:]
         var jump: CommitJump?
         var updating = false
+        var selectedStashID: String?
+        let stashPopover = NSPopover()
+        private weak var stashPopoverAnchor: CommitStashBadge?
 
         init(_ parent: CommitTable) { self.parent = parent }
 
@@ -457,24 +455,14 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             return true
         }
 
-        var workingTreeOffset: Int { parent.graph.hasWorkingTree ? 1 : 0 }
-        var commitOffset: Int { workingTreeOffset + parent.graph.stashRows.count }
-
-        private func stashRow(at row: Int) -> CommitGraph.StashRow? {
-            let index = row - workingTreeOffset
-            guard parent.graph.stashRows.indices.contains(index) else { return nil }
-            return parent.graph.stashRows[index]
-        }
+        var commitOffset: Int { parent.graph.hasWorkingTree ? 1 : 0 }
 
         func indexes(for selection: HistorySelection?) -> IndexSet {
             switch selection {
             case .workInProgress: return parent.graph.hasWorkingTree ? IndexSet(integer: 0) : []
             case .commit(let id): return indexes(forCommitIDs: [id])
             case .commits(let ids): return indexes(forCommitIDs: ids)
-            case .stash(let id):
-                guard let index = parent.graph.stashRows.firstIndex(where: { $0.stash.id == id }) else { return [] }
-                return IndexSet(integer: index + workingTreeOffset)
-            case nil: return []
+            case .stash, nil: return []
             }
         }
 
@@ -494,26 +482,17 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         }
 
         func tableView(_ tableView: NSTableView, selectionIndexesForProposedSelection rows: IndexSet) -> IndexSet {
-            guard rows.count > 1 else { return rows }
-            let stashRows = IndexSet(integersIn: workingTreeOffset..<commitOffset)
-            let selectableRows = rows.subtracting(stashRows)
-            guard parent.graph.hasWorkingTree, selectableRows.count > 1 else { return selectableRows }
-            return selectableRows.subtracting(IndexSet(integer: 0))
+            guard parent.graph.hasWorkingTree, rows.count > 1 else { return rows }
+            return rows.subtracting(IndexSet(integer: 0))
         }
 
         func numberOfRows(in tableView: NSTableView) -> Int { parent.graph.rows.count + commitOffset }
-
-        func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
-            if (workingTreeOffset..<commitOffset).contains(row) { return parent.zoom(HistoryGraphStroke.stashRowHeight) }
-            return tableView.rowHeight
-        }
 
         func tableView(_ table: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             if parent.graph.hasWorkingTree && row == 0 {
                 let identifier = NSUserInterfaceItemIdentifier("workingTreeCell")
                 let content = WorkingTreeRow(counts: counts, columns: parent.columns,
                                              graphOffset: displayedGraphOffset,
-                                             lane: parent.graph.stashLaneCount,
                                              hasParent: parent.snapshot.repository.headID != nil,
                                              theme: parent.theme)
                 if let cell = table.makeView(withIdentifier: identifier, owner: self) as? NSHostingView<WorkingTreeRow> {
@@ -525,8 +504,6 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                 cell.sizingOptions = []
                 return cell
             }
-            if let stash = stashRow(at: row) { return stashCell(in: table, at: row, stash: stash) }
-
             let identifier = NSUserInterfaceItemIdentifier("commitCell")
             let cell = table.makeView(withIdentifier: identifier, owner: self) as? CommitCell ?? CommitCell()
             cell.identifier = identifier
@@ -535,28 +512,14 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             let item = graph.rows[index]
             let badges = badgesByCommit[item.id] ?? []
             cell.graphOffset = displayedGraphOffset
-            cell.configure(item, stashSegments: graph.stashSegments(atCommitRow: index), columns: parent.columns,
+            cell.configure(item, columns: parent.columns,
                            head: item.id == parent.snapshot.repository.headID, theme: parent.theme,
                            preset: parent.avatarAppearance.preset(for: item.commit.avatarIdentity),
                            badges: badges.isEmpty ? nil : AnyView(parent.badges(badges, item.color)
                             .environment(\.appZoom, .constant(parent.zoom)).id(item.id)))
-            return cell
-        }
-
-        private func stashCell(in table: NSTableView, at row: Int, stash: CommitGraph.StashRow) -> NSView {
-            let graph = parent.graph
-            let workingTreeLane = graph.hasWorkingTree && parent.snapshot.repository.headID != nil ? graph.stashLaneCount : nil
-            let content = StashHistoryRow(row: stash, segments: graph.stashSegments(atStashRow: row - workingTreeOffset),
-                                          workingTreeLane: workingTreeLane, columns: parent.columns,
-                                          graphOffset: displayedGraphOffset, theme: parent.theme)
-            let identifier = NSUserInterfaceItemIdentifier("stashCell")
-            if let cell = table.makeView(withIdentifier: identifier, owner: self) as? NSHostingView<StashHistoryRow> {
-                cell.rootView = content
-                return cell
-            }
-            let cell = NSHostingView(rootView: content)
-            cell.identifier = identifier
-            cell.sizingOptions = []
+            cell.configureStashBadge(graph.stashesByBase[item.id] ?? [], selectedID: selectedStashID,
+                                     open: { [weak self] badge in self?.openStashes(for: item.commit, from: badge) },
+                                     menu: { [weak self] stashes in self?.stashBadgeMenu(for: stashes) })
             return cell
         }
 
@@ -622,14 +585,53 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         }
 
         func contextMenu(at row: Int, clicked: RepositoryReference?) -> NSMenu? {
-            if let stash = stashRow(at: row)?.stash { return stashMenu(for: stash) }
             return branchMenu(at: row, clicked: clicked)
+        }
+
+        private func openStashes(for commit: GitCommit, from badge: CommitStashBadge) {
+            let stashes = badge.stashes
+            guard let first = stashes.first else { return }
+            if stashPopover.isShown {
+                let sameBadge = stashPopoverAnchor === badge
+                stashPopover.close()
+                if sameBadge { return }
+            }
+            if stashes.count == 1 {
+                parent.selectStash(first)
+                return
+            }
+            let zoom = parent.zoom
+            let picker = StashPicker(commit: commit, stashes: stashes, selectedID: selectedStashID,
+                                     items: { [weak self] stash in self?.parent.stashMenuItems(stash) ?? [] },
+                                     select: { [weak self] stash in
+                                         self?.stashPopover.close()
+                                         self?.parent.selectStash(stash)
+                                     }, dismiss: { [weak self] in self?.stashPopover.close() })
+            stashPopover.behavior = .transient
+            stashPopover.contentViewController = NSHostingController(rootView: picker
+                .environment(\.appZoom, .constant(zoom)).environment(\.appTheme, parent.theme))
+            stashPopoverAnchor = badge
+            stashPopover.show(relativeTo: badge.bounds, of: badge, preferredEdge: .maxY)
+        }
+
+        private func stashBadgeMenu(for stashes: [GitStash]) -> NSMenu {
+            if stashes.count == 1, let stash = stashes.first { return stashMenu(for: stash) }
+            let menu = NSMenu()
+            for stash in stashes {
+                let item = NSMenuItem(title: stash.displayName + " · " + stash.selector, action: nil, keyEquivalent: "")
+                item.submenu = stashMenu(for: stash)
+                menu.addItem(item)
+            }
+            return menu
         }
 
         private func stashMenu(for stash: GitStash) -> NSMenu {
             let menu = NSMenu()
             menu.autoenablesItems = false
-            for action in parent.stashMenuItems(stash) {
+            let inspect = StashMenuItem(title: "Inspect Stash", systemImage: "tray", isEnabled: true) { [weak self] in
+                self?.parent.selectStash(stash)
+            }
+            for action in [inspect] + parent.stashMenuItems(stash) {
                 if action.isDestructive { menu.addItem(.separator()) }
                 let item = NSMenuItem(title: action.title, action: #selector(performStashAction(_:)), keyEquivalent: "")
                 item.image = NSImage(systemSymbolName: action.systemImage, accessibilityDescription: nil)
@@ -792,10 +794,6 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
 
         func tableViewSelectionDidChange(_ notification: Notification) {
             guard !updating, let table = notification.object as? NSTableView else { return }
-            if table.selectedRowIndexes.count == 1, let stash = stashRow(at: table.selectedRow)?.stash {
-                parent.selection = .stash(stash.id)
-                return
-            }
             if parent.graph.hasWorkingTree && table.selectedRowIndexes == IndexSet(integer: 0) {
                 parent.selection = .workInProgress
             } else {
@@ -972,8 +970,8 @@ private final class CommitCell: NSTableCellView {
     private let author = NSTextField(labelWithString: "")
     private let date = NSTextField(labelWithString: "")
     private var host: NSHostingView<AnyView>?
+    private var stashBadge: CommitStashBadge?
     private var row: CommitGraph.Row?
-    private var stashSegments: [CommitGraph.Segment] = []
     private var head = false
     private var initials = ""
     private var authorGlyph: NSImage?
@@ -996,11 +994,10 @@ private final class CommitCell: NSTableCellView {
 
     required init?(coder: NSCoder) { nil }
 
-    func configure(_ row: CommitGraph.Row, stashSegments: [CommitGraph.Segment], columns: HistoryColumns, head: Bool, theme: AppTheme,
+    func configure(_ row: CommitGraph.Row, columns: HistoryColumns, head: Bool, theme: AppTheme,
                    preset: AvatarPreset?, badges: AnyView?) {
         self.columns = columns
         self.row = row
-        self.stashSegments = stashSegments
         self.head = head
         self.theme = theme
         initials = row.commit.authorInitials
@@ -1050,6 +1047,28 @@ private final class CommitCell: NSTableCellView {
         didSet { if oldValue != graphOffset { needsDisplay = true } }
     }
 
+    func configureStashBadge(_ stashes: [GitStash], selectedID: String?,
+                             open: @escaping (CommitStashBadge) -> Void, menu: @escaping ([GitStash]) -> NSMenu?) {
+        guard !stashes.isEmpty else {
+            stashBadge?.removeFromSuperview()
+            stashBadge = nil
+            return
+        }
+        let badge = stashBadge ?? CommitStashBadge(frame: .zero)
+        if stashBadge == nil {
+            stashBadge = badge
+            addSubview(badge)
+        }
+        badge.configure(stashes, zoom: zoom, open: open, menu: menu)
+        updateStashSelection(selectedID)
+    }
+
+    func updateStashSelection(_ selectedID: String?) {
+        guard let stashBadge else { return }
+        let selected = stashBadge.stashes.contains { $0.id == selectedID }
+        stashBadge.setHighlight(selected, accent: NSColor(theme.workspace.accent))
+    }
+
     override func layout() {
         super.layout()
         let c = columns
@@ -1057,7 +1076,14 @@ private final class CommitCell: NSTableCellView {
         let y = (bounds.height - textHeight) / 2
         let messageX = c.refs + c.graph
         host?.frame = CGRect(x: zoom(5), y: zoom(3), width: max(0, c.refs - zoom(10)), height: bounds.height - zoom(6))
-        subject.frame = CGRect(x: messageX + zoom(5), y: y, width: max(0, c.message - zoom(10)), height: textHeight)
+        let reserved = stashBadge.map { $0.width(for: zoom) + zoom(6) } ?? 0
+        let subjectWidth = max(0, c.message - zoom(10) - reserved)
+        subject.frame = CGRect(x: messageX + zoom(5), y: y, width: subjectWidth, height: textHeight)
+        if let stashBadge {
+            let titleWidth = min(subject.intrinsicContentSize.width, subjectWidth)
+            stashBadge.frame = CGRect(x: subject.frame.minX + titleWidth + zoom(6), y: (bounds.height - zoom(20)) / 2,
+                                      width: stashBadge.width(for: zoom), height: zoom(20))
+        }
         author.frame = CGRect(x: messageX + c.message + zoom(4), y: y, width: max(0, c.author - zoom(8)), height: textHeight)
         date.frame = CGRect(x: messageX + c.message + c.author + zoom(4), y: y, width: max(0, c.date - zoom(8)), height: textHeight)
     }
@@ -1100,8 +1126,6 @@ private final class CommitCell: NSTableCellView {
         let accent = HistoryGraphStroke.accentRect(in: graphBounds, zoom: zoom)
         drawRowTint(tint, markerX: markerX, pinned: pinned, endingAt: accent, in: cg)
         cg.clip(to: CGRect(x: graphBounds.minX, y: 0, width: accent.maxX - graphBounds.minX, height: bounds.height))
-        let geometry = graphGeometry
-        for segment in stashSegments { geometry.draw(segment, joining: true, theme: theme, in: cg) }
         drawLanes(of: row, in: cg)
         drawNode(at: marker, tint: tint, isMerge: row.commit.parents.count > 1, pinned: pinned, in: cg)
         cg.setFillColor(tint.cgColor)
@@ -1218,6 +1242,151 @@ private final class CommitCell: NSTableCellView {
     }
 }
 
+private final class CommitStashBadge: NSButton {
+    private(set) var stashes: [GitStash] = []
+    private var open: ((CommitStashBadge) -> Void)?
+    private var makeMenu: (([GitStash]) -> NSMenu?)?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        isBordered = false
+        imageScaling = .scaleProportionallyDown
+        wantsLayer = true
+        target = self
+        action = #selector(openBadge)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    func configure(_ stashes: [GitStash], zoom: AppZoom, open: @escaping (CommitStashBadge) -> Void,
+                   menu: @escaping ([GitStash]) -> NSMenu?) {
+        self.stashes = stashes
+        self.open = open
+        makeMenu = menu
+        let count = stashes.count
+        title = count > 99 ? "99+" : count > 1 ? String(count) : ""
+        font = .monospacedDigitSystemFont(ofSize: zoom(10), weight: .semibold)
+        imagePosition = count == 1 ? .imageOnly : .imageLeading
+        let symbol = NSImage.SymbolConfiguration(pointSize: zoom(11), weight: .medium)
+        image = NSImage(systemSymbolName: "tray", accessibilityDescription: nil)?.withSymbolConfiguration(symbol)
+        layer?.cornerRadius = zoom(5)
+        if count == 1, let stash = stashes.first {
+            toolTip = stash.displayName
+            setAccessibilityLabel("Stash: " + stash.displayName)
+        } else {
+            toolTip = "\(count) stashes on this commit"
+            setAccessibilityLabel(toolTip)
+        }
+    }
+
+    func width(for zoom: AppZoom) -> CGFloat {
+        if stashes.count == 1 { return zoom(24) }
+        return zoom(stashes.count < 10 ? 36 : 46)
+    }
+
+    func setHighlight(_ selected: Bool, accent: NSColor) {
+        contentTintColor = selected ? accent : .secondaryLabelColor
+        layer?.backgroundColor = (selected ? accent.withAlphaComponent(0.17) : NSColor.labelColor.withAlphaComponent(0.075)).cgColor
+        setAccessibilityValue(selected ? "Selected" : nil)
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? { makeMenu?(stashes) ?? super.menu(for: event) }
+
+    @objc private func openBadge() { open?(self) }
+}
+
+struct StashMenuButtons: View {
+    let items: [StashMenuItem]
+    var dismiss: () -> Void = {}
+
+    var body: some View {
+        ForEach(items, id: \.title) { item in
+            if item.isDestructive { Divider() }
+            Button(item.title, systemImage: item.systemImage, role: item.isDestructive ? .destructive : nil) {
+                dismiss()
+                item.perform()
+            }
+            .disabled(!item.isEnabled)
+        }
+    }
+}
+
+private struct StashPicker: View {
+    @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.appTheme) private var theme
+    let commit: GitCommit
+    let stashes: [GitStash]
+    let selectedID: String?
+    let items: (GitStash) -> [StashMenuItem]
+    let select: (GitStash) -> Void
+    let dismiss: () -> Void
+    @State private var hovered: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                Label("Stashes on this commit", systemImage: "tray")
+                    .font(zoom.font(.headline))
+                Spacer()
+                Text(commit.shortID).font(zoom.font(.caption).monospaced()).foregroundStyle(.secondary)
+            }
+            .padding(zoom(12))
+            Divider()
+            WorkspaceScrollView {
+                LazyVStack(spacing: zoom(2)) {
+                    ForEach(stashes, id: \.selector) { stash in entry(stash) }
+                }.padding(zoom(6))
+            }
+            .frame(height: zoom(min(320, CGFloat(stashes.count) * 46 + 12)))
+        }
+        .frame(width: zoom(340))
+        .background(theme.workspace.panel)
+        .tint(theme.workspace.accent)
+    }
+
+    private func entry(_ stash: GitStash) -> some View {
+        let selected = selectedID == stash.id
+        return HStack(spacing: zoom(4)) {
+            Button { select(stash) } label: {
+                HStack(spacing: zoom(8)) {
+                    Image(systemName: selected ? "checkmark" : "tray")
+                        .foregroundStyle(selected ? theme.workspace.accent : .secondary)
+                        .frame(width: zoom(16))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: zoom(2)) {
+                        Text(stash.displayName).font(zoom.font(.callout).weight(.medium)).lineLimit(1)
+                        Text(stash.metadataLabel).font(zoom.font(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, zoom(8))
+                .frame(minHeight: zoom(44))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(stash.displayName + ", " + stash.metadataLabel)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            Menu {
+                StashMenuButtons(items: items(stash), dismiss: dismiss)
+            } label: {
+                Image(systemName: "ellipsis").frame(width: zoom(24), height: zoom(24))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .accessibilityLabel("Actions for " + stash.selector)
+        }
+        .padding(.trailing, zoom(4))
+        .background(selected || hovered == stash.selector ? theme.workspace.selection : Color.clear,
+                    in: RoundedRectangle(cornerRadius: zoom(5)))
+        .onHover { inside in
+            if inside { hovered = stash.selector }
+            else if hovered == stash.selector { hovered = nil }
+        }
+        .contextMenu { StashMenuButtons(items: items(stash), dismiss: dismiss) }
+    }
+}
+
 private struct WorkingChangeCounts {
     enum Kind: String, CaseIterable {
         case modified, added, deleted, renamed, conflicted
@@ -1263,7 +1432,6 @@ private struct WorkingTreeRow: View {
     let counts: WorkingChangeCounts
     var columns: HistoryColumns
     var graphOffset: CGFloat
-    let lane: Int
     let hasParent: Bool
     let theme: AppTheme
 
@@ -1276,7 +1444,7 @@ private struct WorkingTreeRow: View {
             Color.clear.frame(width: c.refs)
             Canvas { context, size in
                 let graphBounds = CGRect(origin: .zero, size: size)
-                let laneX = HistoryGraphGeometry(bounds: graphBounds, columns: columns, offset: graphOffset).x(for: lane)
+                let laneX = HistoryGraphGeometry(bounds: graphBounds, columns: columns, offset: graphOffset).x(for: 0)
                 let center = CGPoint(x: HistoryGraphStroke.visibleMarkerX(laneX, in: graphBounds, zoom: zoom), y: size.height / 2)
                 let stroke = StrokeStyle(lineWidth: zoom(HistoryGraphStroke.width), lineCap: .round,
                                          dash: HistoryGraphStroke.dash.map { zoom($0) })
@@ -1318,58 +1486,5 @@ private struct WorkingTreeRow: View {
         .accessibilityValue(WorkingChangeCounts.Kind.allCases.compactMap { kind in
             counts.values[kind].map { "\($0) \(kind.rawValue)" }
         }.joined(separator: ", "))
-    }
-}
-
-private struct StashHistoryRow: View {
-    let row: CommitGraph.StashRow
-    let segments: [CommitGraph.Segment]
-    let workingTreeLane: Int?
-    var columns: HistoryColumns
-    var graphOffset: CGFloat
-    let theme: AppTheme
-
-    private var zoom: AppZoom { columns.zoom }
-
-    var body: some View {
-        HStack(spacing: 0) {
-            Color.clear.frame(width: columns.refs)
-            Canvas { context, size in
-                let bounds = CGRect(origin: .zero, size: size)
-                let geometry = HistoryGraphGeometry(bounds: bounds, columns: columns, offset: graphOffset)
-                context.withCGContext { cg in
-                    for segment in segments { geometry.draw(segment, theme: theme, in: cg) }
-                    if let workingTreeLane {
-                        geometry.draw(.init(fromLane: workingTreeLane, toLane: workingTreeLane,
-                                            fromHeight: 0, toHeight: 1, color: 0, style: .workingTree),
-                                      theme: theme, in: cg)
-                    }
-                }
-                drawMarker(in: context, geometry: geometry)
-            }
-            .frame(width: columns.graph)
-            .clipped()
-            .accessibilityHidden(true)
-            Text(row.stash.displayName)
-                .font(.system(size: zoom(12), weight: .medium))
-                .lineLimit(1)
-                .padding(.horizontal, zoom(5))
-                .frame(width: columns.message, alignment: .leading)
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .help(row.baseRowIndex == nil ? row.stash.displayName + "\nBase commit is outside the displayed history." : row.stash.displayName)
-    }
-
-    private func drawMarker(in context: GraphicsContext, geometry: HistoryGraphGeometry) {
-        let x = HistoryGraphStroke.visibleMarkerX(geometry.x(for: row.lane), in: geometry.bounds, zoom: zoom)
-        let center = CGPoint(x: x, y: geometry.bounds.midY)
-        let box = CGRect(x: center.x - zoom(7), y: center.y - zoom(7), width: zoom(14), height: zoom(14))
-        let marker = Path(roundedRect: box, cornerRadius: zoom(3))
-        let color = theme.pull.blue
-        let stroke = StrokeStyle(lineWidth: zoom(1.5), lineCap: .round, dash: HistoryGraphStroke.dash.map { zoom($0) })
-        context.fill(marker, with: .color(theme.workspace.history))
-        context.stroke(marker, with: .color(color), style: stroke)
-        context.draw(Text(Image(systemName: "tray.full")).font(.system(size: zoom(10))).foregroundColor(color), at: center)
     }
 }

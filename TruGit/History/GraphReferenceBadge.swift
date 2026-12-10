@@ -5,17 +5,39 @@ struct GraphReferenceBadge: Identifiable, Sendable {
     let name: String
     let reference: RepositoryReference
     let remotes: [RepositoryReference]
-    var isUpstreamGhost = false
+    var ghostOf: RepositoryReference?
 
-    var id: String { reference.id }
+    var id: String { ghostOf.map { "behind:" + $0.id } ?? reference.id }
+    var isUpstreamGhost: Bool { ghostOf != nil }
+    var behindCount: Int { (ghostOf ?? reference).upstreamBehindCount }
     var references: [RepositoryReference] {
-        reference.kind == .remote ? remotes : [reference] + remotes
+        if isUpstreamGhost { return [reference] }
+        return reference.kind == .remote ? remotes : [reference] + remotes
     }
 
     var upstreamStatus: String? {
         guard isUpstreamGhost else { return nil }
-        let remote = reference.remoteTarget.map { $0.remote + "/" + $0.name } ?? reference.name
-        return name + " is behind " + remote
+        return name + " is behind " + reference.name
+    }
+
+    var behindDetail: String? {
+        guard behindCount > 0 else { return nil }
+        let count = behindCount == 1 ? "1 commit behind" : "\(behindCount) commits behind"
+        if isUpstreamGhost { return count }
+        guard let upstream = reference.upstreamID?.split(separator: "/", maxSplits: 2).last else { return count }
+        return count + " " + upstream
+    }
+
+    static func upstreamGhosts(_ references: [RepositoryReference], currentBranch: String) -> [Self] {
+        let byID = Dictionary(uniqueKeysWithValues: references.map { ($0.id, $0) })
+        return references.compactMap { local -> Self? in
+            guard local.kind == .local, local.upstreamBehindCount > 0,
+                  let upstreamID = local.upstreamID, let upstream = byID[upstreamID], upstream.kind != .tag else { return nil }
+            return Self(name: local.name, reference: upstream, remotes: [], ghostOf: local)
+        }.sorted { left, right in
+            if (left.name == currentBranch) != (right.name == currentBranch) { return left.name == currentBranch }
+            return left.name.localizedStandardCompare(right.name) == .orderedAscending
+        }
     }
 
     static func grouped(_ references: [RepositoryReference], currentBranch: String, remoteNames: [String]) -> [Self] {
@@ -46,10 +68,12 @@ struct GraphReferenceBadge: Identifiable, Sendable {
     }
 
     func width(checkedOut: Bool) -> CGFloat {
+        let checkedOut = checkedOut && !isUpstreamGhost
         let font = NSFont.systemFont(ofSize: 11, weight: checkedOut ? .semibold : .medium)
         let nameWidth = (name as NSString).size(withAttributes: [.font: font]).width
         let paired = reference.kind == .local && !remotes.isEmpty
-        return ceil(nameWidth) + 10 + 21 + (paired ? 17 : 0) + (checkedOut ? 15 : 0)
+        let indicatorWidth = behindCount > 0 ? CGFloat(16 + String(behindCount).count * 6) : 21
+        return ceil(nameWidth) + 10 + indicatorWidth + (paired ? 17 : 0) + (checkedOut ? 15 : 0)
     }
 }
 
@@ -74,8 +98,8 @@ struct BranchLocationLabel<MenuItems: View>: View {
                     Text(verbatim: badge.name)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                    if badge.isUpstreamGhost {
-                        Image(systemName: "arrow.down").frame(width: zoom(17), height: zoom(17))
+                    if badge.behindCount > 0 {
+                        BranchBehindCount(count: badge.behindCount).opacity(0.78)
                     } else if badge.reference.kind != .remote || badge.remotes.count == 1 {
                         glyph(badge.reference)
                     }
@@ -112,15 +136,34 @@ struct BranchLocationLabel<MenuItems: View>: View {
     private func target(_ ref: RepositoryReference, @ViewBuilder content: () -> some View) -> some View {
         let location = checkedOut && ref.kind == .local ? "checked-out local branch" : ref.locationLabel
         let upstreamStatus = badge.upstreamStatus
+        let behind = ref.id == badge.reference.id ? badge.behindDetail : nil
+        let hint = [upstreamStatus ?? (ref.name + " · " + location), behind, String(ref.commitID.prefix(7))]
+            .compactMap { $0 }.joined(separator: " · ")
         return content()
             .contentShape(Rectangle())
             .modifier(BranchDragControl(reference: ref, repository: repository, onSelect: select, onCheckout: checkout, onDrop: drop))
             .contextMenu { menu(ref) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(upstreamStatus ?? (ref.name + ", " + location))
+            .accessibilityValue(behind ?? "")
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { select(ref) }
-            .help((upstreamStatus ?? (ref.name + " · " + location)) + " · " + ref.commitID.prefix(7))
+            .help(hint)
+    }
+}
+
+struct BranchBehindCount: View {
+    @Environment(\.appZoomLevel) private var zoom
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: zoom(2)) {
+            Image(systemName: "arrow.down").font(.system(size: zoom(8), weight: .semibold))
+            Text(count, format: .number).monospacedDigit()
+        }
+        .font(.system(size: zoom(10), weight: .medium))
+        .fixedSize()
+        .accessibilityHidden(true)
     }
 }
 

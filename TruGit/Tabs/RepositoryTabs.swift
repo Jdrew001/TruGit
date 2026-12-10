@@ -3,6 +3,7 @@ import SwiftUI
 struct CommitJump: Equatable {
     let id = UUID()
     let commitID: String
+    var preservesSelection = false
 }
 
 enum RepositorySelection: Hashable {

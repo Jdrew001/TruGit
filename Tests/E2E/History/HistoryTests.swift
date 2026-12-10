@@ -11,7 +11,7 @@ final class HistoryTests: TruGitUITestCase {
 
         launch()
         let table = app.tables["Commit history"]
-        clickVisible(table.staticTexts["Large stash"])
+        clickVisible(table.buttons["Stash: Large stash"])
         let filter = app.textFields["Filter stash files"]
         XCTAssertTrue(filter.waitForExistence(timeout: 10))
         clickVisible(app.buttons["Next"])
@@ -28,19 +28,21 @@ final class HistoryTests: TruGitUITestCase {
     }
 
     func testStashGraphContextMenuAndHorizontalScrolling() throws {
-        for index in 1...4 {
-            try repository.git("commit", "--allow-empty", "-m", "Base \(index)")
-            try repository.write("stash-\(index).txt", "Stashed changes")
-            try repository.git("stash", "push", "-u", "-m", "Entry \(index)")
+        let base = try repository.git("rev-parse", "HEAD")
+        let tree = try repository.git("rev-parse", "HEAD^{tree}")
+        let parents = try (1...8).map { index in
+            try repository.git("commit-tree", tree, "-p", base, "-m", "Side \(index)")
         }
+        let merge = try repository.runGit(["commit-tree", tree, "-m", "Merge base"] + parents.flatMap { ["-p", $0] })
+        try repository.git("update-ref", "refs/heads/main", merge)
+        try repository.write("stash.txt", "Stashed changes")
+        try repository.git("stash", "push", "-u", "-m", "Saved on merge")
         app.launchArguments += ["-historyGraphWidth", "54"]
         launch()
 
         let table = app.tables["Commit history"]
-        let stash = table.tableRows.containing(.staticText, identifier: "Entry 4").firstMatch
-        let commit = table.tableRows.containing(.staticText, identifier: "Base 4").firstMatch
+        let stash = table.buttons["Stash: Saved on merge"]
         XCTAssertTrue(stash.waitForExistence(timeout: 5))
-        XCTAssertLessThan(stash.frame.height, commit.frame.height)
 
         let heading = app.splitters["Commit message column width"]
         let messageX = heading.frame.midX
@@ -51,12 +53,12 @@ final class HistoryTests: TruGitUITestCase {
         XCTAssertGreaterThan(offset, 0)
         XCTAssertEqual(heading.frame.midX, messageX, accuracy: 1)
 
-        stash.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.5)).rightClick()
+        stash.rightClick()
         XCTAssertTrue(app.menuItems["Apply Stash"].exists)
         XCTAssertTrue(app.menuItems["Pop Stash"].exists)
         clickVisible(app.menuItems["Delete Stash…"])
         clickVisible(app.buttons["Cancel"])
-        XCTAssertEqual(try repository.git("stash", "list", "--format=%gd").split(separator: "\n").count, 4)
+        XCTAssertEqual(try repository.git("stash", "list", "--format=%gd"), "stash@{0}")
     }
 
     func testSelectStashesFromHistoryAndSidebar() throws {
@@ -64,6 +66,8 @@ final class HistoryTests: TruGitUITestCase {
         let unnamedTitle = "WIP · main"
         try repository.write("named-stash.txt", "named changes")
         try repository.git("stash", "push", "-u", "-m", namedTitle)
+        try repository.write("other-stash.txt", "another change")
+        try repository.git("stash", "push", "-u", "-m", "Alternate layout")
         try repository.git("commit", "--allow-empty", "-m", "Second stash base")
         try repository.write("unnamed-stash.txt", "unnamed changes")
         try repository.git("stash", "push", "-u")
@@ -72,29 +76,59 @@ final class HistoryTests: TruGitUITestCase {
 
         launch()
         let table = app.tables["Commit history"]
-        let named = table.tableRows.containing(.staticText, identifier: namedTitle).firstMatch
-        let unnamed = table.tableRows.containing(.staticText, identifier: unnamedTitle).firstMatch
-
-        clickVisible(named.staticTexts[namedTitle])
+        let baseline = table.tableRows.containing(.staticText, identifier: "Baseline").firstMatch
+        let secondBase = table.tableRows.containing(.staticText, identifier: "Second stash base").firstMatch
+        let grouped = baseline.buttons["2 stashes on this commit"]
+        let unnamed = secondBase.buttons["Stash: " + unnamedTitle]
+        clickVisible(grouped)
+        expectText("Stashes on this commit")
+        let picker = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        picker.name = "Grouped stashes at their base commit"
+        picker.lifetime = .keepAlways
+        add(picker)
+        let entry = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", namedTitle + ", ")).firstMatch
+        clickVisible(entry)
         XCTAssertTrue(app.buttons["named-stash.txt"].waitForExistence(timeout: 5))
-        XCTAssertTrue(named.isSelected)
-        XCTAssertLessThan(unnamed.frame.minY, named.frame.minY)
-        XCTAssertLessThan(named.frame.minY, table.staticTexts["Current tip"].frame.minY)
+        XCTAssertEqual(grouped.value as? String, "Selected")
+        XCTAssertLessThan(table.staticTexts["Current tip"].frame.minY, grouped.frame.minY)
 
-        let section = app.buttons["Stashes, 2"]
+        let section = app.buttons["Stashes, 3"]
         if section.value as? String == "Collapsed" { clickVisible(section) }
         clickVisible(app.buttons[unnamedTitle])
         XCTAssertTrue(app.buttons["unnamed-stash.txt"].waitForExistence(timeout: 5))
-        XCTAssertTrue(unnamed.isSelected)
+        XCTAssertEqual(unnamed.value as? String, "Selected")
 
         let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
-        screenshot.name = "Stash rows connected to their base commits"
+        screenshot.name = "Stash badges beside their base commits"
         screenshot.lifetime = .keepAlways
         add(screenshot)
 
         clickVisible(table.staticTexts["Current tip"])
         expectText("commit:  " + String(try repository.git("rev-parse", "HEAD").prefix(7)))
         XCTAssertEqual(try repository.git("status", "--porcelain"), "?? working.txt")
+    }
+
+    func testRevealStashBaseLoadsOlderHistoryAndKeepsStashOpen() throws {
+        try repository.write("older-stash.txt", "Saved against older history")
+        try repository.git("stash", "push", "-u", "-m", "Older stash")
+        for index in 1...202 {
+            try repository.git("commit", "--allow-empty", "-m", "Newer commit \(index)")
+        }
+
+        launch()
+        let table = app.tables["Commit history"]
+        let badge = table.buttons["Stash: Older stash"]
+        XCTAssertFalse(badge.exists)
+        let section = app.buttons["Stashes, 1"]
+        if section.value as? String == "Collapsed" { clickVisible(section) }
+        clickVisible(app.buttons["Older stash"])
+        XCTAssertTrue(app.buttons["older-stash.txt"].waitForExistence(timeout: 5))
+        clickVisible(app.buttons["Reveal Base Commit"])
+
+        let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in badge.exists && badge.isHittable }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 12), .completed)
+        XCTAssertEqual(badge.value as? String, "Selected")
+        XCTAssertTrue(app.buttons["older-stash.txt"].exists)
     }
 
     func testPinnedBranchesPrioritizeTipsAndPersistWithSidebarSort() throws {

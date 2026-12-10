@@ -39,6 +39,7 @@ struct RepositoryReference: Identifiable, Hashable, Sendable {
     let tagObjectID: String?
     var upstreamTarget: RemoteBranchTarget? = nil
     var remoteTarget: RemoteBranchTarget? = nil
+    var upstreamBehindCount = 0
 
     // Compare the branch on the server, even with a custom fetch refspec.
     var pushUpstream: RemoteBranchTarget? {
@@ -117,7 +118,13 @@ struct GitStash: Identifiable, Hashable, Sendable {
     let baseCommitID: String
     let selector: String
     let subject: String
+    let savedAt: Date?
     let parts: [StashPart]
+
+    var metadataLabel: String {
+        guard let savedAt else { return selector }
+        return savedAt.formatted(date: .abbreviated, time: .shortened) + " · " + selector
+    }
 
     var displayName: String {
         if subject.hasPrefix("On "), let separator = subject.range(of: ": ") {
@@ -163,11 +170,12 @@ enum GitHistory {
     }
 
     static func stashes(in root: URL) async throws -> [GitStash] {
-        let data = try await GitRepository.git(["stash", "list", "-z", "--no-patch", "--format=%H%x00%gd%x00%gs%x00%P"], in: root)
+        let data = try await GitRepository.git(["stash", "list", "-z", "--no-patch", "--format=%H%x00%gd%x00%gs%x00%P%x00%cI"], in: root)
         guard !data.isEmpty else { return [] }
         let fields = data.dropLast().split(separator: 0, omittingEmptySubsequences: false).map { String(decoding: $0, as: UTF8.self) }
-        guard data.last == 0, fields.count.isMultiple(of: 4) else { throw RepositoryReadError.invalidOutput }
-        return try stride(from: 0, to: fields.count, by: 4).map { index in
+        guard data.last == 0, fields.count.isMultiple(of: 5) else { throw RepositoryReadError.invalidOutput }
+        let dates = ISO8601DateFormatter()
+        return try stride(from: 0, to: fields.count, by: 5).map { index in
             let parents = fields[index + 3].split(separator: " ").map(String.init)
             guard parents.count >= 2 else { throw RepositoryReadError.invalidOutput }
             let tip = fields[index]
@@ -181,6 +189,7 @@ enum GitHistory {
                 baseCommitID: parents[0],
                 selector: fields[index + 1],
                 subject: fields[index + 2],
+                savedAt: dates.date(from: fields[index + 4]),
                 parts: parts
             )
         }
@@ -188,18 +197,28 @@ enum GitHistory {
 
     static let pageSize = 200
 
+    static func canRevealCommit(_ id: String, head: String?, in root: URL) async throws -> Bool {
+        let refs = try await GitRepository.git(["for-each-ref", "--contains=" + id, "--format=%(refname)"], in: root)
+        if String(decoding: refs, as: UTF8.self).split(separator: "\n").contains(where: { $0 != "refs/stash" }) {
+            return true
+        }
+        guard let head else { return false }
+        let base = try await GitRepository.git(["merge-base", id, head], in: root, accepting: [0, 1])
+        return String(decoding: base, as: UTF8.self).trimmingCharacters(in: .newlines) == id
+    }
+
     static func references(in root: URL) async throws -> [RepositoryReference] {
         let output = try await GitRepository.git([
             "for-each-ref",
-            "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)%00%(symref)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)",
+            "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(*objectname)%00%(*objecttype)%00%(symref)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream:track)",
             "refs/heads", "refs/remotes", "refs/tags",
-        ], in: root)
+        ], in: root, environment: ["LC_ALL": "C"])
         let mappings = try await RemoteBranchTarget.fetchMappings(in: root)
         let gitHubRemotes: Set<String> = mappings.isEmpty ? [] : await GitHubRepository.fetchRemoteNames(in: root)
         return output.split(separator: 0x0A).compactMap { record in
             let fields = record.split(separator: 0, omittingEmptySubsequences: false)
                 .map { String(decoding: $0, as: UTF8.self) }
-            guard fields.count == 9, fields[5].isEmpty,
+            guard fields.count == 10, fields[5].isEmpty,
                   let kind = RepositoryReference.Kind.allCases.first(where: { fields[0].hasPrefix($0.prefix) })
             else { return nil }
 
@@ -211,21 +230,15 @@ enum GitHistory {
                 kind: kind, commitID: commitID, upstreamID: fields[6].isEmpty ? nil : fields[6],
                 tagObjectID: kind == .tag ? fields[1] : nil,
                 upstreamTarget: !fields[7].isEmpty && fields[8].hasPrefix("refs/heads/") ? RemoteBranchTarget(remote: fields[7], ref: fields[8]) : nil,
-                remoteTarget: target, isGitHubRemote: target.map { gitHubRemotes.contains($0.remote) } ?? false
+                remoteTarget: target, upstreamBehindCount: behindCount(in: fields[9]),
+                isGitHubRemote: target.map { gitHubRemotes.contains($0.remote) } ?? false
             )
         }
     }
 
-    static func incomingUpstream(for repository: GitRepository, references: [RepositoryReference]) async -> RepositoryReference? {
-        let localID = RepositoryReference.Kind.local.prefix + repository.branch
-        guard let local = references.first(where: { $0.id == localID }), local.commitID == repository.headID,
-              let upstream = references.first(where: { $0.id == local.upstreamID && $0.kind == .remote }),
-              upstream.commitID != local.commitID else { return nil }
-
-        let range = "\(local.commitID)..\(upstream.commitID)"
-        guard let incoming = try? await GitRepository.git(["rev-list", "--max-count=1", range, "--"], in: repository.root),
-              !incoming.isEmpty else { return nil }
-        return upstream
+    private static func behindCount(in status: String) -> Int {
+        guard let behind = status.range(of: "behind ") else { return 0 }
+        return Int(status[behind.upperBound...].prefix(while: \.isNumber)) ?? 0
     }
 
     private static let commitFormat = "--format=%H%x00%P%x00%an%x00%ae%x00%aI%x00%s%x00%b"

@@ -30,6 +30,8 @@ struct RepositoryWorkspace: View {
     @State private var commitBatch: CommitBatch?
     @State private var deleting: BranchDeletion?
     @State private var stashToDelete: GitStash?
+    @State private var stashRevealRequest: GitStash?
+    @State private var stashRevealError: String?
     @State private var tagToDelete: RepositoryReference?
     @State private var remoteTagReview: RemoteTagReview?
 
@@ -103,7 +105,18 @@ struct RepositoryWorkspace: View {
             }
         }
         .onChange(of: tab.referenceFilter) { collapsedSearchGroups.removeAll() }
-        .onChange(of: tab.historySelection) { tab.diff = nil }
+        .onChange(of: tab.historySelection) {
+            tab.diff = nil
+            if let stashRevealRequest, tab.historySelection?.stashID != stashRevealRequest.id {
+                self.stashRevealRequest = nil
+            }
+            if tab.historySelection?.stashID == nil, tab.commitJump?.preservesSelection == true {
+                tab.commitJump = nil
+            }
+        }
+        .task(id: stashRevealRequest) {
+            if let stashRevealRequest { await resolveStashReveal(stashRevealRequest) }
+        }
         .onChange(of: tab.selection) {
             tab.diff = nil
             if let reference = selectedReference {
@@ -126,6 +139,12 @@ struct RepositoryWorkspace: View {
             Button("Cancel", role: .cancel) {}
         } message: { stash in
             Text("Remove \(stash.selector) “\(stash.displayName)” from this repository’s stash list?")
+        }
+        .alert("Couldn’t Reveal Base Commit",
+               isPresented: Binding(get: { stashRevealError != nil }, set: { if !$0 { stashRevealError = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(stashRevealError ?? "")
         }
         .alert("Delete Local Tag?", isPresented: confirmingTagDeletion, presenting: tagToDelete) { tag in
             Button("Delete Local Tag", role: .destructive) {
@@ -386,7 +405,9 @@ struct RepositoryWorkspace: View {
             HistoryView(snapshot: snapshot, pins: pinnedBranches, togglePin: toggleBranchPin,
                         selectedReference: selectedReference, pendingCommitBatch: tab.pendingCommitBatch, resumeBatchReview: resumeBatchReview, selection: $tab.historySelection,
                         jump: $tab.commitJump, worktreeFileCommit: tab.worktreeFileCommit, onSelectReference: selectReference, onCheckout: checkout, onTrack: { nameBranch(.track($0)) }, onPush: requestPush, onDrop: proposeDrop, openBatch: { commitBatch = $0 }, openActions: { source, preferred in showActions(source, preferred: preferred) }, createTag: { tagTarget = $0 }, canAct: canMoveBranches, referenceMenu: referenceActions, deletionChoices: deletionChoices, requestDelete: { deleting = $0 },
-                        stashMenuItems: stashMenuItems, showsDiff: tab.diff != nil, center: { if let diff = tab.diff { diffView(diff) } },
+                        selectStash: selectStash, stashMenuItems: stashMenuItems, revealStashBase: revealStashBase,
+                        revealingStash: stashRevealRequest?.id, showsDiff: tab.diff != nil,
+                        center: { if let diff = tab.diff { diffView(diff) } },
                         worktree: {
                             WorktreePanel(repository: snapshot.repository, branchColor: snapshot.colors.currentBranchColor(using: theme),
                                           draft: $tab.commitDraft, branch: current, remotes: snapshot.remotes,
@@ -483,12 +504,7 @@ struct RepositoryWorkspace: View {
                     sidebarGroup("Stashes", "tray", count: snapshot.stashes.count, expanded: sectionExpansion("stashes")) {
                         ForEach(snapshot.stashes, id: \.self) { stash in
                             let selected = tab.historySelection == .stash(stash.id)
-                            Button {
-                                tab.diff = nil
-                                tab.selection = .history
-                                tab.commitJump = nil
-                                tab.historySelection = .stash(stash.id)
-                            } label: {
+                            Button { selectStash(stash) } label: {
                                 HStack(spacing: zoom(6)) {
                                     Image(systemName: "tray.full")
                                     Text(stash.displayName).lineLimit(1).truncationMode(.tail)
@@ -529,12 +545,41 @@ struct RepositoryWorkspace: View {
         .background(theme.workspace.sidebar)
     }
 
-    private func stashActions(_ stash: GitStash) -> some View {
-        ForEach(stashMenuItems(stash), id: \.title) { item in
-            if item.isDestructive { Divider() }
-            Button(item.title, systemImage: item.systemImage, role: item.isDestructive ? .destructive : nil, action: item.perform)
-                .disabled(!item.isEnabled)
+    private func selectStash(_ stash: GitStash) {
+        tab.diff = nil
+        tab.selection = .history
+        tab.commitJump = nil
+        stashRevealRequest = nil
+        tab.historySelection = .stash(stash.id)
+    }
+
+    private func revealStashBase(_ stash: GitStash) {
+        selectStash(stash)
+        stashRevealRequest = stash
+    }
+
+    private func resolveStashReveal(_ stash: GitStash) async {
+        let root = tab.root
+        defer { if !Task.isCancelled { stashRevealRequest = nil } }
+        do {
+            let reachable = try await GitHistory.canRevealCommit(stash.baseCommitID, head: snapshot.repository.headID, in: root)
+            guard !Task.isCancelled, tab.root == root, tab.historySelection == .stash(stash.id) else { return }
+            if reachable {
+                tab.commitJump = CommitJump(commitID: stash.baseCommitID, preservesSelection: true)
+            } else {
+                stashRevealError = "The base commit is outside this repository’s history. You can still inspect the stash."
+            }
+        } catch {
+            guard !Task.isCancelled, tab.root == root else { return }
+            stashRevealError = error.localizedDescription
         }
+    }
+
+    @ViewBuilder
+    private func stashActions(_ stash: GitStash) -> some View {
+        Button("Reveal Base Commit", systemImage: "scope") { revealStashBase(stash) }
+        Divider()
+        StashMenuButtons(items: stashMenuItems(stash))
     }
 
     private func stashMenuItems(_ stash: GitStash) -> [StashMenuItem] {
@@ -723,6 +768,10 @@ struct RepositoryWorkspace: View {
     private func branchFolderLabel(_ folder: SidebarBranchRow.Folder, kind: RepositoryReference.Kind, isFiltering: Bool) -> some View {
         let expanded = branchFolderExpansion(folder.path, kind: kind, isFiltering: isFiltering)
         let containsHiddenCurrent = folder.containsCurrentBranch && !expanded.wrappedValue
+        let hiddenBehindCount = expanded.wrappedValue ? 0 : folder.behindBranchCount
+        let status = hiddenBehindCount == 1 ? "1 branch behind" : "\(hiddenBehindCount) branches behind"
+        let expansionStatus = expanded.wrappedValue ? "Expanded" : "Collapsed"
+        let accessibilityStatus = hiddenBehindCount > 0 ? expansionStatus + ", " + status : expansionStatus
         return Button { expanded.wrappedValue.toggle() } label: {
             HStack(spacing: zoom(6)) {
                 Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.right")
@@ -730,6 +779,11 @@ struct RepositoryWorkspace: View {
                 Image(systemName: "folder").font(.system(size: zoom(12))).foregroundStyle(.secondary)
                 Text(verbatim: folder.name).lineLimit(1).fontWeight(.medium)
                 Spacer(minLength: zoom(2))
+                if hiddenBehindCount > 0 {
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: zoom(9), weight: .semibold))
+                        .foregroundStyle(.secondary)
+                }
                 if containsHiddenCurrent {
                     Image(systemName: "checkmark.circle.fill").font(zoom.font(.caption))
                         .accessibilityLabel("Contains checked-out branch")
@@ -744,8 +798,8 @@ struct RepositoryWorkspace: View {
         .padding(.leading, branchIndent(folder.depth))
         .accessibilityIdentifier((kind == .remote ? "remote-branch-folder-" : "branch-folder-") + folder.path)
         .accessibilityLabel(folder.name + ", " + String(folder.count))
-        .accessibilityValue(expanded.wrappedValue ? "Expanded" : "Collapsed")
-        .help(folder.path)
+        .accessibilityValue(accessibilityStatus)
+        .help(hiddenBehindCount > 0 ? folder.path + " · " + status : folder.path)
     }
 
     private func referenceLabel(_ badge: GraphReferenceBadge, displayName: String? = nil, pinned: Bool = false) -> some View {
@@ -755,6 +809,9 @@ struct RepositoryWorkspace: View {
         let surface = selected ? theme.workspace.selection : isCurrent ? theme.workspace.accent.opacity(0.13) : .clear
         return HStack(spacing: zoom(2)) {
             branchRowLabel(badge, displayName: displayName, isCurrent: isCurrent, selected: selected, pinned: pinned)
+            if let upstream = snapshot.incomingUpstream(for: ref) {
+                upstreamStatusButton(badge, upstream: upstream)
+            }
             if ref.kind != .tag {
                 branchPinButton(ref, pinned: pinned)
             }
@@ -772,6 +829,9 @@ struct RepositoryWorkspace: View {
         let ref = badge.reference
         let location = isCurrent ? "checked-out local branch" : ref.locationLabel
         let icon = pinned || ref.kind == .tag ? ref.kind.icon : "arrow.triangle.branch"
+        let status = [pinned ? "Pinned" : nil, badge.behindDetail].compactMap { $0 }.joined(separator: ", ")
+        let hint = [ref.name, location, badge.behindDetail, String(ref.commitID.prefix(7))]
+            .compactMap { $0 }.joined(separator: " · ")
         return HStack(spacing: zoom(7)) {
             Image(systemName: icon)
                 .font(.system(size: zoom(11), weight: .medium))
@@ -793,10 +853,29 @@ struct RepositoryWorkspace: View {
         .contextMenu { referenceActions(ref) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(ref.name + ", " + location)
-        .accessibilityValue(pinned ? "Pinned" : "")
+        .accessibilityValue(status)
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { selectReference(ref) }
-        .help(ref.name + " · " + location + " · " + ref.commitID.prefix(7))
+        .help(hint)
+    }
+
+    private func upstreamStatusButton(_ badge: GraphReferenceBadge, upstream: RepositoryReference) -> some View {
+        let focused = tab.selection == .reference(upstream.id)
+        let hovered = hoveredBranchID == badge.reference.id
+        let tint = snapshot.colors.color(for: badge.reference, using: theme)
+        let background = focused ? tint.opacity(0.18) : hovered ? tint.opacity(0.10) : .clear
+        return Button { selectReference(upstream) } label: {
+            BranchBehindCount(count: badge.behindCount)
+                .foregroundStyle(focused ? tint : Color.secondary)
+                .padding(.horizontal, zoom(5))
+                .frame(minWidth: zoom(26), minHeight: zoom(21))
+                .background(background, in: RoundedRectangle(cornerRadius: zoom(4)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Show upstream for " + badge.name)
+        .accessibilityValue(badge.behindDetail ?? "")
+        .help("Show " + upstream.name + " in the graph")
     }
 
     private func branchPinButton(_ branch: RepositoryReference, pinned: Bool) -> some View {
@@ -884,6 +963,9 @@ struct RepositoryWorkspace: View {
 
     @ViewBuilder
     private func referenceActions(_ reference: RepositoryReference) -> some View {
+        if let upstream = snapshot.incomingUpstream(for: reference) {
+            Button("Show Upstream in Graph", systemImage: "arrow.down.to.line") { selectReference(upstream) }
+        }
         if reference.kind != .tag {
             let pinned = pinnedBranches.contains { $0.id == reference.id }
             Button(pinned ? "Unpin Branch" : "Pin Branch", systemImage: pinned ? "pin.slash" : "pin") {
@@ -1117,7 +1199,10 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
     let referenceMenu: (RepositoryReference) -> ReferenceMenu
     let deletionChoices: (RepositoryReference) -> [BranchDeletion]
     let requestDelete: (BranchDeletion) -> Void
+    let selectStash: (GitStash) -> Void
     let stashMenuItems: (GitStash) -> [StashMenuItem]
+    let revealStashBase: (GitStash) -> Void
+    let revealingStash: String?
     let showsDiff: Bool
     @ViewBuilder let center: () -> Center
     @ViewBuilder let worktree: () -> Worktree
@@ -1265,11 +1350,11 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
     private func focusBranchTip() {
         guard let jump, let graph, loadedSnapshot == snapshot.id, loadedMaximum == maximum else { return }
         if graph.indexByID[jump.commitID] != nil {
-            selection = .commit(jump.commitID)
+            if !jump.preservesSelection { selection = .commit(jump.commitID) }
             scrollRequest = jump
             self.jump = nil
         } else if graph.rows.count == maximum {
-            maximum += GitHistory.pageSize
+            maximum += jump.preservesSelection ? maximum : GitHistory.pageSize
         } else {
             self.jump = nil
         }
@@ -1278,7 +1363,7 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
     private func commitList(_ graph: CommitGraph) -> some View {
         GeometryReader { geo in
             let viewportWidth = geo.size.width
-            let columns = HistoryColumns(width: viewportWidth, lanes: graph.laneCount, stashLanes: graph.stashLaneCount,
+            let columns = HistoryColumns(width: viewportWidth, lanes: graph.laneCount,
                                          preferred: preferredHistoryWidths, zoom: zoom)
             VStack(spacing: 0) {
                 if snapshot.references.contains(where: { $0.kind != .tag }) {
@@ -1324,9 +1409,11 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
         CommitTable(graph: graph, columns: columns, viewportWidth: viewportWidth, graphOffset: scaledGraphOffset,
                     avatarAppearance: avatars.appearance, assignAvatar: { avatars.editing = avatars.target(for: $0) },
                     historyScrolled: { historyOffset = $0 }, snapshot: snapshot, selection: $selection, jump: scrollRequest,
+                    focusedReferenceID: selectedReference?.id,
                     deletionChoices: deletionChoices, requestDelete: requestDelete, checkout: onCheckout,
                     pinnedIDs: Set(pins.map(\.id)), togglePin: togglePin,
-                    openActions: openActions, openBatch: openBatch, createTag: createTag, stashMenuItems: stashMenuItems, canAct: canAct,
+                    openActions: openActions, openBatch: openBatch, createTag: createTag,
+                    selectStash: selectStash, stashMenuItems: stashMenuItems, canAct: canAct,
                     onDrop: onDrop, expandedBadges: expandedBadges) { references, colorIndex in
             BranchBadges(groups: references, snapshot: snapshot, tint: Color(nsColor: BranchColors.graph(colorIndex, using: theme)),
                          badge: referenceBadge, actions: referenceMenu)
@@ -1361,7 +1448,8 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
     }
 
     private func locationLabel(_ badge: GraphReferenceBadge) -> some View {
-        BranchLocationLabel(badge: badge, repository: snapshot.repository.root, checkedOut: snapshot.isCheckedOut(badge.reference),
+        BranchLocationLabel(badge: badge, repository: snapshot.repository.root,
+                            checkedOut: !badge.isUpstreamGhost && snapshot.isCheckedOut(badge.reference),
                             select: onSelectReference, checkout: onCheckout, drop: onDrop, menu: referenceMenu)
     }
 
@@ -1374,7 +1462,7 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
                 HStack(spacing: zoom(5)) {
                     locationLabel(badge)
                     Spacer(minLength: 0)
-                    if ref.kind == .local && !current {
+                    if !badge.isUpstreamGhost && ref.kind == .local && !current {
                         Button("Switch") { onCheckout(ref) }
                             .controlSize(.mini).fixedSize().disabled(!canAct)
                             .accessibilityLabel(snapshot.checkoutTitle(for: ref)).help(snapshot.checkoutTitle(for: ref))
@@ -1396,9 +1484,9 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
     }
 
     private func referenceBadge(_ badge: GraphReferenceBadge) -> some View {
-        let current = snapshot.isCheckedOut(badge.reference)
-        let color = badge.isUpstreamGhost ? snapshot.colors.currentBranchColor(using: theme)
-            : snapshot.colors.graphColor(for: badge.reference, using: theme)
+        let current = !badge.isUpstreamGhost && snapshot.isCheckedOut(badge.reference)
+        let focusedGhost = badge.isUpstreamGhost && selectedReference?.id == badge.reference.id
+        let color = snapshot.colors.graphColor(for: badge.ghostOf ?? badge.reference, using: theme)
         let shape = RoundedRectangle(cornerRadius: zoom(4))
         let fill = current ? 0.36 : 0.22
         return locationLabel(badge)
@@ -1406,10 +1494,11 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
             .foregroundStyle(Color.white.opacity(current ? 1 : 0.88))
             .padding(.horizontal, zoom(5))
             .padding(.vertical, zoom(1))
-            .background(color.opacity(badge.isUpstreamGhost ? 0.08 : fill), in: shape)
+            .background(color.opacity(badge.isUpstreamGhost ? (focusedGhost ? 0.15 : 0.04) : fill), in: shape)
             .overlay {
                 if badge.isUpstreamGhost {
-                    shape.strokeBorder(color.opacity(0.65), style: StrokeStyle(lineWidth: zoom(1), dash: [zoom(3), zoom(2)]))
+                    shape.strokeBorder(color.opacity(focusedGhost ? 0.80 : 0.48),
+                                       style: StrokeStyle(lineWidth: zoom(1), dash: [zoom(2), zoom(2)]))
                         .allowsHitTesting(false)
                 }
             }
@@ -1418,7 +1507,9 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
     @ViewBuilder
     private func inspector(_ graph: CommitGraph) -> some View {
         if case .stash(let id) = selection, let stash = snapshot.stashes.first(where: { $0.id == id }) {
-            StashInspector(stash: stash, root: snapshot.repository.root, open: viewDiff).id(stash.id)
+            StashInspector(stash: stash, root: snapshot.repository.root,
+                           revealingBase: revealingStash == id || jump?.preservesSelection == true,
+                           revealBase: { revealStashBase(stash) }, open: viewDiff).id(stash.id)
         } else if selection == .workInProgress, graph.hasWorkingTree {
             worktree()
         } else if case .commits(let ids) = selection {
@@ -1910,6 +2001,8 @@ private struct StashInspector: View {
     @Environment(\.appTheme) private var theme
     let stash: GitStash
     let root: URL
+    let revealingBase: Bool
+    let revealBase: () -> Void
     let open: (DiffRequest.Source, CommitFile) -> Void
 
     private struct Section: Identifiable {
@@ -1937,6 +2030,11 @@ private struct StashInspector: View {
                     .textSelection(.enabled)
                 Text(stash.selector + " · " + String(stash.id.prefix(10)))
                     .font(zoom.font(.caption).monospaced()).foregroundStyle(.secondary)
+                HStack(spacing: zoom(8)) {
+                    Button("Reveal Base Commit", systemImage: "scope", action: revealBase)
+                        .disabled(revealingBase)
+                    if revealingBase { ProgressView().controlSize(.small) }
+                }.font(zoom.font(.caption))
                 Divider()
                 if let sections {
                     files(in: sections)

@@ -8,7 +8,8 @@ struct RepositorySnapshot: Identifiable, Sendable {
     let commonDirectory: URL
     let references: [RepositoryReference]
     private let referenceBadges: [GraphReferenceBadge]
-    private let incomingUpstream: RepositoryReference?
+    private let upstreamGhosts: [GraphReferenceBadge]
+    private let upstreamsByBehindBranch: [String: RepositoryReference]
     let sidebarReferences: [RepositoryReference.Kind: [GraphReferenceBadge]]
     let operationTitle: String?
     let worktrees: [GitWorktree]
@@ -23,10 +24,15 @@ struct RepositorySnapshot: Identifiable, Sendable {
     var checkedOutBranch: RepositoryReference? { references.first(where: isCheckedOut) }
 
     func graphBadges(in graph: CommitGraph) -> [GraphReferenceBadge] {
-        guard let upstream = incomingUpstream, graph.indexByID[upstream.commitID] != nil else { return referenceBadges }
-        let ghost = GraphReferenceBadge(name: repository.branch, reference: upstream, remotes: [upstream], isUpstreamGhost: true)
-        let otherReferences = references.filter { $0.id != upstream.id }
-        return [ghost] + GraphReferenceBadge.grouped(otherReferences, currentBranch: repository.branch, remoteNames: remotes)
+        let ghosts = upstreamGhosts.filter { graph.indexByID[$0.reference.commitID] != nil }
+        guard !ghosts.isEmpty else { return referenceBadges }
+        let representedRemotes = Set(ghosts.filter { $0.reference.kind == .remote }.map(\.reference.id))
+        let otherReferences = references.filter { !representedRemotes.contains($0.id) }
+        return ghosts + GraphReferenceBadge.grouped(otherReferences, currentBranch: repository.branch, remoteNames: remotes)
+    }
+
+    func incomingUpstream(for branch: RepositoryReference) -> RepositoryReference? {
+        upstreamsByBehindBranch[branch.id]
     }
 
     func checkoutBranch(for ref: RepositoryReference) -> RepositoryReference? {
@@ -90,14 +96,18 @@ struct RepositorySnapshot: Identifiable, Sendable {
     }
 
     init(repository: GitRepository, commonDirectory: URL, references: [RepositoryReference], operationTitle: String?,
-         worktrees: [GitWorktree] = [], stashes: [GitStash] = [], remotes: [String] = [], incomingUpstream: RepositoryReference? = nil) {
+         worktrees: [GitWorktree] = [], stashes: [GitStash] = [], remotes: [String] = []) {
         self.commonDirectory = commonDirectory
         self.worktrees = worktrees
         self.remotes = remotes
         self.stashes = stashes
         self.repository = repository
         self.references = references
-        self.incomingUpstream = incomingUpstream
+        let ghosts = GraphReferenceBadge.upstreamGhosts(references, currentBranch: repository.branch)
+        upstreamGhosts = ghosts
+        upstreamsByBehindBranch = Dictionary(uniqueKeysWithValues: ghosts.compactMap { ghost in
+            ghost.ghostOf.map { ($0.id, ghost.reference) }
+        })
         referenceBadges = GraphReferenceBadge.grouped(references, currentBranch: repository.branch, remoteNames: remotes)
         let localAndTags = referenceBadges.filter { $0.reference.kind != .remote }
         let remoteBranches = references.filter { $0.kind == .remote }.map { reference in
@@ -799,11 +809,9 @@ final class RepositoryModel {
         async let remotes = GitRepository.git(["remote"], in: repository.root)
         async let worktrees = GitHistory.worktrees(in: repository.root)
         async let stashes = GitHistory.stashes(in: repository.root)
-        async let incomingUpstream = GitHistory.incomingUpstream(for: repository, references: references)
         return try await RepositorySnapshot(repository: repository, commonDirectory: commonDirectory, references: references, operationTitle: title,
                                             worktrees: worktrees, stashes: stashes,
-                                            remotes: String(decoding: remotes, as: UTF8.self).split(separator: "\n").map(String.init),
-                                            incomingUpstream: incomingUpstream)
+                                            remotes: String(decoding: remotes, as: UTF8.self).split(separator: "\n").map(String.init))
     }
 
 }
