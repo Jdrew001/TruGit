@@ -21,6 +21,7 @@ private final class NoGitHubRedirect: NSObject, URLSessionTaskDelegate {
 struct GitHubAPI: Sendable {
     private enum Method: String { case get = "GET", post = "POST", patch = "PATCH" }
 
+    static let baseURL = URL(string: "https://api.github.com")!
     private let token: String
     private let session: URLSession
 
@@ -31,8 +32,7 @@ struct GitHubAPI: Sendable {
 
     private func request(_ path: [String], query: [URLQueryItem] = [], method: Method = .get,
                          body: Data? = nil) async throws -> (Data, HTTPURLResponse) {
-        let base = URL(string: "https://api.github.com")!
-        let url = path.reduce(base) { $0.appendingPathComponent($1) }.appending(queryItems: query)
+        let url = path.reduce(Self.baseURL) { $0.appendingPathComponent($1) }.appending(queryItems: query)
         var request = URLRequest(url: url)
         if body == nil { request.timeoutInterval = 30 }
         request.httpMethod = method.rawValue

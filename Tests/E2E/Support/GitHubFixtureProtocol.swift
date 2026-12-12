@@ -62,6 +62,10 @@ final class GitHubFixtureProtocol: URLProtocol {
                 headers = response["headers"] as? [String: String] ?? [:]
                 delayMilliseconds = response["delayMilliseconds"] as? Int ?? 0
                 payload = body
+                if response["markStarted"] as? Bool == true {
+                    let marker = URL(fileURLWithPath: fixture).appendingPathExtension("request-started")
+                    try Data().write(to: marker, options: .atomic)
+                }
             } else if let routes = responses["routes"] as? [String: Any], let result = routes[route] {
                 payload = result
             } else {
