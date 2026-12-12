@@ -58,7 +58,7 @@ struct PublishBranchSheet: View {
     var body: some View {
         let address = url.trimmingCharacters(in: .whitespacesAndNewlines)
         VStack(alignment: .leading, spacing: zoom(12)) {
-            Text("Publish “" + branch.name + "”").font(zoom.font(.title3).bold())
+            WorkspaceModalHeading(title: "Publish “" + branch.name + "”", icon: "arrow.up.to.line")
             if remotes.isEmpty {
                 Text("Enter the remote repository address. TruGit will save it as origin.")
                 TextField("Repository URL or absolute path", text: $url).textFieldStyle(.roundedBorder)
@@ -139,7 +139,7 @@ struct RevisionActionsSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: zoom(14)) {
             HStack {
-                Text("Branch Actions").font(zoom.font(.title3).bold())
+                WorkspaceModalHeading(title: "Branch Actions")
                 Spacer()
                 Menu("More actions") {
                     ForEach(choices.filter(\.namesRef)) { choice in

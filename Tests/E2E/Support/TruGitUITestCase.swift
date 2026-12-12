@@ -35,6 +35,21 @@ class TruGitUITestCase: XCTestCase {
         if showList.exists { clickVisible(showList) }
     }
 
+    func performRepositoryAction(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        clickVisible(app.buttons["Actions"].firstMatch, file: file, line: line)
+        let group: String?
+        switch name {
+        case "New Branch…", "Merge Branches…", "More Branch Actions…", "Undo", "Redo":
+            group = "Branch Actions…"
+        case "Stash", "Pop Latest Stash":
+            group = "Commit Actions…"
+        default:
+            group = nil
+        }
+        if let group { clickVisible(app.buttons[group].firstMatch, file: file, line: line) }
+        clickVisible(app.buttons[name].firstMatch, file: file, line: line)
+    }
+
     func enter(_ text: String, in field: XCUIElement) {
         clickVisible(field)
         field.typeKey("a", modifierFlags: .command)

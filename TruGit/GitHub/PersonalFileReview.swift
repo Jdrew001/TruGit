@@ -32,6 +32,7 @@ struct ReviewFile: Identifiable, Sendable {
 struct PersonalFileReview: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let files: [ReviewFile]
     @AppStorage private var marks: Data
     @Binding var selection: String?
@@ -68,7 +69,7 @@ struct PersonalFileReview: View {
                     HStack(spacing: 0) {
                         if wide {
                             fileNavigator(current: current, saved: saved)
-                                .frame(width: min(zoom(280), max(zoom(218), geometry.size.width * 0.29)))
+                                .frame(width: min(zoom(252), geometry.size.width * 0.34))
                             Divider()
                         }
                         diffPane(current: current, saved: saved, compact: !wide)
@@ -105,35 +106,59 @@ struct PersonalFileReview: View {
     }
 
     private func reviewProgress(count: Int, previous: ReviewFile?, next: ReviewFile?) -> some View {
-        VStack(spacing: 0) {
+        ViewThatFits(in: .horizontal) {
             HStack(spacing: zoom(8)) {
-                Image(systemName: count == files.count ? "checkmark.circle.fill" : "checklist")
-                    .foregroundStyle(theme.pull.mint)
-                    .accessibilityHidden(true)
-                Text("\(count) of \(files.count) reviewed").font(zoom.font(.callout).weight(.semibold))
+                progressLabel(count)
+                progressMeter(count)
                 Spacer(minLength: zoom(8))
-                if let previous {
-                    reviewButton("Previous", icon: "arrow.left") { showPrevious(previous) }
-                        .help("Show the previous file")
-                }
-                if count < files.count {
-                    reviewButton(next == nil ? "Finish review" : "Next unreviewed",
-                                 icon: next == nil ? "checkmark" : "arrow.right", action: advanceReview)
-                        .help(next == nil ? "Mark the last file as reviewed" : "Mark this file as reviewed and open the next unreviewed file")
-                }
+                reviewNavigation(count: count, previous: previous, next: next).fixedSize()
             }
-            .padding(.horizontal, zoom(14)).padding(.vertical, zoom(7))
-            ProgressView(value: Double(count), total: Double(files.count))
-                .progressViewStyle(.linear).tint(theme.pull.mint)
-                .accessibilityLabel("Personal review progress")
+            VStack(alignment: .leading, spacing: zoom(5)) {
+                HStack(spacing: zoom(8)) {
+                    progressLabel(count)
+                    progressMeter(count)
+                }
+                reviewNavigation(count: count, previous: previous, next: next)
+            }
         }
+        .padding(.horizontal, zoom(12)).padding(.vertical, zoom(7))
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.pull.rail)
+        .overlay(alignment: .bottom) { Divider() }
+    }
+
+    private func progressLabel(_ count: Int) -> some View {
+        Text("\(count) of \(files.count) reviewed")
+            .font(zoom.font(.caption).monospacedDigit()).foregroundStyle(.secondary)
+            .fixedSize()
+    }
+
+    private func progressMeter(_ count: Int) -> some View {
+        ProgressView(value: Double(count), total: Double(files.count))
+            .progressViewStyle(.linear).tint(theme.pull.mint)
+            .frame(minWidth: zoom(30), idealWidth: zoom(90), maxWidth: zoom(110))
+            .accessibilityLabel("Personal review progress")
+            .animation(WorkspaceMotion.panel(reduceMotion: reduceMotion), value: count)
+    }
+
+    private func reviewNavigation(count: Int, previous: ReviewFile?, next: ReviewFile?) -> some View {
+        HStack(spacing: zoom(8)) {
+            if let previous {
+                reviewButton("Previous", icon: "arrow.left") { showPrevious(previous) }
+                    .help("Show the previous file")
+            }
+            if count < files.count {
+                reviewButton(next == nil ? "Finish review" : "Next unreviewed",
+                             icon: next == nil ? "checkmark" : "arrow.right", action: advanceReview)
+                    .help(next == nil ? "Mark the last file as reviewed" : "Mark this file as reviewed and open the next unreviewed file")
+            }
+        }
     }
 
     private func reviewButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: icon)
-                .font(zoom.font(.body))
+                .font(zoom.font(.caption).weight(.medium))
                 .padding(.vertical, zoom(2))
                 .contentShape(Rectangle())
         }
@@ -169,9 +194,12 @@ struct PersonalFileReview: View {
     }
 
     private func markUnreviewed(_ file: ReviewFile) {
+        setViewed(false, file: file)
+    }
+
+    private func setViewed(_ viewed: Bool, file: ReviewFile) {
         var saved = savedMarks
-        guard isReviewed(file, in: saved) else { return }
-        saved.removeValue(forKey: file.id)
+        saved[file.id] = viewed ? file.fingerprint : nil
         if let data = try? JSONEncoder().encode(saved) { marks = data }
     }
 
@@ -212,16 +240,10 @@ struct PersonalFileReview: View {
     }
 
     private func navigatorControls(count: Int) -> some View {
-        VStack(alignment: .leading, spacing: zoom(8)) {
-            HStack {
-                Text("Changed files").font(zoom.font(.subheadline).weight(.semibold))
-                Spacer()
-                Text(count == files.count ? "\(count)" : "\(count) of \(files.count)")
-                    .font(zoom.font(.caption).monospacedDigit()).foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: zoom(6)) {
             HStack(spacing: zoom(6)) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("Find a file", text: $fileSearch)
+                TextField("Find a file", text: $fileSearch, prompt: Text("Filter files…"))
                     .textFieldStyle(.plain)
                     .accessibilityLabel("Find a file")
                 if !fileSearch.isEmpty {
@@ -229,16 +251,20 @@ struct PersonalFileReview: View {
                         .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.secondary)
                 }
             }
-            .padding(zoom(7))
+            .font(zoom.font(.caption))
+            .padding(.horizontal, zoom(7)).padding(.vertical, zoom(5))
             .background(theme.pull.inset, in: RoundedRectangle(cornerRadius: zoom(5)))
             .overlay {
                 RoundedRectangle(cornerRadius: zoom(5)).strokeBorder(theme.pull.stroke).allowsHitTesting(false)
             }
             Picker("Review status", selection: $unreviewedOnly) {
-                Text("All files").tag(false)
-                Text("Unreviewed").tag(true)
+                Text("All (\(files.count))").tag(false)
+                Text("Remaining").tag(true)
             }
             .pickerStyle(.segmented).labelsHidden().controlSize(.small)
+            if !search.isEmpty {
+                Text("\(count) matching").font(zoom.font(.caption2).monospacedDigit()).foregroundStyle(.secondary)
+            }
         }
         .padding(zoom(10))
     }
@@ -257,8 +283,10 @@ struct PersonalFileReview: View {
                 folderVisibility[folder] = !expanded
             } label: {
                 HStack(spacing: zoom(5)) {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    Image(systemName: "chevron.down")
                         .font(.system(size: zoom(8), weight: .semibold)).frame(width: zoom(9))
+                        .rotationEffect(.degrees(expanded ? 0 : -90))
+                        .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: expanded)
                     folderHeading(title, count: items.count, remaining: remaining)
                 }
                 .contentShape(Rectangle())
@@ -300,7 +328,11 @@ struct PersonalFileReview: View {
                 Image(systemName: item.statusIcon)
                     .foregroundStyle(statusColor(item))
                     .frame(width: zoom(15))
-                Text(item.name).font(zoom.font(.callout)).lineLimit(1).truncationMode(.middle)
+                Text(item.name)
+                    .font(zoom.font(.caption).monospaced())
+                    .strikethrough(reviewed)
+                    .foregroundStyle(reviewed ? Color.secondary : selected ? theme.pull.blue : .primary)
+                    .lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: zoom(3))
                 if reviewed {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.pull.mint)
@@ -308,12 +340,14 @@ struct PersonalFileReview: View {
                     changeTotals(item.file).font(zoom.font(.caption2))
                 }
             }
-            .padding(.horizontal, zoom(7)).padding(.vertical, zoom(6))
+            .padding(.horizontal, zoom(7)).padding(.vertical, zoom(5))
             .foregroundStyle(.primary)
             .contentShape(Rectangle())
             .background(selected ? theme.pull.blue.opacity(0.17) : .clear, in: RoundedRectangle(cornerRadius: zoom(5)))
         }
         .buttonStyle(.plain).help(item.id)
+        .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: selected)
+        .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: reviewed)
         .contextMenu {
             if reviewed { Button("Mark as unreviewed") { markUnreviewed(item) } }
         }
@@ -324,21 +358,7 @@ struct PersonalFileReview: View {
 
     private func diffPane(current: ReviewFile, saved: [String: String], compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            if compact {
-                HStack {
-                    Button("Browse files", systemImage: "list.bullet") { showingFiles.toggle() }
-                        .buttonStyle(.borderless)
-                        .popover(isPresented: $showingFiles, arrowEdge: .bottom) {
-                            fileNavigator(current: current, saved: saved)
-                                .frame(width: zoom(320), height: zoom(325))
-                        }
-                    Spacer()
-                }
-                .padding(.horizontal, zoom(12)).padding(.vertical, zoom(5))
-                .background(theme.pull.rail)
-                Divider()
-            }
-            fileHeader(current)
+            fileHeader(current, saved: saved, compact: compact)
             Divider()
             if let patch = current.file.patch, !patch.isEmpty {
                 PatchText(text: patch, path: current.id)
@@ -351,32 +371,64 @@ struct PersonalFileReview: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func fileHeader(_ current: ReviewFile) -> some View {
+    private func fileHeader(_ current: ReviewFile, saved: [String: String], compact: Bool) -> some View {
         VStack(alignment: .leading, spacing: zoom(5)) {
-            Text(current.name).font(zoom.font(.headline).monospaced())
-                .lineLimit(1).truncationMode(.middle)
-                .textSelection(.enabled)
-            if !current.folder.isEmpty {
-                Text(current.id).font(zoom.font(.caption).monospaced()).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.middle).help(current.id)
-                    .textSelection(.enabled)
+            HStack(spacing: zoom(8)) {
+                if compact {
+                    Button("Browse files", systemImage: "list.bullet") { showingFiles.toggle() }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .popover(isPresented: $showingFiles, arrowEdge: .bottom) {
+                            fileNavigator(current: current, saved: saved)
+                                .frame(width: zoom(296), height: zoom(325))
+                        }
+                        .help("Browse files")
+                        .accessibilityLabel("Browse files")
+                }
+                filePath(current)
+                Spacer(minLength: 0)
+                viewedButton(current, reviewed: isReviewed(current, in: saved))
             }
             if let previous = current.file.previousFilename, previous != current.id {
                 Text("From \(previous)").font(zoom.font(.caption)).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle).help(previous).textSelection(.enabled)
             }
-            HStack(spacing: zoom(10)) {
-                Label(current.statusTitle, systemImage: current.statusIcon)
-                    .foregroundStyle(statusColor(current))
-                    .lineLimit(1)
-                changeTotals(current.file)
-
-            }
-            .font(zoom.font(.caption))
         }
-        .padding(.horizontal, zoom(12)).padding(.vertical, zoom(8))
+        .padding(.horizontal, zoom(10)).padding(.vertical, zoom(6))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.pull.inset)
+        .background(theme.pull.rail)
+    }
+
+    private func filePath(_ current: ReviewFile) -> some View {
+        HStack(spacing: zoom(6)) {
+            Image(systemName: current.statusIcon)
+                .foregroundStyle(statusColor(current))
+                .help(current.statusTitle)
+            let folder = current.folder.isEmpty ? "" : current.folder + "/"
+            (Text(folder).foregroundStyle(.secondary) + Text(current.name).fontWeight(.semibold))
+                .font(zoom.font(.caption).monospaced())
+                .lineLimit(1).truncationMode(.middle).help(current.id)
+                .textSelection(.enabled)
+            changeTotals(current.file).font(zoom.font(.caption2))
+        }
+        .font(zoom.font(.caption))
+    }
+
+    private func viewedButton(_ file: ReviewFile, reviewed: Bool) -> some View {
+        Button {
+            selection = file.id
+            setViewed(!reviewed, file: file)
+        } label: {
+            Label("Viewed", systemImage: reviewed ? "checkmark.circle.fill" : "checkmark")
+                .font(zoom.font(.caption).weight(.medium))
+                .foregroundStyle(reviewed ? theme.pull.mint : Color.primary)
+                .padding(.horizontal, zoom(7)).padding(.vertical, zoom(4))
+                .background(reviewed ? theme.pull.mint.opacity(0.13) : Color.primary.opacity(0.055), in: Capsule())
+        }
+        .buttonStyle(.plain).fixedSize()
+        .accessibilityAddTraits(reviewed ? .isSelected : [])
+        .help(reviewed ? "Mark this file unreviewed" : "Mark this file as viewed")
+        .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: reviewed)
     }
 
     private func statusColor(_ item: ReviewFile) -> Color {

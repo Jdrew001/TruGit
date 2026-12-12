@@ -3,8 +3,10 @@ import SwiftUI
 struct PinnedBranchesBar: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var choosingBranches = false
     @State private var hoveredPin: String?
+    @State private var hoveringPicker = false
 
     let snapshot: RepositorySnapshot
     let pins: [RepositoryReference]
@@ -20,7 +22,7 @@ struct PinnedBranchesBar: View {
                 Spacer(minLength: 0)
             } else {
                 ScrollView(.horizontal) {
-                    HStack(spacing: zoom(5)) {
+                    HStack(spacing: zoom(6)) {
                         ForEach(pins) { branch in chip(branch) }
                     }
                 }
@@ -29,10 +31,10 @@ struct PinnedBranchesBar: View {
                 .layoutPriority(1)
             }
         }
-        .padding(.horizontal, zoom(9))
-        .frame(height: zoom(31))
-        .background(theme.workspace.panel)
-        .overlay(alignment: .bottom) { theme.workspace.divider.frame(height: 1) }
+        .padding(.horizontal, zoom(10))
+        .frame(height: zoom(34))
+        .background(.primary.opacity(0.015))
+        .overlay(alignment: .bottom) { theme.workspace.divider.opacity(0.55).frame(height: 1) }
     }
 
     private var managePins: some View {
@@ -40,20 +42,24 @@ struct PinnedBranchesBar: View {
             HStack(spacing: zoom(5)) {
                 Image(systemName: pins.isEmpty ? "pin" : "pin.fill")
                 if pins.isEmpty || !compact {
-                    Text(pins.isEmpty ? "Pin branches" : "Pinned")
+                    Text(pins.isEmpty ? "Pin branches" : "Pinned:")
                 }
                 if !pins.isEmpty {
                     Image(systemName: "chevron.down").font(.system(size: zoom(8), weight: .semibold))
                 }
             }
-            .font(zoom.font(.caption).weight(.medium))
+            .font(.system(size: zoom(11), weight: .regular))
             .foregroundStyle(.secondary)
-            .padding(.horizontal, zoom(5))
-            .frame(height: zoom(23))
+            .padding(.horizontal, zoom(7))
+            .frame(height: zoom(25))
+            .background(.primary.opacity(hoveringPicker || choosingBranches ? 0.08 : 0),
+                        in: RoundedRectangle(cornerRadius: zoom(6)))
             .fixedSize()
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hoveringPicker = $0 }
+        .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: hoveringPicker)
         .accessibilityLabel("Manage pinned branches")
         .help("Pin local or remote branches")
         .popover(isPresented: $choosingBranches, arrowEdge: .bottom) {
@@ -62,26 +68,28 @@ struct PinnedBranchesBar: View {
     }
 
     private func chip(_ branch: RepositoryReference) -> some View {
-        let tint = snapshot.colors.color(for: branch, using: theme)
         let selected = selectedID == branch.id
+        let tint = theme.workspace.accent
+        let behind = branch.upstreamBehindCount
         return Button { select(branch) } label: {
             HStack(spacing: zoom(5)) {
-                Image(systemName: snapshot.isCheckedOut(branch) ? "checkmark" : branch.kind.icon)
-                    .foregroundStyle(tint)
+                if snapshot.isCheckedOut(branch) {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: zoom(8), weight: .semibold))
+                        .foregroundStyle(tint)
+                }
                 Text(verbatim: branch.name)
                     .lineLimit(1)
                     .truncationMode(.middle)
+                if behind > 0 { BranchBehindCount(count: behind).foregroundStyle(.secondary) }
             }
-            .font(zoom.font(.caption).weight(.medium))
-            .frame(maxWidth: zoom(155))
-            .padding(.horizontal, zoom(7))
-            .frame(height: zoom(23))
-            .background(tint.opacity(selected ? 0.21 : hoveredPin == branch.id ? 0.11 : 0.05),
-                        in: RoundedRectangle(cornerRadius: zoom(5)))
-            .overlay {
-                RoundedRectangle(cornerRadius: zoom(5)).strokeBorder(tint.opacity(selected ? 0.55 : 0.11))
-                    .allowsHitTesting(false)
-            }
+            .font(.system(size: zoom(11), weight: selected ? .medium : .regular, design: .monospaced))
+            .foregroundStyle(selected ? tint : .secondary)
+            .frame(maxWidth: zoom(210))
+            .padding(.horizontal, zoom(8))
+            .frame(height: zoom(25))
+            .background(selected ? tint.opacity(0.16) : .primary.opacity(hoveredPin == branch.id ? 0.09 : 0.045),
+                        in: RoundedRectangle(cornerRadius: zoom(6)))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -89,7 +97,10 @@ struct PinnedBranchesBar: View {
             if hovered { hoveredPin = branch.id }
             else if hoveredPin == branch.id { hoveredPin = nil }
         }
+        .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: hoveredPin == branch.id)
+        .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: selected)
         .accessibilityLabel("Show pinned branch " + branch.name + " in graph")
+        .accessibilityValue(behind > 0 ? "\(behind) behind its upstream" : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help("Jump to " + branch.name + " · " + branch.locationLabel)
         .contextMenu {

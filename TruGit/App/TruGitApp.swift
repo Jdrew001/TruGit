@@ -12,20 +12,19 @@ struct TruGitApp: App {
 
     var body: some Scene {
         Window("TruGit", id: "main") {
-            AppZoomViewport {
-                RepositoryView(model: model)
-                    .safeAreaInset(edge: .bottom, spacing: 0) {
-                        AppStatusBar(fetchStatus: model.activeFetchStatus) { feedback = $0 }
-                    }
-                    .sheet(item: $feedback) { kind in
-                        FeedbackView(kind: kind).appZoomTypography()
-                    }
-                    .environmentObject(updates)
-                    .environment(github)
-                    .environment(avatars)
-                    .onChange(of: github.login, initial: true) { _, login in
-                        avatars.githubAuthor = login.isEmpty ? nil : .github(login)
-                    }
+            VStack(spacing: 0) {
+                AppZoomViewport { RepositoryView(model: model) }
+                    .ignoresSafeArea(.container, edges: model.activeTab == nil ? [] : .top)
+                AppStatusBar(fetchStatus: model.activeFetchStatus) { feedback = $0 }
+            }
+            .workspaceSheet(item: $feedback) { kind in
+                FeedbackView(kind: kind).appZoomTypography()
+            }
+            .environmentObject(updates)
+            .environment(github)
+            .environment(avatars)
+            .onChange(of: github.login, initial: true) { _, login in
+                avatars.githubAuthor = login.isEmpty ? nil : .github(login)
             }
             .environment(\.appZoom, $zoom)
             .environment(\.appTheme, theme)
@@ -47,6 +46,7 @@ struct TruGitApp: App {
             }
             CommitCommands()
             AppZoomCommands(zoom: $zoom)
+            ReferenceFilterCommands()
             CommandGroup(replacing: .newItem) {
                 Button("Add Repository…", action: model.openRepository)
                     .keyboardShortcut("o")
@@ -71,6 +71,29 @@ struct TruGitApp: App {
                 .environment(github)
                 .environment(avatars)
                 .environmentObject(updates)
+        }
+    }
+}
+
+private struct ReferenceFilterShortcutKey: FocusedValueKey {
+    typealias Value = () -> Void
+}
+
+extension FocusedValues {
+    var filterReferences: (() -> Void)? {
+        get { self[ReferenceFilterShortcutKey.self] }
+        set { self[ReferenceFilterShortcutKey.self] = newValue }
+    }
+}
+
+private struct ReferenceFilterCommands: Commands {
+    @FocusedValue(\.filterReferences) private var focus
+
+    var body: some Commands {
+        CommandGroup(after: .toolbar) {
+            Button("Filter References") { focus?() }
+                .keyboardShortcut("f")
+                .disabled(focus == nil)
         }
     }
 }

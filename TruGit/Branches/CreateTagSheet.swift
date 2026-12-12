@@ -17,7 +17,7 @@ struct CreateTagSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: zoom(16)) {
-            Label("Create Tag", systemImage: "tag").font(zoom.font(.title2).weight(.semibold))
+            WorkspaceModalHeading(title: "Create Tag", icon: "tag")
             HStack {
                 Text("Commit").foregroundStyle(.secondary)
                 Text(point.shortID).monospaced()

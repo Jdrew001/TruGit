@@ -6,6 +6,11 @@ final class WorktreeTests: TruGitUITestCase {
         for name in ["Amber.txt", "Delta.txt"] { try repository.write(name, name) }
         try repository.git("add", "Amber.txt", "Delta.txt")
         launch(at: 125)
+        app.typeKey("k", modifierFlags: .command)
+        let command = app.textFields["workspace-command-search"]
+        enter("Show Changes", in: command)
+        command.typeKey(.return, modifierFlags: [])
+        expectText("Select a File")
         try clickRenderedLabel("Bravo.txt", whenReady: app.buttons["Bravo.txt, Untracked"])
         expectText("Bravo.txt")
 
@@ -76,10 +81,10 @@ final class WorktreeTests: TruGitUITestCase {
     func testStashAndPopPreserveUntrackedBytes() throws {
         try repository.write("notes.txt", "do not lose these bytes\n")
         launch(at: 75)
-        clickVisible(app.buttons["Stash"])
+        performRepositoryAction("Stash")
         expectGit("", ["status", "--porcelain"])
         XCTAssertFalse(try repository.git("stash", "list").isEmpty)
-        clickVisible(app.buttons["Pop"])
+        performRepositoryAction("Pop Latest Stash")
         expectGit("?? notes.txt", ["status", "--porcelain"])
         XCTAssertEqual(try repository.git("stash", "list"), "")
         XCTAssertEqual(try String(contentsOf: repository.root.appendingPathComponent("notes.txt"), encoding: .utf8),

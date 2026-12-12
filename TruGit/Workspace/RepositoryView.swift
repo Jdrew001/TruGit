@@ -42,6 +42,7 @@ struct RepositoryView: View {
                 .shadow(color: .black.opacity(0.15), radius: 5, y: 2)
                 .padding(zoom(12))
                 .allowsHitTesting(false)
+                .transition(reduceMotion ? .opacity : .offset(y: -zoom(8)).combined(with: .opacity))
                 .task(id: success.id) {
                     AccessibilityNotification.Announcement(success.message).post()
                     do { try await Task.sleep(for: .seconds(4)) } catch { return }
@@ -49,21 +50,22 @@ struct RepositoryView: View {
                 }
             }
         }
+        .animation(WorkspaceMotion.panel(reduceMotion: reduceMotion), value: model.success?.id)
         .onAppear {
             let duration = reduceMotion ? Duration.milliseconds(800) : LaunchSplash.displayTime
             model.restoreSession(minimumDisplayTime: launchAnimation ? duration : .zero)
         }
         .task(id: model.activeTab?.root) { await model.observeActiveRepository() }
         .task(id: model.activeTab?.root) { await updateAvatarIdentity(for: model.activeTab?.root) }
-        .sheet(item: $avatars.editing) { target in
+        .workspaceSheet(item: $avatars.editing) { target in
             AvatarPicker(target: target, initial: avatars.preset(for: target))
                 .appZoomTypography()
         }
         .onChange(of: repositoryReadyForFetch, initial: true) { _, repository in
             if repository != nil { model.fetchActiveRepositoryInBackground() }
         }
-        .sheet(isPresented: $model.showingClone) { CloneRepositorySheet(model: model).appZoomTypography() }
-        .sheet(item: $model.initialization) { review in
+        .workspaceSheet(isPresented: $model.showingClone) { CloneRepositorySheet(model: model).appZoomTypography() }
+        .workspaceSheet(item: $model.initialization) { review in
             InitializationSheet(review: review, cancel: { model.initialization = nil }) { selected in
                 model.initializeRepositories(review, selected: selected)
             }
@@ -100,15 +102,10 @@ struct RepositoryView: View {
     @ViewBuilder
     private var workspace: some View {
         if let tab = model.activeTab {
-            VStack(spacing: 0) {
-                RepositoryTabs(model: model, sidebarExpanded: sidebarExpanded) { sidebarExpanded.toggle() }
-                RepositoryWorkspace(tab: tab, sidebarExpanded: sidebarExpanded,
-                                    canChangeBranch: !model.isLoading, openWorktree: { model.switchWorktree(to: $0, in: tab) }, selectTab: model.selectTab,
-                                    refresh: model.refresh, repoTabs: model.tabs, openRepository: model.openRepository) { action in
-                    model.performBranchAction(action, in: tab)
-                }
-                .id(tab.root)
+            RepositoryWorkspace(tab: tab, model: model, sidebarExpanded: $sidebarExpanded) { action in
+                model.performBranchAction(action, in: tab)
             }
+            .id(tab.root)
         } else if model.isLoading || model.isLaunching {
             ProgressView("Reading repository…")
         } else {
@@ -121,7 +118,6 @@ struct RepositoryView: View {
                     .buttonStyle(.borderedProminent)
                 Button(zoomed: "Clone Repository…", action: model.showCloneSheet)
                 SettingsLink { Label("Settings", systemImage: "gearshape") }
-                AppZoomControls()
             }
         }
     }
@@ -144,7 +140,7 @@ private struct InitializationSheet: View {
     var body: some View {
         let multiple = review.folders.count > 1
         VStack(alignment: .leading, spacing: zoom(14)) {
-            Text(multiple ? "Initialize Git Repositories?" : "Initialize Git Repository?").font(zoom.font(.headline))
+            WorkspaceModalHeading(title: multiple ? "Initialize Git Repositories?" : "Initialize Git Repository?", icon: "folder.badge.plus")
             Text(multiple ? "Choose which folders to initialize and open in tabs." : "TruGit will initialize this folder and open it in a tab.")
             WorkspaceScrollView {
                 VStack(alignment: .leading, spacing: zoom(12)) {

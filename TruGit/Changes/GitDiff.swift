@@ -74,6 +74,7 @@ struct GitDiff: Sendable {
     let rows: [Row]
     let isBinary: Bool
     var isTooLarge = false
+    var hunkLines: [Int: [String]] = [:]
 
     private static let oversizedPreview = Self(rows: [], isBinary: false, isTooLarge: true)
 
@@ -145,11 +146,12 @@ struct GitDiff: Sendable {
 
 private struct PatchParser {
     private var rows: [GitDiff.Row] = []
+    private var hunkLines: [Int: [String]] = [:]
+    private var hunkID: Int?
     private var removed: [GitDiff.Line] = []
     private var added: [GitDiff.Line] = []
     private var before = 0
     private var after = 0
-    private var insideHunk = false
     private var isBinary = false
     private var hasMissingNewline = false
 
@@ -158,7 +160,7 @@ private struct PatchParser {
             consume(String(decoding: line, as: UTF8.self))
         }
         flushChanges()
-        return GitDiff(rows: rows, isBinary: isBinary)
+        return GitDiff(rows: rows, isBinary: isBinary, hunkLines: hunkLines)
     }
 
     private mutating func consume(_ line: String) {
@@ -166,8 +168,11 @@ private struct PatchParser {
             startHunk(line)
         } else if line.hasPrefix("diff --git ") {
             flushChanges()
-            insideHunk = false
-        } else if insideHunk {
+            hunkID = nil
+        } else if let hunkID {
+            if let prefix = line.first, [" ", "+", "-", "\\"].contains(prefix) {
+                hunkLines[hunkID, default: []].append(line)
+            }
             addLine(line)
         } else if line.hasPrefix("Binary files ") {
             isBinary = true
@@ -177,13 +182,14 @@ private struct PatchParser {
     private mutating func startHunk(_ header: String) {
         flushChanges()
         guard let starts = GitDiff.hunkStarts(in: header) else {
-            insideHunk = false
+            hunkID = nil
             return
         }
 
         before = starts.before
         after = starts.after
-        insideHunk = true
+        hunkID = rows.count
+        hunkLines[rows.count] = [header]
         append(.hunk(header))
     }
 

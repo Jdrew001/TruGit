@@ -237,6 +237,7 @@ struct AppStatusBar: View {
                 RepositoryFetchIndicator(status: fetchStatus)
             }
             Spacer()
+            AppZoomControls()
             Text(AppVersion.display).foregroundStyle(.secondary)
             if updates.configured {
                 updateStatus

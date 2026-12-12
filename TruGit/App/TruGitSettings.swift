@@ -8,20 +8,26 @@ enum PreferenceKey {
     static let workingDescending = "workingChangesDescending"
     static let historyTree = "commitInspectorTree"
     static let historyDescending = "commitInspectorDescending"
+    static let diffLayout = "diffLayout"
+    static let diffWrapLines = "diffWrapLines"
 }
 
 enum SettingsSection: String, CaseIterable {
     case workspace = "Workspace"
+    case appearance = "Appearance"
     case avatars = "Avatars"
     case github = "GitHub"
     case updates = "Updates"
+    case shortcuts = "Shortcuts"
 
     var icon: String {
         switch self {
         case .workspace: "rectangle.split.3x1"
+        case .appearance: "circle.lefthalf.filled"
         case .avatars: "person.crop.circle"
         case .github: "key.horizontal"
         case .updates: "arrow.down.circle"
+        case .shortcuts: "keyboard"
         }
     }
 }
@@ -29,84 +35,68 @@ enum SettingsSection: String, CaseIterable {
 struct TruGitSettings: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var selectedTheme: AppTheme
     @AppStorage(PreferenceKey.settingsSection) private var section = SettingsSection.workspace
 
     var body: some View {
         let selection = section
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: zoom(4)) {
+        VStack(spacing: 0) {
+            HStack(spacing: zoom(6)) {
                 ForEach(SettingsSection.allCases, id: \.self) { item in
                     let selected = selection == item
                     Button { section = item } label: {
-                        HStack(spacing: zoom(9)) {
-                            Image(systemName: item.icon).frame(width: zoom(18))
+                        VStack(spacing: zoom(4)) {
+                            Image(systemName: item.icon)
+                                .font(.system(size: zoom(16), weight: .medium))
+                                .foregroundStyle(selected ? theme.workspace.accent : .secondary)
                             Text(item.rawValue)
+                                .font(.system(size: zoom(11), weight: .medium))
                         }
-                        .font(.system(size: zoom(13), weight: selected ? .semibold : .regular))
-                        .padding(.horizontal, zoom(10)).frame(maxWidth: .infinity, alignment: .leading).frame(height: zoom(32))
-                        .foregroundStyle(selected ? theme.pull.mint : .primary)
-                        .background(selected ? theme.pull.mint.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: zoom(6)))
+                        .frame(width: zoom(86), height: zoom(45))
+                        .foregroundStyle(selected ? .primary : .secondary)
+                        .background(.white.opacity(selected ? 0.11 : 0), in: RoundedRectangle(cornerRadius: zoom(9)))
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
                 }
-                Spacer()
             }
-            .padding(zoom(12)).frame(width: zoom(145)).background(theme.pull.rail)
-            Divider()
+            .padding(.vertical, zoom(9)).frame(maxWidth: .infinity).background(theme.pull.rail)
+            .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: selection)
+            theme.workspace.divider.frame(height: 1)
             ScrollView {
                 switch selection {
-                case .workspace: WorkspaceSettings(theme: $selectedTheme).padding(zoom(22))
+                case .workspace: WorkspaceSettings().padding(zoom(22))
+                case .appearance: AppearanceSettings(theme: $selectedTheme).padding(zoom(22))
                 case .avatars: AvatarSettings().padding(zoom(22))
                 case .github: GitHubAccountView().padding(zoom(16))
                 case .updates: UpdateSettings()
+                case .shortcuts: ShortcutSettings().padding(zoom(22))
                 }
             }
             .frame(maxWidth: .infinity)
         }
-        .frame(width: zoom(648), height: zoom(436))
+        .font(.system(size: zoom(12.5)))
+        .frame(width: zoom(680), height: zoom(500))
         .background(theme.pull.canvas)
-        .tint(theme.pull.mint)
+        .tint(theme.workspace.accent)
         .preferredColorScheme(.dark)
     }
 }
 
 private struct WorkspaceSettings: View {
     @Environment(\.appZoomLevel) private var zoom
-    @Binding var theme: AppTheme
-    @AppStorage(PreferenceKey.launchAnimation) private var launchAnimation = true
     @AppStorage(PreferenceKey.commitAction) private var action = CommitButtonAction.commitAndPush
     @AppStorage(PreferenceKey.workingTree) private var workingTree = true
     @AppStorage(PreferenceKey.workingDescending) private var workingDescending = false
     @AppStorage(PreferenceKey.historyTree) private var historyTree = true
     @AppStorage(PreferenceKey.historyDescending) private var historyDescending = false
+    @AppStorage(PreferenceKey.diffLayout) private var diffLayout: DiffLayout = .split
+    @AppStorage(PreferenceKey.diffWrapLines) private var wrapsLines = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: zoom(16)) {
             Text("Workspace").font(zoom.font(.title2).bold())
             VStack(alignment: .leading, spacing: zoom(12)) {
-                HStack {
-                    Text("Color theme")
-                    Spacer()
-                    Picker("Color theme", selection: $theme) {
-                        ForEach(AppTheme.allCases, id: \.self) { theme in
-                            Text(theme.title).tag(theme)
-                        }
-                    }
-                    .labelsHidden()
-                    .accessibilityLabel("Color theme")
-                    .accessibilityIdentifier("color-theme-picker")
-                    .pickerStyle(.menu)
-                    .fixedSize()
-                }
-                Divider()
-                HStack {
-                    Text("Play the launch animation")
-                    Spacer()
-                    Toggle("Play the launch animation", isOn: $launchAnimation)
-                        .labelsHidden().accessibilityLabel("Play the launch animation").toggleStyle(.switch).controlSize(.small)
-                }
-                Divider()
                 HStack {
                     Text("Commit button action")
                     Spacer()
@@ -116,6 +106,20 @@ private struct WorkspaceSettings: View {
                         }
                     }.labelsHidden().accessibilityLabel("Commit button action").pickerStyle(.menu).fixedSize()
                 }
+            }.padding(zoom(14)).pullCard()
+
+            Text("Local Diffs").font(.system(size: zoom(13), weight: .semibold))
+            VStack(spacing: zoom(12)) {
+                HStack {
+                    Text("Default layout")
+                    Spacer()
+                    Picker("Default diff layout", selection: $diffLayout) {
+                        Text("Split").tag(DiffLayout.split)
+                        Text("Unified").tag(DiffLayout.unified)
+                    }.labelsHidden().pickerStyle(.segmented).fixedSize()
+                }
+                Divider()
+                Toggle("Wrap long lines", isOn: $wrapsLines).toggleStyle(.switch).controlSize(.small)
             }.padding(zoom(14)).pullCard()
 
             Text("File lists").font(zoom.font(.headline))
@@ -142,5 +146,55 @@ private struct WorkspaceSettings: View {
                 }
             }.pickerStyle(.segmented).labelsHidden().fixedSize()
         }
+    }
+}
+
+private struct AppearanceSettings: View {
+    @Environment(\.appZoomLevel) private var zoom
+    @Binding var theme: AppTheme
+    @AppStorage(PreferenceKey.launchAnimation) private var launchAnimation = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: zoom(16)) {
+            Text("Appearance").font(zoom.font(.title2).bold())
+            VStack(spacing: zoom(12)) {
+                HStack {
+                    Text("Color theme")
+                    Spacer()
+                    Picker("Color theme", selection: $theme) {
+                        ForEach(AppTheme.allCases, id: \.self) { theme in Text(theme.title).tag(theme) }
+                    }
+                    .labelsHidden().pickerStyle(.menu).fixedSize()
+                    .accessibilityLabel("Color theme")
+                    .accessibilityIdentifier("color-theme-picker")
+                }
+                Divider()
+                Toggle("Play the launch animation", isOn: $launchAnimation).toggleStyle(.switch).controlSize(.small)
+            }.padding(zoom(14)).pullCard()
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct ShortcutSettings: View {
+    @Environment(\.appZoomLevel) private var zoom
+    private let shortcuts = [
+        ("Command Palette", "⌘K"), ("Switch Repository", "⌥⌘P"), ("Toggle Sidebar", "⌘\\"),
+        ("Filter References", "⌘F"), ("Changes", "⌘1"), ("Commits", "⌘2"), ("Pull Requests", "⌘3"),
+        ("Add Repository", "⌘O"), ("Refresh Repository", "⌘R"), ("Commit Staged Changes", "⌘↩")
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: zoom(16)) {
+            Text("Keyboard Shortcuts").font(zoom.font(.title2).bold())
+            VStack(spacing: zoom(8)) {
+                ForEach(shortcuts, id: \.0) { name, keys in
+                    HStack {
+                        Text(name)
+                        Spacer()
+                        Text(keys).monospaced().foregroundStyle(.secondary)
+                    }
+                }
+            }.padding(zoom(14)).pullCard()
+        }.frame(maxWidth: .infinity, alignment: .leading)
     }
 }

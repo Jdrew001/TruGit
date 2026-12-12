@@ -40,7 +40,7 @@ struct MergeBranchesSheet: View {
         let local = review.branches.filter { $0.kind == .local }
         let sources = local.count == 1 ? review.branches.filter { $0.kind == .remote } : review.branches
         VStack(alignment: .leading, spacing: zoom(16)) {
-            Label("Merge Branches", systemImage: RevisionOperation.merge.icon).font(zoom.font(.title3).bold())
+            WorkspaceModalHeading(title: "Merge Branches", icon: RevisionOperation.merge.icon)
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
                 branchPicker("Merge from", selection: $review.source, branches: sources)
                 branchPicker("Into branch", selection: $review.destination,

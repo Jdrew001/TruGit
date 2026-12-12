@@ -30,7 +30,7 @@ struct NewPullRequestView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: zoom(5)) {
                 Text(repo.id).font(zoom.font(.caption).monospaced()).foregroundStyle(theme.pull.mint)
-                Text("Open a pull request").font(.system(size: zoom(24), weight: .semibold))
+                WorkspaceModalHeading(title: "Open a pull request")
             }.padding(zoom(20))
             Divider()
             VStack(alignment: .leading, spacing: zoom(15)) {

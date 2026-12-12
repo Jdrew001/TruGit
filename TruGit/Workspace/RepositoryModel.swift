@@ -186,6 +186,7 @@ final class RepositoryModel {
         let id = UUID()
         let folders: [GitRepository.Initialization]
         let openErrors: [String]
+        let groupID: UUID?
     }
 
     var initialization: InitializationReview?
@@ -274,9 +275,13 @@ final class RepositoryModel {
 
     func organizeTabs(_ change: TabOrganizationChange) {
         session.apply(change)
+        applySessionTabOrder()
+        session.save()
+    }
+
+    private func applySessionTabOrder() {
         let open = Dictionary(uniqueKeysWithValues: tabs.map { ($0.id.path, $0) })
         tabs = session.paths.compactMap { open[$0] }
-        session.save()
     }
 
     var activeTab: RepositoryTab? {
@@ -310,6 +315,8 @@ final class RepositoryModel {
 
     func openRepository() { chooseFolder(for: .add) }
 
+    func openRepository(in groupID: UUID) { chooseFolder(for: .add, in: groupID) }
+
     func showCloneSheet() {
         guard !isLoading, initialization == nil else { return }
         showingClone = true
@@ -329,10 +336,11 @@ final class RepositoryModel {
         }
     }
 
-    func chooseFolder(for action: FolderAction) {
+    func chooseFolder(for action: FolderAction, in groupID: UUID? = nil) {
         guard !isLoading, initialization == nil, !showingClone else { return }
         let panel = NSOpenPanel()
-        panel.title = action == .add ? "Add Repositories" : "Initialize Repositories"
+        let title = action == .add ? "Add Repositories" : "Initialize Repositories"
+        panel.title = tabGroups.first { $0.id == groupID }.map { title + " in " + $0.name } ?? title
         panel.prompt = "Choose"
         panel.message = "Select one or more folders."
         panel.canChooseDirectories = true
@@ -341,10 +349,10 @@ final class RepositoryModel {
         panel.allowsMultipleSelection = true
         panel.directoryURL = activeTab?.root.deletingLastPathComponent()
         guard panel.runModal() == .OK else { return }
-        addFolders(panel.urls, action: action)
+        addFolders(panel.urls, action: action, in: groupID)
     }
 
-    func addFolders(_ urls: [URL], action: FolderAction) {
+    func addFolders(_ urls: [URL], action: FolderAction, in groupID: UUID? = nil) {
         guard !isLoading, initialization == nil, !urls.isEmpty else { return }
         isLoading = true
         Task {
@@ -368,11 +376,11 @@ final class RepositoryModel {
                     errors.append(folder.path + "\n" + error.localizedDescription)
                 }
             }
-            openRepositoryTabs(opened)
+            openRepositoryTabs(opened, in: groupID)
             if pending.isEmpty {
                 reportFolderErrors(errors, title: "Couldn’t Open Selected Folders")
             } else {
-                initialization = InitializationReview(folders: pending, openErrors: errors)
+                initialization = InitializationReview(folders: pending, openErrors: errors, groupID: groupID)
             }
         }
     }
@@ -396,7 +404,7 @@ final class RepositoryModel {
                     errors.append(request.folder.path + "\n" + error.localizedDescription)
                 }
             }
-            openRepositoryTabs(opened)
+            openRepositoryTabs(opened, in: review.groupID)
             if let first = opened.first {
                 success = Success(message: opened.count == 1 ? "Initialized " + first.repository.root.lastPathComponent
                                   : "Initialized \(opened.count) repositories")
@@ -405,10 +413,17 @@ final class RepositoryModel {
         }
     }
 
-    private func openRepositoryTabs(_ snapshots: [RepositorySnapshot]) {
+    private func openRepositoryTabs(_ snapshots: [RepositorySnapshot], in groupID: UUID?) {
         // Select once so adding a batch leaves the other groups' disclosure state intact.
         let opened = snapshots.map { tab(for: $0) }
-        if let last = opened.last { selectTab(last.id) }
+        guard let last = opened.last else { return }
+        if let group = session.groups.first(where: { $0.id == groupID }) {
+            for tab in opened where !group.members.contains(tab.id.path) {
+                session.apply(.move(tab.id.path, .group(group.id)))
+            }
+            applySessionTabOrder()
+        }
+        selectTab(last.id)
     }
 
     private func reportFolderErrors(_ errors: [String], title: String) {

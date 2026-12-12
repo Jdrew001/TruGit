@@ -56,7 +56,7 @@ struct AvatarSettings: View {
             .padding(zoom(14))
             .pullCard()
         }
-        .sheet(item: $editing) { target in
+        .workspaceSheet(item: $editing) { target in
             AvatarPicker(target: target, initial: avatars.preset(for: target))
                 .appZoomTypography()
         }
@@ -83,7 +83,7 @@ struct AvatarPicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: zoom(16)) {
-            Text(target.title).font(zoom.font(.title2).bold())
+            WorkspaceModalHeading(title: target.title)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: zoom(8)), count: 5), spacing: zoom(8)) {
                 ForEach(AvatarPreset.allCases) { preset in
                     Button { selection = preset } label: {

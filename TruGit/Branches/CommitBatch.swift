@@ -68,7 +68,7 @@ struct CommitBatchSheet: View {
                     .foregroundStyle(theme.workspace.accent)
                     .frame(width: zoom(34), height: zoom(34))
                     .background(theme.workspace.accent.opacity(0.13), in: RoundedRectangle(cornerRadius: zoom(8)))
-                Text(batch.operation.rawValue + " commits").font(zoom.font(.title3).weight(.semibold))
+                WorkspaceModalHeading(title: batch.operation.rawValue + " commits")
                 Spacer()
             }
             .padding(.horizontal, zoom(18)).padding(.vertical, zoom(13))

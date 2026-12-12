@@ -89,11 +89,23 @@ struct GraphReferenceBadge: Identifiable, Sendable {
 
     func width(checkedOut: Bool) -> CGFloat {
         let checkedOut = checkedOut && !isUpstreamGhost
-        let font = NSFont.systemFont(ofSize: 11, weight: checkedOut ? .semibold : .medium)
+        let font = NSFont.monospacedSystemFont(ofSize: 11, weight: checkedOut ? .medium : .regular)
         let nameWidth = (name as NSString).size(withAttributes: [.font: font]).width
-        let paired = reference.kind != .remote && !remotes.isEmpty
-        let indicatorWidth = behindCount > 0 ? CGFloat(16 + String(behindCount).count * 6) : 17
-        return ceil(nameWidth) + 10 + indicatorWidth + (paired ? 14 : 0) + (checkedOut ? 13 : 0)
+        let leadingWidth: CGFloat = checkedOut ? 13 : reference.kind == .tag ? 17 : 0
+        let trailingWidth: CGFloat
+        if behindCount > 0 {
+            trailingWidth = CGFloat(16 + String(behindCount).count * 6)
+        } else {
+            trailingWidth = showsLocationGlyph(checkedOut: checkedOut) ? 17 : 0
+        }
+        let pairedWidth: CGFloat
+        if remotes.count > 1 { pairedWidth = 19 }
+        else { pairedWidth = reference.kind != .remote && !remotes.isEmpty ? 14 : 0 }
+        return ceil(nameWidth) + 10 + leadingWidth + trailingWidth + pairedWidth
+    }
+
+    func showsLocationGlyph(checkedOut: Bool) -> Bool {
+        (reference.kind == .local && !checkedOut) || (reference.kind == .remote && remotes.count == 1)
     }
 }
 
@@ -153,7 +165,7 @@ struct BranchLocationLabel<MenuItems: View>: View {
                         .layoutPriority(1)
                     if badge.behindCount > 0 {
                         BranchBehindCount(count: badge.behindCount).opacity(0.78)
-                    } else if badge.reference.kind == .local || (badge.reference.kind == .remote && badge.remotes.count == 1) {
+                    } else if badge.showsLocationGlyph(checkedOut: checkedOut) {
                         glyph(badge.reference)
                     }
                 }

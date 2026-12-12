@@ -35,42 +35,7 @@ struct PullRequestsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: zoom(12)) {
-                inboxVisibilityButton
-                Divider().frame(height: zoom(20))
-                Button(action: back) { Label("Back to graph", systemImage: "chevron.left") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary)
-                Divider().frame(height: zoom(20))
-                Label("Pull requests", systemImage: "arrow.triangle.pull")
-                    .font(.system(size: zoom(16), weight: .semibold))
-                if availableRepos.count > 1 {
-                    Picker("GitHub repository", selection: repositorySelection) {
-                        ForEach(availableRepos) { Text($0.id).tag(Optional($0)) }
-                    }.labelsHidden().fixedSize()
-                } else if let activeRepo {
-                    Text(activeRepo.id).font(zoom.font(.callout).monospaced()).foregroundStyle(.secondary)
-                        .lineLimit(1).truncationMode(.middle)
-                }
-                Spacer(minLength: zoom(8))
-                Button("Open PR Link…", systemImage: "link") { enteringLink = true }
-                    .buttonStyle(.borderless)
-                    .help("Open a GitHub pull request from its URL")
-                    .disabled(account.client == nil)
-                Button {
-                    settingsSection = .github
-                    openSettings()
-                } label: {
-                    if !account.login.isEmpty, let preset = avatars.appearance.preset(for: .github(account.login)) {
-                        HStack(spacing: zoom(6)) {
-                            AvatarArtwork(preset: preset, size: 20)
-                            Text(account.login)
-                        }
-                    } else {
-                        Label(account.login.isEmpty ? "Account" : account.login, systemImage: "person.crop.circle")
-                    }
-                }.buttonStyle(.plain).help("GitHub account settings")
-                    .accessibilityIdentifier("pull-request-account")
-            }.padding(.horizontal, zoom(16)).frame(height: zoom(48)).background(theme.pull.rail)
+            toolbar
             Divider()
             Group {
                 if let api = account.client {
@@ -80,7 +45,7 @@ struct PullRequestsView: View {
                         let session = BrowserSession(apiHost: GitHubAPI.baseURL, repo: activeRepo,
                                                      account: account.generation, link: linkedPull?.id)
                         PullBrowser(api: api, login: account.login, session: session, remotes: repos, branch: branch,
-                                    showsInbox: $showsInbox, linkedNumber: linkedPull?.number)
+                                    root: root, showsInbox: $showsInbox, linkedNumber: linkedPull?.number)
                             .id(session)
                     } else if discovering { ProgressView() }
                     else {
@@ -97,7 +62,7 @@ struct PullRequestsView: View {
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(theme.pull.canvas)
-        .sheet(isPresented: $enteringLink) {
+        .workspaceSheet(isPresented: $enteringLink) {
             OpenPullRequestLinkSheet { link in
                 linkedPull = PullRequestLink(repository: repos.first {
                     $0.id.caseInsensitiveCompare(link.repository.id) == .orderedSame
@@ -118,11 +83,62 @@ struct PullRequestsView: View {
             if !Task.isCancelled { discovering = false }
         }
     }
+
+    private var toolbar: some View {
+        HStack(spacing: zoom(12)) {
+            inboxVisibilityButton
+            Button("Back to graph", systemImage: "chevron.left", action: back)
+                .labelStyle(.iconOnly)
+                .help("Back to graph")
+            if availableRepos.count > 1 {
+                Picker("GitHub repository", selection: repositorySelection) {
+                    ForEach(availableRepos) { Text($0.id).tag(Optional($0)) }
+                }
+                .labelsHidden()
+                .fixedSize()
+            } else if let activeRepo {
+                Label(activeRepo.id, systemImage: "arrow.triangle.pull")
+                    .lineLimit(1).truncationMode(.middle)
+                    .help(activeRepo.id)
+            }
+            Spacer(minLength: 0)
+            Button("Open PR Link…", systemImage: "link") { enteringLink = true }
+                .labelStyle(.iconOnly)
+                .help("Open a GitHub pull request from its URL")
+                .disabled(account.client == nil)
+            accountButton
+        }
+        .font(.system(size: zoom(12), weight: .medium))
+        .buttonStyle(.borderless)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, zoom(12))
+        .frame(height: zoom(32))
+        .background(theme.pull.rail)
+    }
+
+    private var accountButton: some View {
+        Button {
+            settingsSection = .github
+            openSettings()
+        } label: {
+            if !account.login.isEmpty, let preset = avatars.appearance.preset(for: .github(account.login)) {
+                HStack(spacing: zoom(5)) {
+                    AvatarArtwork(preset: preset, size: 18)
+                    Text(account.login).lineLimit(1)
+                }
+            } else {
+                Label(account.login.isEmpty ? "Account" : account.login, systemImage: "person.crop.circle")
+                    .lineLimit(1)
+            }
+        }
+        .help("GitHub account settings")
+        .accessibilityIdentifier("pull-request-account")
+    }
+
     private var inboxVisibilityButton: some View {
         let title = showsInbox ? "Hide PR List" : "Show PR List"
         return Button(title, systemImage: "sidebar.leading") { showsInbox.toggle() }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+            .labelStyle(.iconOnly)
             .fixedSize()
             .help(title)
     }
@@ -167,7 +183,7 @@ private struct OpenPullRequestLinkSheet: View {
     var body: some View {
         let link = PullRequestLink(url)
         VStack(alignment: .leading, spacing: zoom(14)) {
-            Text("Open Pull Request Link").font(zoom.font(.headline))
+            WorkspaceModalHeading(title: "Open Pull Request Link", icon: "link")
             VStack(alignment: .leading, spacing: zoom(5)) {
                 Text("GitHub pull request URL").font(zoom.font(.callout))
                 TextField("GitHub pull request URL", text: $url, prompt: Text("https://github.com/owner/repo/pull/123"))
@@ -198,6 +214,7 @@ private struct OpenPullRequestLinkSheet: View {
 private struct PullBrowser: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(AvatarPreferences.self) private var avatars
     @Environment(GitHubAccount.self) private var account
     let api: GitHubAPI
@@ -205,6 +222,7 @@ private struct PullBrowser: View {
     let session: BrowserSession
     let remotes: [GitHubRepository]
     let branch: String
+    let root: URL
     @Binding var showsInbox: Bool
     @State private var filter = "open"
     @State private var order = PullRequestOrder.updated
@@ -219,7 +237,7 @@ private struct PullBrowser: View {
     @State private var requestedPage = 1
     @State private var detailRevision = 0
     @State private var creating = false
-    @State private var inboxWidth: CGFloat = 328
+    @State private var inboxWidth: CGFloat = 280
     @State private var draggingInboxWidth: CGFloat?
     @State private var scrollAnchor: Int?
     @State private var refreshAnchor: Int?
@@ -229,13 +247,14 @@ private struct PullBrowser: View {
     @State private var closingNumber: Int?
     @State private var closeError: String?
 
-    init(api: GitHubAPI, login: String, session: BrowserSession, remotes: [GitHubRepository], branch: String,
+    init(api: GitHubAPI, login: String, session: BrowserSession, remotes: [GitHubRepository], branch: String, root: URL,
          showsInbox: Binding<Bool>, linkedNumber: Int?) {
         self.api = api
         self.login = login
         self.session = session
         self.remotes = remotes
         self.branch = branch
+        self.root = root
         _showsInbox = showsInbox
         _selections = State(initialValue: linkedNumber.map { ["open": .linked($0)] } ?? [:])
     }
@@ -309,9 +328,10 @@ private struct PullBrowser: View {
     var body: some View {
         let current = request
         GeometryReader { geometry in
-            let minimum: CGFloat = 274
-            let maximum = max(minimum, min(500, geometry.size.width / zoom.scale - 460))
-            let width = min(draggingInboxWidth ?? inboxWidth, maximum)
+            let available = geometry.size.width / zoom.scale
+            let minimum = min(274, max(168, available - 238))
+            let maximum = max(minimum, min(500, available - 460))
+            let width = min(max(draggingInboxWidth ?? inboxWidth, minimum), maximum)
             let fullList = showsInbox && expanded
             ZStack(alignment: .leading) {
                 HStack(spacing: 0) {
@@ -342,6 +362,8 @@ private struct PullBrowser: View {
                 draggingInboxWidth = nil
             }
         }
+        .animation(WorkspaceMotion.panel(reduceMotion: reduceMotion), value: showsInbox)
+        .animation(WorkspaceMotion.panel(reduceMotion: reduceMotion), value: expanded)
         .task(id: current) { await load(current) }
         .safeAreaInset(edge: .top, spacing: 0) {
             if let closeError {
@@ -354,13 +376,14 @@ private struct PullBrowser: View {
                 .background(theme.pull.inset)
             }
         }
-        .alert("Close pull request #\(closeTarget ?? 0)?", isPresented: confirmingClose, presenting: closeTarget) { number in
-            Button("Cancel", role: .cancel) {}
-            Button("Close Pull Request", role: .destructive) { Task { await closePull(number) } }
-        } message: { _ in
-            Text("GitHub will close this pull request without merging it.")
+        .workspaceConfirmation(item: $closeTarget) { number in
+            WorkspaceDecision(title: "Close pull request #\(number)?",
+                              message: "GitHub will close this pull request without merging it.", icon: "xmark.circle",
+                              actions: [.init(title: "Close Pull Request", destructive: true) {
+                                  Task { await closePull(number) }
+                              }])
         }
-        .sheet(isPresented: $creating) {
+        .workspaceSheet(isPresented: $creating) {
             NewPullRequestView(api: api, repo: repo, repos: remotes, localBranch: branch) { created in
                 filter = "open"
                 reviewFilter = .any
@@ -411,7 +434,7 @@ private struct PullBrowser: View {
             if columns { columnHeadings }
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: columns ? 0 : 4) {
+                    LazyVStack(spacing: columns ? 0 : zoom(2)) {
                         ForEach(visibleRows) { pull in
                             inboxRow(pull, columns: columns)
                                 .onKeyPress(keys: [.upArrow, .downArrow], phases: [.down, .repeat]) { key in
@@ -431,9 +454,31 @@ private struct PullBrowser: View {
                     proxy.scrollTo(target.number, anchor: .top)
                 }
             }
+            Divider()
+            inboxFooter
         }
         .frame(maxHeight: .infinity, alignment: .topLeading)
         .background(theme.pull.rail)
+    }
+
+    private var inboxFooter: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(root.path, forType: .string)
+        } label: {
+            HStack(spacing: zoom(6)) {
+                Label(root.lastPathComponent, systemImage: "folder")
+                    .lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 0)
+                listCount
+            }
+            .font(zoom.font(.caption))
+            .padding(.horizontal, zoom(12)).padding(.vertical, zoom(8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).foregroundStyle(.secondary)
+        .help("Copy repository path")
+        .accessibilityLabel("Copy repository path")
     }
 
     private func inboxRow(_ pull: PullRequestSummary, columns: Bool) -> some View {
@@ -479,11 +524,10 @@ private struct PullBrowser: View {
     }
 
     private var inboxControls: some View {
-        VStack(spacing: zoom(9)) {
+        VStack(spacing: zoom(7)) {
             HStack(spacing: zoom(8)) {
                 statePicker
                 Spacer(minLength: 0)
-                if expanded { listCount }
                 listActions
             }
             HStack(spacing: zoom(10)) {
@@ -502,7 +546,7 @@ private struct PullBrowser: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .padding(.horizontal, zoom(12)).padding(.vertical, zoom(11))
+        .padding(.horizontal, zoom(10)).padding(.vertical, zoom(9))
     }
 
     private var inboxFilters: some View {
@@ -541,7 +585,7 @@ private struct PullBrowser: View {
             Text("Open").tag("open")
             Text("Closed").tag("closed")
         }
-        .pickerStyle(.segmented).labelsHidden().frame(width: zoom(132))
+        .pickerStyle(.segmented).labelsHidden().controlSize(.small).frame(maxWidth: zoom(132))
     }
 
     private var searchField: some View {
@@ -555,7 +599,8 @@ private struct PullBrowser: View {
                 inboxButton("Clear search", icon: "xmark.circle.fill") { changeScope { search = "" } }
             }
         }
-        .padding(.horizontal, zoom(9)).padding(.vertical, zoom(8))
+        .font(zoom.font(.caption))
+        .padding(.horizontal, zoom(8)).padding(.vertical, zoom(5))
         .background(theme.pull.inset, in: RoundedRectangle(cornerRadius: zoom(6)))
         .overlay { RoundedRectangle(cornerRadius: zoom(6)).strokeBorder(theme.pull.stroke).allowsHitTesting(false) }
     }
@@ -582,8 +627,7 @@ private struct PullBrowser: View {
                 detailRevision += 1
             }
             if remotes.contains(repo) {
-                Button { creating = true } label: { Label("New PR", systemImage: "plus") }
-                    .buttonStyle(PullPrimaryButton())
+                inboxButton("New PR", icon: "plus") { creating = true }
             }
         }
         .fixedSize()
@@ -614,8 +658,9 @@ private struct PullBrowser: View {
 
     private func inboxButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(title, systemImage: icon, action: action)
-            .labelStyle(.iconOnly).buttonStyle(.plain)
-            .foregroundStyle(.secondary).padding(zoom(2))
+            .labelStyle(.iconOnly).buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .frame(minWidth: zoom(22), minHeight: zoom(20))
             .help(title).accessibilityLabel(title)
     }
 
@@ -809,10 +854,6 @@ private struct PullBrowser: View {
         }
     }
 
-    private var confirmingClose: Binding<Bool> {
-        Binding(get: { closeTarget != nil }, set: { if !$0 { closeTarget = nil } })
-    }
-
     private func requestClosing(_ number: Int) {
         guard closingNumber == nil else { return }
         closeTarget = number
@@ -838,6 +879,7 @@ private struct PullBrowser: View {
 private struct PullInboxRow: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     static let authorWidth: CGFloat = 132
     static let dateWidth: CGFloat = 96
     static let statusWidth: CGFloat = 155
@@ -856,17 +898,15 @@ private struct PullInboxRow: View {
         }
         .buttonStyle(.plain)
         .background {
-            let shape = RoundedRectangle(cornerRadius: zoom(7))
-            shape.fill(selected ? theme.pull.blue.opacity(0.14) : hovering ? theme.pull.surface : .clear)
-            if selected {
-                shape.strokeBorder(theme.pull.blue.opacity(0.42))
-                    .shadow(color: theme.pull.blue.opacity(theme.neonGlowOpacity * 0.55), radius: 4)
-            }
+            RoundedRectangle(cornerRadius: zoom(7))
+                .fill(selected ? Color.primary.opacity(0.09) : Color.primary.opacity(hovering ? 0.045 : 0))
         }
         .overlay(alignment: .bottom) {
             if columns && !selected { Divider().padding(.horizontal, zoom(11)) }
         }
         .onHover { hovering = $0 }
+        .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: hovering)
+        .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: selected)
         .accessibilityLabel("\(pull.title), #\(pull.number), \(pull.author), \(activityDescription), \(pull.status.rawValue)")
         .accessibilityIdentifier("pull-request-\(pull.number)")
         .accessibilityValue(reviewAccessibilityValue)
@@ -890,20 +930,31 @@ private struct PullInboxRow: View {
     }
 
     private var compactRow: some View {
-        VStack(alignment: .leading, spacing: zoom(7)) {
-            HStack(spacing: zoom(7)) {
-                title
-                Spacer(minLength: 0)
-                number.fixedSize()
+        HStack(alignment: .top, spacing: zoom(7)) {
+            Circle()
+                .fill(review?.requested == true ? theme.pull.blue : .clear)
+                .frame(width: zoom(5.5), height: zoom(5.5))
+                .padding(.top, zoom(5))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: zoom(4)) {
+                HStack(alignment: .firstTextBaseline, spacing: zoom(7)) {
+                    title
+                    Spacer(minLength: 0)
+                    number.fixedSize()
+                }
+                HStack(spacing: zoom(8)) {
+                    Text(AuthorAvatar.displayName(for: pull.author))
+                        .font(zoom.font(.caption)).foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    date.fixedSize()
+                }
+                if pull.status != .open || closing || review?.outcome != nil || review?.requested == true {
+                    reviewState
+                }
             }
-            HStack(spacing: zoom(8)) {
-                author
-                Spacer(minLength: 0)
-                date.fixedSize()
-            }
-            reviewState
         }
-        .padding(.horizontal, zoom(11)).padding(.vertical, zoom(10))
+        .padding(.horizontal, zoom(9)).padding(.vertical, zoom(7))
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
@@ -961,8 +1012,8 @@ private struct PullInboxRow: View {
 
     private var title: some View {
         Text(pull.title)
-            .font(.system(size: zoom(columns ? 15 : 14), weight: .semibold))
-            .foregroundStyle(.primary).lineLimit(columns ? 2 : 3)
+            .font(.system(size: zoom(columns ? 14 : 12.5), weight: selected || columns ? .semibold : .medium))
+            .foregroundStyle(.primary).lineLimit(2)
             .fixedSize(horizontal: false, vertical: true)
     }
 

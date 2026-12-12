@@ -3,19 +3,22 @@ import SwiftUI
 struct PullPrimaryButton: ButtonStyle {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
-    var tint: Color?
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var tint: Color?
+
     func makeBody(configuration: Configuration) -> some View {
-        let accent = tint ?? theme.pull.mint
+        let accent = tint ?? theme.pull.blue
         configuration.label
-            .font(.system(size: zoom(12), weight: .semibold))
-            .padding(.horizontal, zoom(12)).padding(.vertical, zoom(7))
+            .font(.system(size: zoom(11.5), weight: .semibold))
+            .lineLimit(1)
+            .padding(.horizontal, zoom(12)).padding(.vertical, zoom(5))
             .foregroundStyle(enabled ? theme.pull.canvas : Color.secondary)
             .background {
-                RoundedRectangle(cornerRadius: zoom(6))
-                    .fill(enabled ? accent.opacity(configuration.isPressed ? 0.7 : 1) : theme.pull.surface)
-                    .shadow(color: accent.opacity(enabled && !configuration.isPressed ? theme.neonGlowOpacity : 0), radius: 6)
+                Capsule().fill(enabled ? accent.opacity(configuration.isPressed ? 0.76 : 1) : theme.pull.surface)
             }
+            .contentShape(Capsule())
+            .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: configuration.isPressed)
     }
 }
 
@@ -31,9 +34,12 @@ struct PullStatus: View {
         case .closed: theme.pull.amber
         case .merged: theme.pull.violet
         }
-        Text(status.rawValue).font(zoom.font(.caption).weight(.semibold)).foregroundStyle(color)
-            .padding(.horizontal, zoom(7)).padding(.vertical, zoom(3)).background(color.opacity(0.13), in: Capsule())
-            .fixedSize()
+        HStack(spacing: zoom(5)) {
+            Circle().fill(color).frame(width: zoom(5), height: zoom(5))
+                .accessibilityHidden(true)
+            Text(status.rawValue).font(zoom.font(.caption).weight(.medium)).foregroundStyle(color)
+        }
+        .fixedSize()
     }
 }
 
@@ -47,7 +53,8 @@ private struct PullCardStyle: ViewModifier {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     func body(content: Content) -> some View {
-        content.background(theme.pull.surface, in: RoundedRectangle(cornerRadius: zoom(8)))
-            .overlay { RoundedRectangle(cornerRadius: zoom(8)).strokeBorder(theme.pull.stroke).allowsHitTesting(false) }
+        let shape = RoundedRectangle(cornerRadius: zoom(10))
+        content.background(theme.pull.surface, in: shape)
+            .overlay { shape.strokeBorder(theme.pull.stroke.opacity(0.72)).allowsHitTesting(false) }
     }
 }

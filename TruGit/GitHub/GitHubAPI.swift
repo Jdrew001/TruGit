@@ -157,7 +157,7 @@ struct GitHubAPI: Sendable {
                 }
             }
             """
-        let payload = ReviewQuery(query: query, variables: ["owner": repo.owner, "repo": repo.name, "login": login])
+        let payload = GraphQLQuery(query: query, variables: ["owner": repo.owner, "repo": repo.name, "login": login])
         let (data, _) = try await request(["graphql"], method: .post, body: JSONEncoder().encode(payload))
         let response: ReviewResponse = try decode(data)
         guard response.errors?.isEmpty != false, let pulls = response.data?.repository else {
@@ -173,7 +173,7 @@ struct GitHubAPI: Sendable {
         return statuses
     }
 
-    private struct ReviewQuery: Encodable {
+    private struct GraphQLQuery: Encodable {
         let query: String
         let variables: [String: String]
     }
@@ -206,7 +206,43 @@ struct GitHubAPI: Sendable {
         let errors: [Failure]?
     }
 
+    func pullActionPermissions(_ repo: GitHubRepository, _ number: Int) async throws -> PullActionPermissions? {
+        struct Response: Decodable {
+            struct Data: Decodable {
+                struct Repository: Decodable {
+                    struct Pull: Decodable {
+                        let viewerCanClose: Bool
+                        let viewerDidAuthor: Bool
+                    }
+                    let viewerPermission: PullActionPermissions.Role?
+                    let pullRequest: Pull?
+                }
+                let repository: Repository?
+            }
+            let data: Data?
+        }
+
+        let query = """
+            query TruGitPullActions($owner: String!, $repo: String!) {
+                repository(owner: $owner, name: $repo) {
+                    viewerPermission
+                    pullRequest(number: \(number)) { viewerCanClose viewerDidAuthor }
+                }
+            }
+            """
+        let payload = GraphQLQuery(query: query, variables: ["owner": repo.owner, "repo": repo.name])
+        let (data, _) = try await request(["graphql"], method: .post, body: JSONEncoder().encode(payload))
+        let response: Response = try decode(data)
+        guard let repository = response.data?.repository,
+              let pull = repository.pullRequest else { return nil }
+        return PullActionPermissions(role: repository.viewerPermission, canClose: pull.viewerCanClose, isAuthor: pull.viewerDidAuthor)
+    }
+
     func closePull(_ repo: GitHubRepository, _ number: Int) async throws -> GitHubPull {
+        guard try await pullActionPermissions(repo, number)?.canClose == true else {
+            throw GitHubFailure("GitHub did not confirm that you can close this pull request.")
+        }
+        try Task.checkCancellation()
         let body = try JSONEncoder().encode(["state": "closed"])
         let (data, _) = try await request(repo.endpoint + ["pulls", String(number)], method: .patch, body: body)
         let pull: GitHubPull = try decode(data)
@@ -272,10 +308,15 @@ struct GitHubAPI: Sendable {
     }
 
     func review(_ decision: ReviewDecision, body: String, repo: GitHubRepository, pull: GitHubPull) async throws -> PullActivity? {
+        let permissions = try await pullActionPermissions(repo, pull.number)
         let latest = try await self.pull(repo, pull.number)
         guard latest.state == "open", latest.head.sha == pull.head.sha, latest.base.sha == pull.base.sha else {
             throw GitHubFailure("The pull request changed. Refresh and review the latest changes before submitting.")
         }
+        guard permissions?.reviewDecisions(for: latest).contains(decision) == true else {
+            throw GitHubFailure("GitHub did not confirm that you can submit this review.")
+        }
+        try Task.checkCancellation()
         let fields = ["event": decision.rawValue, "body": body, "commit_id": pull.head.sha]
         let (data, _) = try await request(repo.endpoint + ["pulls", String(pull.number), "reviews"],
                                           method: .post, body: JSONEncoder().encode(fields))

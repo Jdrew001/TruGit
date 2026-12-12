@@ -45,7 +45,7 @@ struct DeleteRemoteTagSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: zoom(14)) {
-            Label("Delete Remote Tag", systemImage: "tag").font(zoom.font(.title2).weight(.semibold))
+            WorkspaceModalHeading(title: "Delete Remote Tag", icon: "tag", destructive: true)
             Picker("Remote", selection: $remote) {
                 if review.remotes.count > 1 { Text("Choose a remote").tag("") }
                 ForEach(review.remotes, id: \.self) { Text(verbatim: $0).tag($0) }

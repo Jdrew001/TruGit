@@ -79,8 +79,9 @@ final class HostedReviewTests: TruGitUITestCase {
         try JSONSerialization.data(withJSONObject: data).write(to: fixture, options: .atomic)
 
         openPR()
-        let close = app.buttons["Close pull request…"]
-        clickVisible(close)
+        let actions = app.menuButtons["pull-request-actions"]
+        clickVisible(actions)
+        app.menuItems["Close pull request…"].click()
         clickVisible(app.buttons["Cancel"])
         XCTAssertFalse(FileManager.default.fileExists(atPath: receipt.path))
 
@@ -90,8 +91,8 @@ final class HostedReviewTests: TruGitUITestCase {
         try checkRequest("pulls/42", method: "PATCH", fields: ["state": "closed"])
         expectText("No open pull requests")
         expectText("Pull request #42 is no longer in these results")
-        XCTAssertFalse(close.exists)
-        XCTAssertFalse(app.buttons["Submit review…"].exists)
+        XCTAssertFalse(actions.exists)
+        XCTAssertFalse(app.buttons["Review Changes"].exists)
 
         clickVisible(app.radioButtons["Closed"])
         let item = app.buttons["pull-request-42"]
@@ -129,7 +130,10 @@ final class HostedReviewTests: TruGitUITestCase {
     func testAuthorCanOnlySubmitCommentOnOwnPullRequest() throws {
         app.launchEnvironment["TRUGIT_FIXTURE_LOGIN"] = "author"
         openPR()
-        clickVisible(app.buttons["Submit review…"])
+        XCTAssertFalse(app.buttons["Review Changes"].exists)
+        XCTAssertTrue(app.links["Open on GitHub"].exists)
+        clickVisible(app.menuButtons["pull-request-actions"])
+        app.menuItems["Leave a review comment"].click()
         expectText("You can comment on your own pull request.")
         XCTAssertFalse(app.buttons["Approve PR"].exists)
         XCTAssertFalse(app.buttons["Submit comment"].isEnabled)
@@ -140,8 +144,8 @@ final class HostedReviewTests: TruGitUITestCase {
 
     func testApproveUsesReviewedCommit() throws {
         openPR()
-        clickVisible(app.buttons["Submit review…"])
-        clickVisible(app.sheets.buttons["Approve"])
+        clickVisible(app.buttons["Review Changes"])
+        clickVisible(app.popovers.buttons["Approve"])
         clickVisible(app.buttons["Approve PR"])
         try checkRequest("pulls/42/reviews", fields: ["event": "APPROVE", "body": "", "commit_id": "abc123"])
     }
@@ -163,8 +167,8 @@ final class HostedReviewTests: TruGitUITestCase {
         try writePages { _ in ["/repos/example/review/issues/42/comments||1": ["body": comments]] }
 
         openPR()
-        clickVisible(app.buttons["Submit review…"])
-        clickVisible(app.sheets.buttons["Approve"])
+        clickVisible(app.buttons["Review Changes"])
+        clickVisible(app.popovers.buttons["Approve"])
         enter(body, in: app.textFields["Write your review…"])
         clickVisible(app.buttons["Approve PR"])
         try checkRequest("pulls/42/reviews", fields: ["event": "APPROVE", "body": body, "commit_id": "abc123"])
@@ -226,9 +230,9 @@ final class HostedReviewTests: TruGitUITestCase {
 
     func testRequestChangesRequiresSummary() throws {
         openPR()
-        clickVisible(app.buttons["Submit review…"])
-        clickVisible(app.sheets.buttons["Request changes"].firstMatch)
-        let submit = try XCTUnwrap(app.sheets.buttons.matching(identifier: "Request changes").allElementsBoundByIndex.last)
+        clickVisible(app.buttons["Review Changes"])
+        clickVisible(app.popovers.buttons["Request changes"].firstMatch)
+        let submit = try XCTUnwrap(app.popovers.buttons.matching(identifier: "Request changes").allElementsBoundByIndex.last)
         XCTAssertFalse(submit.isEnabled)
         enter("Handle missing data", in: app.textFields["What needs to change?"])
         clickVisible(submit)
@@ -237,8 +241,8 @@ final class HostedReviewTests: TruGitUITestCase {
 
     func testChangedHeadPreventsSubmittingStaleReview() throws {
         openPR()
-        clickVisible(app.buttons["Submit review…"])
-        clickVisible(app.sheets.buttons["Approve"])
+        clickVisible(app.buttons["Review Changes"])
+        clickVisible(app.popovers.buttons["Approve"])
         var content = try String(contentsOf: fixture, encoding: .utf8)
         content = content.replacingOccurrences(of: "abc123", with: "abc456")
         try content.write(to: fixture, atomically: true, encoding: .utf8)
@@ -405,6 +409,7 @@ final class HostedReviewTests: TruGitUITestCase {
             var linked = try XCTUnwrap(data["pull"] as? [String: Any])
             linked["number"] = 99
             linked["title"] = "Linked closed pull request"
+            linked["html_url"] = "https://github.com/other/project/pull/99"
             linked["state"] = "closed"
             return [
                 "/repos/other/project/pulls|open|1": ["body": []],
@@ -424,10 +429,16 @@ final class HostedReviewTests: TruGitUITestCase {
         expectText("Linked closed pull request")
         expectText("#99")
         expectText("struct Alpha {")
-        XCTAssertFalse(app.buttons["Submit review…"].isEnabled)
+        XCTAssertFalse(app.buttons["Review Changes"].exists)
     }
 
     func testDiffShowsOldAndNewCodeAndKeepsFileAcrossTabs() throws {
+        try writePages { _ in
+            let comments: [[String: Any]] = (0..<16).map { index in
+                ["id": 100 + index, "user": ["login": "author"], "body": "Review thread \(index)"]
+            }
+            return ["/repos/example/review/issues/42/comments||1": ["body": comments]]
+        }
         openPR()
         expectText("Old")
         expectText("New")
@@ -448,9 +459,66 @@ final class HostedReviewTests: TruGitUITestCase {
         clickVisible(app.buttons["Sources/Bravo.swift"])
         clickVisible(app.buttons["Conversation"])
         expectText("Fixture PR description.")
+        let conversation = app.scrollViews["pull-request-conversation"]
+        conversation.scroll(byDeltaX: 0, deltaY: -2_000)
+        let last = app.staticTexts["Review thread 15"].firstMatch
+        XCTAssertTrue(last.waitForExistence(timeout: 8))
+        XCTAssertTrue(conversation.frame.intersects(last.frame))
+        let threadPosition = last.frame.minY - conversation.frame.minY
         clickVisible(app.buttons["Files changed"])
         expectText("Sources/Bravo.swift")
         expectText("struct Bravo {}")
+        clickVisible(app.buttons["Conversation"])
+        XCTAssertTrue(last.waitForExistence(timeout: 8))
+        XCTAssertEqual(last.frame.minY - conversation.frame.minY, threadPosition, accuracy: 4)
+    }
+
+    func testForkSummaryShowsFullRefsAndUsesGitHubWhenPermissionsAreUnknown() throws {
+        let headRef = "feature/long-review-branch-name-with-a-distinct-endpoint"
+        let baseRef = "release/long-destination-branch-name-with-a-distinct-endpoint"
+        try writePages { data in
+            var pull = try XCTUnwrap(data["pull"] as? [String: Any])
+            pull["head"] = ["label": "contributor:\(headRef)", "ref": headRef, "sha": "abc123",
+                            "repo": ["full_name": "contributor/forked-project"]]
+            pull["base"] = ["label": "example:\(baseRef)", "ref": baseRef, "sha": "def456",
+                            "repo": ["full_name": "example/review"]]
+            return ["/repos/example/review/pulls/42||1": ["body": pull],
+                    "/graphql/actions||42": ["status": 403, "body": ["message": "Permission lookup denied"]]]
+        }
+
+        launch(at: 150)
+        openPullRequestsWithList()
+        expectText("Review navigation")
+        expectText("Updated Nov 22, 2026")
+        expectText("From")
+        expectText("Into")
+        let from = app.staticTexts["pull-request-from"].firstMatch
+        let into = app.staticTexts["pull-request-into"].firstMatch
+        XCTAssertTrue(from.exists)
+        XCTAssertTrue(into.exists)
+        XCTAssertEqual(from.label, "contributor/forked-project:\(headRef)")
+        XCTAssertEqual(into.label, "example/review:\(baseRef)")
+        XCTAssertLessThan(from.frame.midY, into.frame.midY)
+        XCTAssertTrue(app.links["Open on GitHub"].exists)
+        XCTAssertFalse(app.buttons["Review Changes"].exists)
+        XCTAssertFalse(app.menuButtons["pull-request-actions"].exists)
+    }
+
+    func testDraftPullAllowsReviewCommentsWithoutADecision() throws {
+        try writePages { data in
+            var pull = try XCTUnwrap(data["pull"] as? [String: Any])
+            pull["draft"] = true
+            return ["/repos/example/review/pulls/42||1": ["body": pull]]
+        }
+        openPR()
+        expectText("Draft")
+        XCTAssertFalse(app.buttons["Review Changes"].exists)
+        XCTAssertTrue(app.links["Open on GitHub"].exists)
+        clickVisible(app.menuButtons["pull-request-actions"])
+        app.menuItems["Leave a review comment"].click()
+        expectText("You can leave feedback while this pull request is a draft.")
+        XCTAssertFalse(app.popovers.buttons["Approve"].exists)
+        XCTAssertFalse(app.popovers.buttons["Request changes"].exists)
     }
 
     func testSlowConversationCanBeLeftAndARequestFailureCanBeRetried() throws {
@@ -462,7 +530,7 @@ final class HostedReviewTests: TruGitUITestCase {
         clickVisible(app.buttons["Conversation"])
         app.buttons["Files changed"].click()
         expectText("Sources/Alpha.swift")
-        XCTAssertTrue(app.buttons["Submit review…"].isEnabled)
+        XCTAssertTrue(app.buttons["Review Changes"].isEnabled)
 
         clickVisible(app.buttons["Conversation"])
         expectText("GitHub returned 503. Conversation unavailable")
@@ -693,6 +761,7 @@ final class HostedReviewTests: TruGitUITestCase {
 
     func testAccountSwitchIgnoresAPendingInboxPage() throws {
         openPR()
+        XCTAssertTrue(app.buttons["Review Changes"].waitForExistence(timeout: 8))
         let delay: TimeInterval = 20
         let route = "/repos/example/review/pulls|open|1"
         try writePages { data in
@@ -711,6 +780,9 @@ final class HostedReviewTests: TruGitUITestCase {
             replacement["title"] = "New account result"
             return [
                 "/user||1": ["body": ["login": "new-reviewer"]],
+                "/graphql/actions||88": ["body": ["data": ["repository": [
+                    "viewerPermission": "READ", "pullRequest": ["viewerCanClose": false, "viewerDidAuthor": true]
+                ]]]],
                 route: ["body": [replacement]],
                 "/repos/example/review/pulls/88||1": ["body": replacement],
                 "/repos/example/review/pulls/88/files||1": ["body": try XCTUnwrap(data["files"])]
@@ -727,8 +799,12 @@ final class HostedReviewTests: TruGitUITestCase {
         let detail = workspace.staticTexts["New account result"]
         XCTAssertTrue(detail.waitForExistence(timeout: 10))
         XCTAssertFalse(workspace.buttons["pull-request-42"].exists)
+        XCTAssertTrue(workspace.links["Open on GitHub"].exists)
+        XCTAssertFalse(workspace.buttons["Review Changes"].exists)
         assertRowStaysAbsent(77, through: staleResponse)
         XCTAssertTrue(detail.exists)
+        XCTAssertTrue(workspace.menuButtons["pull-request-actions"].exists)
+        XCTAssertFalse(workspace.buttons["Review Changes"].exists)
     }
 
     private func delayedResponseDeadline(_ delay: TimeInterval) throws -> Date {

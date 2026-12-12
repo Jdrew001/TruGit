@@ -257,6 +257,13 @@ enum GitHistory {
         return try parseCommits(output)
     }
 
+    static func unpublishedCommits(in root: URL, head: String?, maximum: Int) async -> Set<String> {
+        guard let head, let data = try? await GitRepository.git([
+            "rev-list", "--topo-order", "--max-count=\(maximum)", head, "--not", "--remotes", "--",
+        ], in: root) else { return [] }
+        return Set(String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init))
+    }
+
     private static func parseCommits(_ output: Data) throws -> [GitCommit] {
         guard !output.isEmpty else { return [] }
         let fields = output.dropLast().split(separator: 0, omittingEmptySubsequences: false)

@@ -60,7 +60,7 @@ struct FeedbackView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: zoom(14)) {
-            Text(kind.title).font(zoom.font(.title2).bold())
+            WorkspaceModalHeading(title: kind.title)
             if let issueNumber {
                 confirmation(issueNumber)
             } else {

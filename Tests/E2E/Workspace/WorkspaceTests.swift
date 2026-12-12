@@ -60,7 +60,7 @@ final class WorkspaceTests: TruGitUITestCase {
         launch()
         let picker = app.popUpButtons["color-theme-picker"]
         clickVisible(app.buttons["Settings"])
-        clickVisible(app.buttons["Workspace"])
+        clickVisible(app.buttons["Appearance"])
         clickVisible(picker)
         app.menuItems["Cyberpunk 2077"].click()
         XCTAssertEqual(picker.value as? String, "Cyberpunk 2077")
@@ -68,7 +68,7 @@ final class WorkspaceTests: TruGitUITestCase {
 
         launch()
         clickVisible(app.buttons["Settings"])
-        clickVisible(app.buttons["Workspace"])
+        clickVisible(app.buttons["Appearance"])
         XCTAssertEqual(picker.value as? String, "Cyberpunk 2077")
         clickVisible(picker)
         app.menuItems["TruGit Dark"].click()

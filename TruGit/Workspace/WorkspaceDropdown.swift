@@ -1,0 +1,71 @@
+import SwiftUI
+
+enum WorkspaceDropdown: Hashable {
+    case repositories
+    case actions
+
+    var width: CGFloat {
+        switch self {
+        case .repositories: 460
+        case .actions: 248
+        }
+    }
+}
+
+struct WorkspaceDropdownAnchors: SwiftUI.PreferenceKey {
+    static var defaultValue: [WorkspaceDropdown: Anchor<CGRect>] { [:] }
+
+    static func reduce(value: inout [WorkspaceDropdown: Anchor<CGRect>], nextValue: () -> [WorkspaceDropdown: Anchor<CGRect>]) {
+        value.merge(nextValue()) { _, new in new }
+    }
+}
+
+extension View {
+    func workspaceDropdownAnchor(_ dropdown: WorkspaceDropdown) -> some View {
+        anchorPreference(key: WorkspaceDropdownAnchors.self, value: .bounds) { [dropdown: $0] }
+    }
+}
+
+struct WorkspaceDropdownHost<Content: View>: View {
+    @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.appTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let active: WorkspaceDropdown?
+    let anchors: [WorkspaceDropdown: Anchor<CGRect>]
+    let dismiss: () -> Void
+    @ViewBuilder let content: (WorkspaceDropdown) -> Content
+
+    var body: some View {
+        GeometryReader { proxy in
+            if let active, let anchor = anchors[active] {
+                let trigger = proxy[anchor]
+                let width = zoom(active.width)
+                let leading = active == .actions ? trigger.maxX - width : trigger.minX
+                let x = max(zoom(8), min(leading, proxy.size.width - width - zoom(8)))
+                ZStack(alignment: .topLeading) {
+                    Color.clear.contentShape(Rectangle())
+                        .onTapGesture(perform: dismiss)
+                        .accessibilityHidden(true)
+                    content(active)
+                        .frame(width: width)
+                        .background {
+                            let shape = RoundedRectangle(cornerRadius: zoom(14))
+                            shape.fill(theme.workspace.panel.opacity(reduceTransparency ? 1 : 0.95))
+                                .background(.regularMaterial, in: shape)
+                                .shadow(color: .black.opacity(0.6), radius: zoom(24), y: zoom(12))
+                        }
+                        .overlay {
+                            RoundedRectangle(cornerRadius: zoom(14))
+                                .strokeBorder(.white.opacity(0.14))
+                                .allowsHitTesting(false)
+                        }
+                        .padding(.leading, x).padding(.top, trigger.maxY + zoom(6))
+                        .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+                }
+                .onExitCommand(perform: dismiss)
+            }
+        }
+        .allowsHitTesting(active != nil)
+    }
+}

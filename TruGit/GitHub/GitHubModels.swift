@@ -138,7 +138,20 @@ enum PullReviewFilter: String, CaseIterable {
 }
 
 struct GitHubPull: Decodable, Identifiable, Sendable {
-    struct Branch: Decodable, Sendable { let label: String; let sha: String }
+    struct Branch: Decodable, Sendable {
+        struct Repository: Decodable, Sendable { let fullName: String }
+
+        let label: String
+        let sha: String
+        let ref: String?
+        let repo: Repository?
+
+        var refName: String { ref ?? label.split(separator: ":", maxSplits: 1).last.map(String.init) ?? label }
+
+        func displayRef(in repository: String?) -> String {
+            repository.map { "\($0):\(refName)" } ?? label
+        }
+    }
     let number: Int
     let title: String
     let body: String?
@@ -149,8 +162,33 @@ struct GitHubPull: Decodable, Identifiable, Sendable {
     let draft: Bool?
     let mergedAt: String?
     let createdAt: Date?
+    let updatedAt: Date?
+    let htmlUrl: String?
     var id: Int { number }
     var status: PullRequestStatus { .init(state: state, draft: draft, mergedAt: mergedAt) }
+
+    var browserURL: URL? {
+        guard let htmlUrl, let url = URL(string: htmlUrl), let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.scheme?.lowercased() == "https", parts.host?.lowercased() == "github.com",
+              parts.user == nil, parts.password == nil, parts.port == nil else { return nil }
+        return url
+    }
+}
+
+struct PullActionPermissions: Sendable {
+    enum Role: String, Decodable, Sendable {
+        case admin = "ADMIN", maintain = "MAINTAIN", write = "WRITE", triage = "TRIAGE", read = "READ"
+    }
+
+    let role: Role?
+    let canClose: Bool
+    let isAuthor: Bool
+
+    func reviewDecisions(for pull: GitHubPull) -> [ReviewDecision] {
+        guard pull.state == "open", role != nil else { return [] }
+        if isAuthor || pull.status == .draft { return [.comment] }
+        return ReviewDecision.allCases
+    }
 }
 
 struct PullActivity: Decodable, Identifiable, Sendable {

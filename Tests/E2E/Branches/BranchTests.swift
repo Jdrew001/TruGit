@@ -74,7 +74,7 @@ final class BranchTests: TruGitUITestCase {
 
     func testCreateBranchRejectsDuplicateAndSwitchesToNewBranch() throws {
         launch()
-        clickVisible(app.buttons["Branch"])
+        performRepositoryAction("New Branch…")
         let field = app.textFields["Branch name"]
         enter("main", in: field)
         XCTAssertFalse(app.buttons["Create and Switch"].isEnabled)
@@ -87,13 +87,13 @@ final class BranchTests: TruGitUITestCase {
     func testTagSuggestionAnnotationAndDuplicateGuard() throws {
         try repository.git("tag", "v1.2.3")
         launch()
-        clickVisible(app.buttons["Tag"])
+        performRepositoryAction("Create Tag…")
         clickVisible(app.descendants(matching: .any).matching(identifier: "Use v1.2.4").firstMatch)
         enter("QA annotated release", in: app.textFields["Optional tag message"])
         clickVisible(app.buttons["Create Tag"])
         expectGit("tag", ["cat-file", "-t", "v1.2.4"])
         XCTAssertEqual(try repository.git("tag", "-l", "v1.2.4", "--format=%(contents:subject)"), "QA annotated release")
-        clickVisible(app.buttons["Tag"])
+        performRepositoryAction("Create Tag…")
         enter("v1.2.4", in: app.textFields["e.g. v1.0.0"])
         expectText("This tag already exists in this repository.")
         XCTAssertFalse(app.buttons["Create Tag"].isEnabled)
@@ -105,7 +105,7 @@ final class BranchTests: TruGitUITestCase {
         try repository.git("init", "--bare", remote.path)
         try repository.git("remote", "add", "origin", remote.path)
         launch()
-        clickVisible(app.buttons["Tag"])
+        performRepositoryAction("Create Tag…")
         enter("verified-release", in: app.textFields["e.g. v1.0.0"])
         enter("QA tag", in: app.textFields["Optional tag message"])
         app.sheets.popUpButtons.firstMatch.click()
@@ -166,8 +166,7 @@ final class BranchTests: TruGitUITestCase {
         launch()
 
         func reviewRemoteOnlyTag() {
-            app.menuButtons["Actions"].click()
-            app.menuItems["Delete Remote Tag…"].click()
+            performRepositoryAction("Delete Remote Tag…")
             clickVisible(app.sheets.staticTexts["remote-only"])
         }
 
@@ -202,7 +201,7 @@ final class BranchTests: TruGitUITestCase {
         try repository.git("switch", "main")
         launch()
         clickVisible(app.buttons["topic, Local"].firstMatch)
-        clickVisible(app.buttons["Merge"])
+        performRepositoryAction("Merge Branches…")
         clickVisible(app.sheets.buttons["Merge"])
         expectGit(topic, ["rev-parse", "HEAD^2"])
         XCTAssertEqual(try repository.git("show", "HEAD:topic.txt"), "merged content")

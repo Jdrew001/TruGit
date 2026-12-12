@@ -30,6 +30,16 @@ extension EnvironmentValues {
     @Entry var appTheme: AppTheme = .trugit
 }
 
+enum WorkspaceMotion {
+    static func selection(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .snappy(duration: 0.24, extraBounce: 0.04)
+    }
+
+    static func panel(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : .smooth(duration: 0.3)
+    }
+}
+
 struct ThemePalette {
     struct Workspace {
         let history: Color
@@ -83,28 +93,28 @@ struct ThemePalette {
     let branches: Branches
 
     fileprivate static let trugit: Self = {
-        let canvas = Color(rgb: 0x0E1115)
-        let rail = Color(rgb: 0x161B21)
-        let surface = Color(rgb: 0x1D242D)
-        let blue = Color(rgb: 0x4CA6F5)
-        let green = Color(rgb: 0x2DD49A)
+        let canvas = Color(rgb: 0x101216)
+        let rail = Color(rgb: 0x16181D)
+        let surface = Color(rgb: 0x1C1F26)
+        let blue = Color(rgb: 0x64B5FF)
+        let green = Color(rgb: 0x34D399)
         return Self(
             workspace: Workspace(
                 history: canvas,
                 sidebar: rail,
                 panel: surface,
-                divider: Color(rgb: 0x303A45),
+                divider: Color(rgb: 0x2A2D34),
                 accent: blue,
-                selection: Color(rgb: 0x183A57),
-                commitButton: green,
-                commitButtonLabel: canvas
+                selection: Color(rgb: 0x1A344C),
+                commitButton: Color(rgb: 0x0A84FF),
+                commitButtonLabel: .black
             ),
             pull: Pull(
                 canvas: canvas,
                 rail: rail,
                 surface: surface,
-                inset: Color(rgb: 0x10151B),
-                stroke: .white.opacity(0.13),
+                inset: Color(rgb: 0x121419),
+                stroke: .white.opacity(0.09),
                 mint: green,
                 violet: Color(rgb: 0xB17AF4),
                 amber: Color(rgb: 0xF2A346),
@@ -121,9 +131,9 @@ struct ThemePalette {
                 code: Color(rgb: 0xD6DDE6)
             ),
             branches: Branches(
-                labels: [0x21CCD9, 0xB17AF4, 0x2DD49A, 0xF45AAE, 0x4CA6F5, 0xF2A346, 0xDDCF48, 0x898CF8],
-                strokes: [0x18B1C2, 0xA45BED, 0x1CAF83, 0xDA428F, 0x348EE5, 0xD3862D, 0xBFB236, 0x7578E8],
-                workingTree: NSColor(rgb: 0x2DD49A)
+                labels: [0x38BDF8, 0x818CF8, 0x34D399, 0xED92BE, 0x64B5FF, 0xFBBF24, 0xCADC82, 0xB49AFC],
+                strokes: [0x38BDF8, 0x818CF8, 0x34D399, 0xCF78A5, 0x5495D5, 0xD8A340, 0xA6BB61, 0x977DDC],
+                workingTree: NSColor(rgb: 0x34D399)
             )
         )
     }()

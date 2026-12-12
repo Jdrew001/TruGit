@@ -7,6 +7,7 @@ struct CommitJump: Equatable {
 }
 
 enum RepositorySelection: Hashable {
+    case changes
     case history
     case pullRequests
     case reference(String)
@@ -42,6 +43,7 @@ final class RepositoryTab: Identifiable {
         didSet { UserDefaults.standard.set(sidebarSections, forKey: sidebarPreferencesKey) }
     }
     var historySelection: HistorySelection?
+    var historyPageLimit = GitHistory.pageSize
     var worktreeFileCommit: String?
     var commitJump: CommitJump?
     var commitDraft = CommitDraft()
@@ -84,6 +86,7 @@ final class RepositoryTab: Identifiable {
             switchRedo = draft?.redo
             selection = .history
             historySelection = nil
+            historyPageLimit = GitHistory.pageSize
             worktreeFileCommit = nil
             commitJump = nil
             diff = nil
@@ -110,7 +113,7 @@ final class RepositoryTab: Identifiable {
     }
 }
 
-private enum GroupEditor: Identifiable {
+enum GroupEditor: Identifiable {
     case create(RepositoryTab)
     case rename(RepositoryTabGroup)
 
@@ -149,64 +152,96 @@ private extension TabGroupColor {
     var name: String { String(describing: self).capitalized }
 }
 
+struct WorkspaceBreadcrumb: View {
+    @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let repository: String
+    let branch: String
+    let group: String?
+    let expanded: Bool
+    let toggle: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: zoom(8)) {
+                if let group {
+                    Text(group).font(.system(size: zoom(11), weight: .medium))
+                        .foregroundStyle(.primary.opacity(0.85))
+                        .lineLimit(1).frame(maxWidth: zoom(130))
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, zoom(7)).padding(.vertical, zoom(4))
+                        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: zoom(6)))
+                }
+                Text(repository).font(.system(size: zoom(13), weight: .semibold))
+                    .lineLimit(1).truncationMode(.middle).frame(maxWidth: zoom(160))
+                    .fixedSize(horizontal: true, vertical: false)
+                Text("/").font(.system(size: zoom(12))).foregroundStyle(.tertiary)
+                Text(branch).font(.system(size: zoom(12), design: .monospaced))
+                    .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    .frame(maxWidth: zoom(156))
+                    .fixedSize(horizontal: true, vertical: false)
+                Image(systemName: "chevron.down").font(.system(size: zoom(9), weight: .medium))
+                    .foregroundStyle(.secondary).rotationEffect(.degrees(expanded ? 180 : 0))
+            }
+            .padding(.horizontal, zoom(9)).frame(height: zoom(32))
+            .background(.white.opacity(expanded ? 0.11 : hovered ? 0.06 : 0),
+                        in: RoundedRectangle(cornerRadius: zoom(8)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: expanded)
+        .keyboardShortcut("p", modifiers: [.command, .option])
+        .accessibilityIdentifier("workspace-breadcrumb")
+        .accessibilityLabel([group, repository, branch].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+        .accessibilityHint("Switch repository or group")
+        .help("Switch Repository (⌥⌘P)")
+        .workspaceDropdownAnchor(.repositories)
+    }
+}
+
 struct RepositoryTabs: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let model: RepositoryModel
-    let sidebarExpanded: Bool
-    let toggleSidebar: () -> Void
-    @State private var editingAlias: RepositoryTab?
-    @State private var groupEditor: GroupEditor?
+    let editGroup: (GroupEditor) -> Void
+    let editAlias: (RepositoryTab) -> Void
 
     var body: some View {
         let groups = model.tabGroups
         let memberships = Dictionary(uniqueKeysWithValues: groups.flatMap { group in group.members.map { ($0, group) } })
         let firstMembers = Dictionary(grouping: model.tabs, by: { memberships[$0.id.path]?.id })
             .compactMapValues { $0.first?.id }
-        HStack(spacing: 0) {
-            if model.activeTab?.selection != .pullRequests {
-                sidebarButton
-            }
-            AppZoomControls()
-            ScrollViewReader { proxy in
-                ScrollView(.horizontal) {
-                    HStack(spacing: 0) {
-                        ForEach(model.tabs) { tab in
-                            let group = memberships[tab.id.path]
-                            if let group, firstMembers[group.id] == tab.id {
-                                groupHeader(group).id(group.id)
+        HStack(spacing: zoom(3)) {
+            if model.tabs.count == 1, groups.isEmpty, let tab = model.tabs.first {
+                repositoryTab(tab, group: nil)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal) {
+                        HStack(spacing: zoom(3)) {
+                            ForEach(model.tabs) { tab in
+                                let group = memberships[tab.id.path]
+                                if let group, firstMembers[group.id] == tab.id {
+                                    groupHeader(group).id(group.id)
+                                }
+                                if group?.collapsed != true {
+                                    repositoryTab(tab, group: group).id(tab.id)
+                                }
                             }
-                            if group?.collapsed != true {
-                                repositoryTab(tab, group: group).id(tab.id)
-                            }
-                        }
-                        addRepositoryButton.id("addRepository")
-                    }.padding(.leading, zoom(2))
-                }
-                .scrollIndicators(.hidden)
-                .onChange(of: model.activeID, initial: true) {
-                    guard let selected = model.activeID else { return }
-                    if let group = memberships[selected.path], group.collapsed { proxy.scrollTo(group.id) }
-                    else if selected == model.tabs.last?.id { proxy.scrollTo("addRepository", anchor: .trailing) }
-                    else { proxy.scrollTo(selected) }
+                        }.padding(.leading, zoom(2))
+                    }
+                    .scrollIndicators(.hidden)
+                    .onChange(of: model.activeID, initial: true) {
+                        guard let selected = model.activeID else { return }
+                        if let group = memberships[selected.path], group.collapsed { proxy.scrollTo(group.id, anchor: .leading) }
+                        else { proxy.scrollTo(selected, anchor: .leading) }
+                    }
                 }
             }
-            SettingsLink {
-                Image(systemName: "gearshape").frame(width: zoom(32), height: zoom(32)).contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).accessibilityLabel("Settings").help("Settings (⌘,)")
-        }
-        .padding(.horizontal, zoom(6))
-        .frame(height: zoom(36))
-        .background(theme.workspace.sidebar)
-        .overlay(alignment: .bottom) { theme.workspace.divider.frame(height: 1) }
-        .sheet(item: $editingAlias) { tab in
-            TabAliasEditor(tab: tab) { name in model.setAlias(name, for: tab) }
-                .appZoomTypography()
-        }
-        .sheet(item: $groupEditor) { editor in
-            GroupNameEditor(editor: editor) { model.organizeTabs(editor.change($0)) }
-                .appZoomTypography()
+            addRepositoryButton
         }
     }
 
@@ -214,13 +249,13 @@ struct RepositoryTabs: View {
         let active = group.collapsed && model.activeID.map { group.members.contains($0.path) } == true
         return Button { model.organizeTabs(.toggle(group.id)) } label: {
             HStack(spacing: zoom(5)) {
-                Image(systemName: group.collapsed ? "chevron.right" : "chevron.down").font(zoom.font(.caption2))
+                Image(systemName: "circle.fill").font(.system(size: zoom(6)))
                 Text(group.name).lineLimit(1).truncationMode(.tail)
                 if group.collapsed { Text(group.members.count, format: .number).monospacedDigit() }
             }
             .font(zoom.font(.caption).weight(.semibold)).foregroundStyle(group.color.tint)
             .padding(.horizontal, zoom(7)).frame(height: zoom(22))
-            .background(group.color.tint.opacity(active ? 0.27 : 0.13), in: RoundedRectangle(cornerRadius: zoom(5)))
+            .background(group.color.tint.opacity(active ? 0.20 : 0.10), in: RoundedRectangle(cornerRadius: zoom(6)))
             .padding(.horizontal, zoom(4)).frame(maxWidth: zoom(185), minHeight: zoom(34))
             .fixedSize(horizontal: true, vertical: false).contentShape(Rectangle())
         }
@@ -246,7 +281,7 @@ struct RepositoryTabs: View {
             }
             .pickerStyle(.palette)
             Divider()
-            Button("Rename Group…") { groupEditor = .rename(group) }
+            Button("Rename Group…") { editGroup(.rename(group)) }
             Button("Ungroup Tabs") { model.organizeTabs(.ungroup(group.id)) }
         }
         .overlay { RepositoryTabDrag(target: .group(group.id), model: model).accessibilityHidden(true) }
@@ -276,25 +311,15 @@ struct RepositoryTabs: View {
         .overlay { RepositoryTabDrag(target: .end, model: model).accessibilityHidden(true) }
     }
 
-    private var sidebarButton: some View {
-        let title = sidebarExpanded ? "Hide Sidebar" : "Show Sidebar"
-        return Button(action: toggleSidebar) {
-            Image(systemName: sidebarExpanded ? "sidebar.leading" : "rectangle.leadinghalf.inset.filled.arrow.leading")
-                .frame(width: zoom(36), height: zoom(32)).contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title).help(title)
-    }
-
     private func repositoryTab(_ tab: RepositoryTab, group: RepositoryTabGroup?) -> some View {
         let isSelected = tab.id == model.activeID
         return HStack(spacing: zoom(5)) {
             Button { model.selectTab(tab.id) } label: {
-                Label(tab.title, systemImage: "arrow.triangle.branch")
+                Label(tab.title, systemImage: tab.root == tab.id ? "folder" : "externaldrive")
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .padding(.leading, zoom(8))
-                    .frame(maxWidth: zoom(148), minHeight: zoom(34), alignment: .leading)
+                    .frame(maxWidth: zoom(155), minHeight: zoom(28), alignment: .leading)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -311,36 +336,316 @@ struct RepositoryTabs: View {
             .accessibilityLabel("Close \(tab.title)").help("Close tab")
         }
         .fixedSize(horizontal: true, vertical: false)
-        .font(zoom.font(.callout).weight(isSelected ? .semibold : .medium))
-        .background(isSelected ? theme.workspace.panel : theme.workspace.sidebar)
-        .overlay(alignment: .trailing) { theme.workspace.divider.frame(width: 1) }
-        .overlay(alignment: .bottom) { if let group { group.color.tint.frame(height: zoom(2)) } }
+        .font(.system(size: zoom(13), weight: isSelected ? .semibold : .medium))
+        .foregroundStyle(isSelected ? .primary : .secondary)
+        .background(isSelected ? Color.white.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: zoom(7)))
+        .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: isSelected)
         .contextMenu {
-            Menu("Move Tab to Group") {
-                Button("New Group…") { groupEditor = .create(tab) }
-                ForEach(model.tabGroups.filter { $0.id != group?.id }) { target in
-                    Button(target.name) { model.organizeTabs(.move(tab.id.path, .group(target.id))) }
-                }
-            }
-            if group != nil {
-                Button("Remove from Group") { model.organizeTabs(.removeFromGroup(tab.id.path)) }
-            }
-            Divider()
-            Button("Edit Tab Alias…", systemImage: "pencil") { editingAlias = tab }
-            if tab.alias != nil { Button("Remove Alias") { model.setAlias("", for: tab) } }
+            RepositoryTabMenu(tab: tab, model: model, editGroup: editGroup, editAlias: editAlias)
         }
-        .accessibilityAction(named: "Edit Tab Alias") { editingAlias = tab }
+        .accessibilityAction(named: "Edit Tab Alias") { editAlias(tab) }
         .overlay { RepositoryTabDrag(target: .tab(tab), model: model).accessibilityHidden(true) }
     }
 }
 
-private struct GroupNameEditor: View {
+struct RepositoryTabMenu: View {
+    let tab: RepositoryTab
+    let model: RepositoryModel
+    let editGroup: (GroupEditor) -> Void
+    let editAlias: (RepositoryTab) -> Void
+    var includesClose = false
+
+    var body: some View {
+        let group = model.tabGroups.first { $0.members.contains(tab.id.path) }
+        Menu("Move Tab to Group") {
+            Button("New Group…") { editGroup(.create(tab)) }
+            ForEach(model.tabGroups.filter { $0.id != group?.id }) { destination in
+                Button(destination.name) { model.organizeTabs(.move(tab.id.path, .group(destination.id))) }
+            }
+        }
+        if group != nil {
+            Button("Remove from Group") { model.organizeTabs(.removeFromGroup(tab.id.path)) }
+        }
+        Divider()
+        Button("Edit Tab Alias…", systemImage: "pencil") { editAlias(tab) }
+        if tab.alias != nil { Button("Remove Alias") { model.setAlias("", for: tab) } }
+        if includesClose { Button("Close Repository Tab", role: .destructive) { model.closeTab(tab.id) } }
+    }
+}
+
+struct RepositorySwitcher<BranchMenu: View>: View {
     @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.appTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let model: RepositoryModel
+    let select: (RepositoryTab) -> Void
+    let add: (UUID?) -> Void
+    let editGroup: (GroupEditor) -> Void
+    let editAlias: (RepositoryTab) -> Void
+    let clone: () -> Void
+    @ViewBuilder let branchMenu: () -> BranchMenu
+    @State private var managingTabs = false
+    @AppStorage("pinnedRepositoryGroups") private var savedPins = ""
+    @State private var query = ""
+    @State private var inspectedID: UUID?
+    @FocusState private var searching: Bool
+
+    private struct Section: Identifiable {
+        let id: UUID?
+        let name: String
+        let color: Color
+        let tabs: [RepositoryTab]
+    }
+
+    private var sections: [Section] {
+        let groups = model.tabGroups
+        let grouped = Set(groups.flatMap(\.members))
+        let ungrouped = model.tabs.filter { !grouped.contains($0.id.path) }
+        let sections = groups.map { group in
+            Section(id: group.id, name: group.name, color: group.color.tint,
+                    tabs: model.tabs.filter { group.members.contains($0.id.path) })
+        }
+        if ungrouped.isEmpty, !sections.isEmpty { return sections }
+        return sections + [Section(id: nil, name: "Ungrouped", color: .secondary, tabs: ungrouped)]
+    }
+
+    private var pinned: Set<String> { Set(savedPins.split(separator: ",").map(String.init)) }
+
+    var body: some View {
+        let groups = sections
+        let selected = groups.first { $0.id == inspectedID } ?? groups.first
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let results = search(term, in: groups)
+        VStack(alignment: .leading, spacing: 0) {
+            searchField(groupCount: model.tabGroups.count, firstResult: results.first?.tab)
+            divider
+            if term.isEmpty, let selected {
+                HStack(spacing: 0) {
+                    groupsRail(groups, selected: selected.id)
+                        .frame(width: zoom(184))
+                    theme.workspace.divider.frame(width: 1)
+                    repositoryList(selected)
+                }
+                .frame(height: zoom(288))
+            } else {
+                searchResults(results)
+            }
+            if managingTabs {
+                divider
+                RepositoryTabs(model: model, editGroup: editGroup, editAlias: editAlias)
+                    .padding(.horizontal, zoom(7)).padding(.vertical, zoom(4))
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("repository-tabs-manager")
+            }
+            divider
+            HStack(spacing: zoom(10)) {
+                if let active = model.activeTab {
+                    Button("New Group…", systemImage: "plus") { editGroup(.create(active)) }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(theme.workspace.accent)
+                }
+                Button("Clone…", action: clone).buttonStyle(.plain).disabled(model.isLoading)
+                Spacer(minLength: zoom(4))
+                branchMenu()
+                Button(managingTabs ? "Hide Tabs" : "Manage Tabs") {
+                    withAnimation(WorkspaceMotion.panel(reduceMotion: reduceMotion)) { managingTabs.toggle() }
+                }.buttonStyle(.plain)
+            }
+            .font(.system(size: zoom(11), weight: .medium))
+            .padding(.horizontal, zoom(12)).frame(height: zoom(33))
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("repository-switcher")
+        .defaultFocus($searching, true)
+        .onAppear {
+            inspectedID = groups.first { section in section.tabs.contains { $0.id == model.activeID } }?.id
+        }
+        .task {
+            try? await Task.sleep(for: .milliseconds(80))
+            if !Task.isCancelled { searching = true }
+        }
+    }
+
+    private var divider: some View { theme.workspace.divider.frame(height: 1) }
+
+    private func searchField(groupCount: Int, firstResult: RepositoryTab?) -> some View {
+        HStack(spacing: zoom(8)) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
+            TextField("Filter groups or repositories…", text: $query,
+                      prompt: Text(groupCount > 0 ? "Filter groups or repositories…" : "Filter repositories…"))
+                .textFieldStyle(.plain).focused($searching)
+                .accessibilityIdentifier("repository-switcher-search")
+                .onSubmit { if let firstResult { select(firstResult) } }
+            if !query.isEmpty {
+                Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                    .buttonStyle(.plain).accessibilityLabel("Clear repository search")
+            }
+        }
+        .font(.system(size: zoom(12.5)))
+        .padding(.horizontal, zoom(12)).frame(height: zoom(40))
+    }
+
+    private func groupsRail(_ groups: [Section], selected: UUID?) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: zoom(11)) {
+                let favorite = groups.filter(isPinned)
+                if !favorite.isEmpty { groupRows("Pinned", groups: favorite, selected: selected) }
+                groupRows("All Groups (\(model.tabGroups.count))",
+                          groups: groups.filter { !isPinned($0) }, selected: selected)
+            }.padding(zoom(8))
+        }
+        .background(.black.opacity(0.16))
+    }
+
+    private func groupRows(_ heading: String, groups: [Section], selected: UUID?) -> some View {
+        VStack(alignment: .leading, spacing: zoom(2)) {
+            sectionLabel(heading).padding(.horizontal, zoom(8)).padding(.bottom, zoom(3))
+            ForEach(groups) { group in
+                Button {
+                    withAnimation(WorkspaceMotion.selection(reduceMotion: reduceMotion)) { inspectedID = group.id }
+                } label: {
+                    HStack(spacing: zoom(8)) {
+                        Circle().fill(group.color).frame(width: zoom(6), height: zoom(6)).accessibilityHidden(true)
+                        Text(group.name).lineLimit(1)
+                        Spacer(minLength: zoom(4))
+                        Text(group.tabs.count.formatted()).font(.system(size: zoom(10), design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .buttonStyle(SwitcherRowStyle(active: group.id == selected))
+                .accessibilityAddTraits(group.id == selected ? .isSelected : [])
+            }
+        }
+    }
+
+    private func repositoryList(_ group: Section) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                sectionLabel(group.name)
+                Spacer()
+                if let id = group.id {
+                    let isPinned = pinned.contains(id.uuidString)
+                    Button(isPinned ? "Pinned" : "Pin", systemImage: isPinned ? "pin.fill" : "pin") { togglePin(id) }
+                        .buttonStyle(.plain)
+                        .font(.system(size: zoom(10.5), weight: .medium))
+                        .foregroundStyle(isPinned ? theme.workspace.accent : .secondary)
+                        .padding(.horizontal, zoom(5)).padding(.vertical, zoom(3))
+                        .background(isPinned ? theme.workspace.accent.opacity(0.14) : .clear,
+                                    in: RoundedRectangle(cornerRadius: zoom(4)))
+                        .accessibilityLabel(isPinned ? "Unpin group" : "Pin group")
+                }
+            }
+            .padding(.horizontal, zoom(15)).frame(height: zoom(32))
+            ScrollView {
+                LazyVStack(spacing: zoom(2)) {
+                    ForEach(group.tabs) { repositoryRow($0) }
+                }.padding(.horizontal, zoom(8))
+            }
+            divider.padding(.horizontal, zoom(12))
+            Button(group.id == nil ? "Add Repository…" : "Add Repo to \(group.name)…", systemImage: "plus") {
+                add(group.id)
+            }
+            .buttonStyle(.plain)
+            .font(.system(size: zoom(11.5), weight: .medium))
+            .foregroundStyle(.secondary)
+            .disabled(model.isLoading)
+            .padding(.horizontal, zoom(15)).frame(height: zoom(34))
+        }
+    }
+
+    private func search(_ term: String, in groups: [Section]) -> [(tab: RepositoryTab, group: String)] {
+        groups.flatMap { group in
+            group.tabs.filter { tab in
+                term.isEmpty || group.name.localizedStandardContains(term)
+                    || tab.title.localizedStandardContains(term) || tab.root.path.localizedStandardContains(term)
+                    || tab.snapshot.repository.branch.localizedStandardContains(term)
+            }.map { ($0, group.name) }
+        }
+    }
+
+    private func searchResults(_ results: [(tab: RepositoryTab, group: String)]) -> some View {
+        ScrollView {
+            if results.isEmpty {
+                Text("No matching repositories")
+                    .font(.system(size: zoom(12.5))).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: zoom(66))
+            } else {
+                LazyVStack(spacing: zoom(2)) {
+                    ForEach(results, id: \.tab.id) { result in repositoryRow(result.tab, groupName: result.group) }
+                }
+                .padding(zoom(8))
+            }
+        }.frame(height: zoom(min(300, max(66, CGFloat(results.count) * 31 + 16))))
+    }
+
+    private func repositoryRow(_ repository: RepositoryTab, groupName: String? = nil) -> some View {
+        let active = model.activeID == repository.id
+        return Button { select(repository) } label: {
+            HStack(spacing: zoom(8)) {
+                Image(systemName: repository.root == repository.id ? "arrow.triangle.branch" : "externaldrive")
+                    .accessibilityHidden(true)
+                Text(repository.title).lineLimit(1)
+                Spacer(minLength: zoom(4))
+                if let groupName {
+                    Text(groupName).font(.system(size: zoom(11))).lineLimit(1)
+                        .padding(.horizontal, zoom(6)).padding(.vertical, zoom(2))
+                        .background(.white.opacity(active ? 0.18 : 0.06), in: RoundedRectangle(cornerRadius: zoom(4)))
+                }
+                if active { Image(systemName: "checkmark").accessibilityHidden(true) }
+            }
+        }
+        .buttonStyle(SwitcherRowStyle(active: active, repository: true))
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .help(repository.root.path)
+    }
+
+    private func sectionLabel(_ title: String) -> some View {
+        Text(title.uppercased()).font(.system(size: zoom(10.5), weight: .semibold))
+            .tracking(zoom(0.65)).foregroundStyle(.secondary).lineLimit(1)
+    }
+
+    private func isPinned(_ group: Section) -> Bool {
+        group.id.map { pinned.contains($0.uuidString) } ?? false
+    }
+
+    private func togglePin(_ id: UUID) {
+        var next = pinned
+        if next.remove(id.uuidString) == nil { next.insert(id.uuidString) }
+        withAnimation(WorkspaceMotion.selection(reduceMotion: reduceMotion)) {
+            savedPins = next.sorted().joined(separator: ",")
+        }
+    }
+}
+
+private struct SwitcherRowStyle: ButtonStyle {
+    @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.appTheme) private var theme
+    @State private var hovering = false
+    let active: Bool
+    var repository = false
+
+    private var fill: Color {
+        if active && repository { return theme.workspace.commitButton }
+        return .white.opacity(active ? 0.11 : hovering ? 0.06 : 0)
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(active && repository && theme != .trugit ? theme.workspace.commitButtonLabel : .primary)
+            .font(.system(size: zoom(repository ? 12.5 : 12), weight: active ? .medium : .regular))
+            .padding(.horizontal, zoom(8))
+            .frame(height: zoom(repository ? 28 : 27))
+            .background(fill, in: RoundedRectangle(cornerRadius: zoom(7)))
+            .opacity(configuration.isPressed ? 0.78 : 1)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+    }
+}
+
+struct GroupNameEditor: View {
     let editor: GroupEditor
     let save: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
     @State private var name: String
-    @FocusState private var focused: Bool
 
     init(editor: GroupEditor, save: @escaping (String) -> Void) {
         self.editor = editor
@@ -349,27 +654,18 @@ private struct GroupNameEditor: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: zoom(12)) {
-            Text(editor.initialName.isEmpty ? "New Tab Group" : "Rename Tab Group").font(zoom.font(.headline))
-            TextField("Group name", text: $name).textFieldStyle(.roundedBorder).focused($focused)
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") { save(name); dismiss() }.keyboardShortcut(.defaultAction)
-                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-        }.padding(zoom(20)).frame(width: zoom(320))
-        .onAppear { focused = true }
+        WorkspaceNameDialog(title: editor.initialName.isEmpty ? "New Tab Group" : "Rename Tab Group",
+                            field: "Group name", name: $name, submitTitle: "Save",
+                            canSubmit: !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+            save(name)
+        }
     }
 }
 
-private struct TabAliasEditor: View {
-    @Environment(\.appZoomLevel) private var zoom
+struct TabAliasEditor: View {
     let tab: RepositoryTab
     let save: (String) -> Void
-    @Environment(\.dismiss) private var dismiss
     @State private var name: String
-    @FocusState private var focused: Bool
 
     init(tab: RepositoryTab, save: @escaping (String) -> Void) {
         self.tab = tab
@@ -378,17 +674,9 @@ private struct TabAliasEditor: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: zoom(12)) {
-            Text("Edit Tab Alias").font(zoom.font(.headline))
-            Text(tab.id.path).font(zoom.font(.caption)).foregroundStyle(.secondary).textSelection(.enabled)
-            TextField(tab.folderName, text: $name).textFieldStyle(.roundedBorder)
-                .accessibilityLabel("Tab alias").focused($focused)
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") { save(name); dismiss() }.keyboardShortcut(.defaultAction)
-            }
-        }.padding(zoom(20)).frame(width: zoom(360))
-        .onAppear { focused = true }
+        WorkspaceNameDialog(title: "Edit Tab Alias", message: tab.id.path, field: "Tab alias",
+                            placeholder: tab.folderName, name: $name, submitTitle: "Save") {
+            save(name)
+        }
     }
 }

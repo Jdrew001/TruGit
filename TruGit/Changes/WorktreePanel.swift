@@ -31,6 +31,7 @@ struct WorktreePanel: View {
     let push: () -> Void
     let openChange: (FileChange, DiffRequest.Source?) -> Void
     let perform: (WorktreeAction) -> Void
+    var activeDiff: DiffRequest? = nil
 
     @AppStorage(PreferenceKey.commitAction) private var selectedAction: CommitButtonAction = .commitAndPush
     @AppStorage(PreferenceKey.workingTree) private var tree = true
@@ -160,7 +161,7 @@ struct WorktreePanel: View {
                     if progress != nil { Image(systemName: "hourglass").accessibilityHidden(true) }
                     Text(title).fontWeight(.semibold).lineLimit(1)
                 }
-                .frame(maxWidth: .infinity, minHeight: zoom(26)).contentShape(Rectangle())
+                .frame(maxWidth: .infinity, minHeight: zoom(29)).contentShape(Rectangle())
                 .background {
                     if progress != nil && !reduceMotion {
                         CommitButtonGlimmer().clipShape(RoundedRectangle(cornerRadius: zoom(5)))
@@ -201,7 +202,7 @@ struct WorktreePanel: View {
                 }.pickerStyle(.inline)
             } label: {
                 Image(systemName: "chevron.down").font(zoom.font(.caption).weight(.bold))
-                    .frame(width: zoom(30), height: zoom(26)).contentShape(Rectangle())
+                    .frame(width: zoom(30), height: zoom(29)).contentShape(Rectangle())
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .accessibilityLabel("Choose commit action")
@@ -211,7 +212,7 @@ struct WorktreePanel: View {
         .foregroundStyle(theme.workspace.commitButtonLabel)
         .background {
             let accent = theme.workspace.commitButton
-            RoundedRectangle(cornerRadius: zoom(5))
+            RoundedRectangle(cornerRadius: zoom(7))
                 .fill(accent.opacity(highlighted ? 0.85 : 0.45))
                 .shadow(color: accent.opacity(actionEnabled ? theme.neonGlowOpacity : 0), radius: 5)
         }
@@ -222,99 +223,15 @@ struct WorktreePanel: View {
         let unstaged = files.filter { $0.workingTree != nil }
         let staged = files.filter { $0.staged != nil && $0.staged != .conflict }
         VStack(spacing: 0) {
-            HStack(spacing: zoom(7)) {
-                Button { discard = unstaged } label: { Image(systemName: "trash").foregroundStyle(.red) }
-                    .accessibilityLabel("Discard unstaged changes").help("Discard unstaged changes")
-                    .disabled(!available || unstaged.isEmpty)
-                Spacer(minLength: 0)
-                Text("\(files.count) file \(files.count == 1 ? "change" : "changes") on").fixedSize()
-                Text(repository.branch)
-                    .lineLimit(1).truncationMode(.middle)
-                    .padding(.horizontal, zoom(5)).padding(.vertical, zoom(2))
-                    .foregroundStyle(branchColor)
-                    .background(branchColor.opacity(0.16), in: RoundedRectangle(cornerRadius: zoom(3)))
-                    .help(repository.branch)
-                Spacer(minLength: 0)
-            }
-            .font(zoom.font(.caption).weight(.medium)).padding(zoom(8))
-            Divider()
-            HStack {
-                Button { descending.toggle() } label: {
-                    Image(systemName: descending ? "arrow.up" : "arrow.down")
-                    Text(descending ? "Z–A" : "A–Z")
-                }
-                .buttonStyle(.plain).font(zoom.font(.caption)).help("Reverse file order")
-                Spacer(minLength: zoom(2))
-                Picker("File layout", selection: $tree) {
-                    Label("Path", systemImage: "list.bullet").tag(false)
-                    Label("Tree", systemImage: "list.bullet.indent").tag(true)
-                }
-                .pickerStyle(.segmented).labelsHidden().fixedSize()
-                Spacer(minLength: zoom(2))
-            }
-            .padding(.horizontal, zoom(10)).padding(.vertical, zoom(5))
+            changesHeader(files: files, unstaged: unstaged)
             fileLists(unstaged: unstaged, staged: staged)
-            Divider()
-            VStack(alignment: .leading, spacing: zoom(6)) {
-                Label("Commit", systemImage: "circle.dotted").font(zoom.font(.headline))
-                Toggle("Amend previous commit", isOn: Binding(get: { draft.amendment != nil }, set: { enabled in
-                    draft.amendment = enabled ? previous : nil
-                    draft.amendHead = enabled ? previousID : nil
-                }))
-                .toggleStyle(.checkbox)
-                .disabled(!available || (draft.amendment == nil && (previous == nil || previousID != repository.headID)))
-                if let previousError {
-                    GitErrorDetails(title: "Couldn’t Load Previous Commit", message: previousError)
-                }
-                if selectedAction == .commitAndPush, branch?.pushUpstream == nil, canCombine, !remotes.isEmpty {
-                    if let upstream = branch?.upstreamTarget, let publishRemote {
-                        Text("Change upstream from " + upstream.displayName + " to " + publishRemote + "/" + repository.branch)
-                            .font(zoom.font(.caption)).foregroundStyle(.secondary)
-                    }
-                    Picker("Publish to", selection: Binding(get: { publishRemote }, set: { chosenRemote = $0 })) {
-                        ForEach(remotes, id: \.self) { Text($0).tag(Optional($0)) }
-                    }
-                }
-                HStack {
-                    TextField("Commit summary", text: $draft.active.summary)
-                        .textFieldStyle(.plain)
-                        .focused($commitFocus, equals: .summary)
-                    Text("\(72 - draft.active.summary.count)")
-                        .font(zoom.font(.caption).monospacedDigit())
-                        .foregroundStyle(draft.active.summary.count > 72 ? Color.orange : .secondary)
-                        .help("Characters remaining in the suggested 72-character summary")
-                }
-                .padding(zoom(7)).background(theme.workspace.history, in: RoundedRectangle(cornerRadius: zoom(4)))
-                TextField("Description", text: $draft.active.body, axis: .vertical)
-                    .lineLimit(2...4).textFieldStyle(.plain)
-                    .focused($commitFocus, equals: .description)
-                    .accessibilityIdentifier("commit-description")
-                    .padding(zoom(7)).background(theme.workspace.history, in: RoundedRectangle(cornerRadius: zoom(4)))
-                if selectedAction == .commitAndPush, canCombine, branch?.pushUpstream == nil, remotes.isEmpty {
-                    Text("Choose a push destination when you continue.")
-                        .font(zoom.font(.caption)).foregroundStyle(.secondary)
-                }
-                commitActionButton
-            }
-            .onKeyPress(.tab, phases: .down, action: moveCommitFocus)
-            .disabled(busy)
-            .font(zoom.font(.caption)).padding(zoom(9))
+            theme.workspace.divider.frame(height: 1)
+            composer
         }
-        .sheet(isPresented: $showingRemoteSetup) { remoteSetup.appZoomTypography() }
+        .workspaceSheet(isPresented: $showingRemoteSetup) { remoteSetup.appZoomTypography() }
         .controlSize(.small)
         .background(theme.workspace.sidebar)
-        .confirmationDialog("Discard unstaged changes?", isPresented: Binding(
-            get: { discard != nil }, set: { if !$0 { discard = nil } }), titleVisibility: .visible,
-                            presenting: discard) { files in
-            Button("Discard \(files.count) unstaged file changes", role: .destructive) { perform(.discardUnstaged(files)) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            if let file = discard?.first, discard?.count == 1 {
-                Text(file.workingTree == .untracked ? "Move \(file.path) to the Trash?" : "Restore \(file.path) to its staged contents?")
-            } else {
-                Text("Restore the selected tracked files to their staged contents and move selected untracked files to the Trash.")
-            }
-        }
+        .workspaceConfirmation(item: $discard, decision: discardConfirmation)
         .task(id: repository.headID) {
             previous = nil
             previousID = nil
@@ -335,6 +252,141 @@ struct WorktreePanel: View {
             previousID = head
         }
     }
+
+    private func changesHeader(files: [FileChange], unstaged: [FileChange]) -> some View {
+        VStack(alignment: .leading, spacing: zoom(6)) {
+            HStack(spacing: zoom(7)) {
+                Text("Changes")
+                    .font(zoom.font(.callout).weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(files.count.formatted())
+                    .font(zoom.font(.caption).monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("\(files.count) changed files")
+                Spacer(minLength: 0)
+                Button { discard = unstaged } label: {
+                    Image(systemName: "trash")
+                        .foregroundStyle(theme.patch.deletion)
+                        .frame(width: zoom(24), height: zoom(24))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(InspectorFileRowStyle())
+                .accessibilityLabel("Discard unstaged changes")
+                .help("Discard unstaged changes")
+                .disabled(!available || unstaged.isEmpty)
+            }
+            HStack(spacing: zoom(5)) {
+                Label(repository.branch, systemImage: "arrow.triangle.branch")
+                    .lineLimit(1).truncationMode(.middle)
+                    .foregroundStyle(branchColor)
+                    .help(repository.branch)
+                Spacer(minLength: 0)
+                Button { descending.toggle() } label: {
+                    Image(systemName: descending ? "arrow.up" : "arrow.down")
+                        .frame(width: zoom(20), height: zoom(22)).contentShape(Rectangle())
+                }
+                .buttonStyle(InspectorFileRowStyle())
+                .accessibilityLabel("Reverse file order")
+                .accessibilityValue(descending ? "Z to A" : "A to Z")
+                .help(descending ? "Sort A–Z" : "Sort Z–A")
+                Picker("File layout", selection: $tree) {
+                    Label("Path", systemImage: "list.bullet").tag(false)
+                    Label("Tree", systemImage: "list.bullet.indent").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden().fixedSize().controlSize(.small)
+                .tint(theme == .trugit ? .gray : theme.workspace.accent)
+            }
+            .font(zoom.font(.caption))
+        }
+        .padding(.horizontal, zoom(11)).padding(.vertical, zoom(7))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func discardConfirmation(_ files: [FileChange]) -> WorkspaceDecision {
+        let message: String
+        if files.count == 1, let file = files.first {
+            message = file.workingTree == .untracked ? "Move \(file.path) to the Trash?" : "Restore \(file.path) to its staged contents?"
+        } else {
+            message = "Restore the selected tracked files to their staged contents and move selected untracked files to the Trash."
+        }
+        return WorkspaceDecision(title: "Discard unstaged changes?", message: message, icon: "trash",
+                                 actions: [.init(title: "Discard \(files.count) unstaged file changes", destructive: true) {
+                                     perform(.discardUnstaged(files))
+                                 }])
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: zoom(7)) {
+            Text("Commit")
+                .font(zoom.font(.callout).weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            messageEditor
+            Toggle("Amend previous commit", isOn: Binding(get: { draft.amendment != nil }, set: { enabled in
+                draft.amendment = enabled ? previous : nil
+                draft.amendHead = enabled ? previousID : nil
+            }))
+            .toggleStyle(.checkbox)
+            .disabled(!available || (draft.amendment == nil && (previous == nil || previousID != repository.headID)))
+            if let previousError {
+                GitErrorDetails(title: "Couldn’t Load Previous Commit", message: previousError)
+            }
+            publishOptions
+            commitActionButton
+        }
+        .onKeyPress(.tab, phases: .down, action: moveCommitFocus)
+        .disabled(busy)
+        .font(zoom.font(.caption)).padding(zoom(10))
+    }
+
+    private var messageEditor: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: zoom(4)) {
+                TextField("Commit summary", text: $draft.active.summary)
+                    .textFieldStyle(.plain)
+                    .focused($commitFocus, equals: .summary)
+                Text("\(72 - draft.active.summary.count)")
+                    .font(zoom.font(.caption).monospacedDigit())
+                    .foregroundStyle(draft.active.summary.count > 72 ? Color.orange : .secondary)
+                    .help("Characters remaining in the suggested 72-character summary")
+            }
+            .padding(zoom(7))
+            theme.workspace.divider.frame(height: 1)
+            TextField("Description", text: $draft.active.body, axis: .vertical)
+                .lineLimit(2...4).textFieldStyle(.plain)
+                .focused($commitFocus, equals: .description)
+                .accessibilityIdentifier("commit-description")
+                .padding(zoom(7))
+        }
+        .background(theme.workspace.history, in: RoundedRectangle(cornerRadius: zoom(8)))
+        .overlay {
+            RoundedRectangle(cornerRadius: zoom(8))
+                .strokeBorder(editorFocused ? theme.workspace.accent.opacity(0.7) : theme.workspace.divider)
+                .allowsHitTesting(false)
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: editorFocused)
+    }
+
+    private var editorFocused: Bool {
+        commitFocus == .summary || commitFocus == .description
+    }
+
+    @ViewBuilder
+    private var publishOptions: some View {
+        if selectedAction == .commitAndPush, branch?.pushUpstream == nil, canCombine {
+            if remotes.isEmpty {
+                Text("Choose a push destination when you continue.").foregroundStyle(.secondary)
+            } else {
+                if let upstream = branch?.upstreamTarget, let publishRemote {
+                    Text("Change upstream from " + upstream.displayName + " to " + publishRemote + "/" + repository.branch)
+                        .foregroundStyle(.secondary)
+                }
+                Picker("Publish to", selection: Binding(get: { publishRemote }, set: { chosenRemote = $0 })) {
+                    ForEach(remotes, id: \.self) { Text($0).tag(Optional($0)) }
+                }
+            }
+        }
+    }
+
     // Store the split as a fraction so it follows changes in window size and zoom.
     private func fileLists(unstaged: [FileChange], staged: [FileChange]) -> some View {
         GeometryReader { geometry in
@@ -346,7 +398,7 @@ struct WorktreePanel: View {
             VStack(spacing: 0) {
                 FileSection(staged: false, files: unstaged, tree: tree, descending: descending,
                             available: available, root: repository.root, openChange: openChange,
-                            discard: { discard = $0 }, perform: perform, collapsed: $unstagedCollapsed)
+                            discard: { discard = $0 }, perform: perform, activeDiff: activeDiff, collapsed: $unstagedCollapsed)
                     .frame(height: canResize ? firstHeight : nil)
                 if canResize {
                     Divider()
@@ -365,7 +417,7 @@ struct WorktreePanel: View {
                 }
                 FileSection(staged: true, files: staged, tree: tree, descending: descending,
                             available: available, root: repository.root, openChange: openChange,
-                            discard: { discard = $0 }, perform: perform, collapsed: $stagedCollapsed)
+                            discard: { discard = $0 }, perform: perform, activeDiff: activeDiff, collapsed: $stagedCollapsed)
             }
             .coordinateSpace(name: "worktreeFileLists")
         }
@@ -459,6 +511,7 @@ struct FileHierarchy<Item: Identifiable> {
 private struct FileSection: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let staged: Bool
     let files: [FileChange]
     let tree: Bool
@@ -468,6 +521,7 @@ private struct FileSection: View {
     let openChange: (FileChange, DiffRequest.Source?) -> Void
     let discard: ([FileChange]) -> Void
     let perform: (WorktreeAction) -> Void
+    let activeDiff: DiffRequest?
     @Binding var collapsed: Bool
     @State private var expanded: Set<String> = []
 
@@ -476,6 +530,16 @@ private struct FileSection: View {
     }
 
     private var verb: String { staged ? "Unstage" : "Stage" }
+
+    private func source(for file: FileChange) -> DiffRequest.Source {
+        staged ? .staged : .workingTree(status(file))
+    }
+
+    private func toggleFolder(_ path: String) {
+        withAnimation(WorkspaceMotion.selection(reduceMotion: reduceMotion)) {
+            if !expanded.insert(path).inserted { expanded.remove(path) }
+        }
+    }
 
     private func changeIndex(_ files: [FileChange]?) {
         let paths = files.map { files in
@@ -493,23 +557,37 @@ private struct FileSection: View {
         let showsList = !collapsed && !files.isEmpty
         VStack(spacing: 0) {
             HStack(spacing: zoom(4)) {
-                Button { collapsed.toggle() } label: {
+                Button {
+                    withAnimation(WorkspaceMotion.panel(reduceMotion: reduceMotion)) { collapsed.toggle() }
+                } label: {
                     Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                    Text("\(staged ? "Staged" : "Unstaged") Files (\(files.count))")
+                        .font(.system(size: zoom(9), weight: .semibold))
+                        .accessibilityHidden(true)
+                    Text(staged ? "Staged Files" : "Unstaged Files")
                         .lineLimit(1)
+                    Text(files.count.formatted())
+                        .font(zoom.font(.caption2).monospacedDigit())
+                        .foregroundStyle(.secondary)
                 }.buttonStyle(.plain)
+                    .accessibilityLabel("\(staged ? "Staged" : "Unstaged") Files (\(files.count))")
+                    .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
                 Spacer(minLength: 0)
                 if !files.isEmpty {
                     if staged {
-                        Button(zoomed: "Unstage All") { changeIndex(nil) }.disabled(!available)
+                        Button(zoomed: "Unstage All") { changeIndex(nil) }
+                            .buttonStyle(.borderless)
+                            .disabled(!available)
                     } else {
                         Button(zoomed: "Stage All Changes") { changeIndex(nil) }
-                            .keyboardShortcut("s", modifiers: [.command, .shift]).disabled(!available)
+                            .buttonStyle(.borderless)
+                            .keyboardShortcut("s", modifiers: [.command, .shift])
+                            .disabled(!available)
                     }
                 }
             }
-            .font(zoom.font(.caption).weight(.semibold)).padding(.horizontal, zoom(8)).frame(minHeight: zoom(28))
+            .font(.system(size: zoom(11.5), weight: .medium)).padding(.horizontal, zoom(9)).frame(minHeight: zoom(28))
             .background(theme.workspace.panel)
+            .overlay(alignment: .bottom) { theme.workspace.divider.frame(height: 1) }
             .contextMenu {
                 Button(staged ? "Unstage All" : "Stage All Changes") { changeIndex(nil) }
                     .disabled(!available || files.isEmpty)
@@ -536,23 +614,45 @@ private struct FileSection: View {
         .font(zoom.font(.caption))
         .frame(maxWidth: .infinity, minHeight: zoom(showsList ? 46 : 28),
                maxHeight: showsList ? .infinity : zoom(28), alignment: .top)
+        .onChange(of: activeDiff?.id, initial: true) {
+            guard let activeDiff, let file = files.first(where: { $0.path == activeDiff.path }),
+                  activeDiff.source == source(for: file) else { return }
+            let components = file.path.split(separator: "/")
+            for depth in 1..<max(1, components.count) {
+                expanded.insert(components.prefix(depth).joined(separator: "/"))
+            }
+        }
     }
 
     private func fileRow(_ row: FileHierarchy<FileChange>.Row) -> some View {
-        HStack(spacing: 0) {
+        let selected = row.file.map { activeDiff?.path == $0.path && activeDiff?.source == source(for: $0) } ?? false
+        return HStack(spacing: zoom(2)) {
             Button {
                 if let file = row.file {
-                    openChange(file, staged ? .staged : .workingTree(status(file)))
-                } else if expanded.contains(row.path) { expanded.remove(row.path) }
-                else { expanded.insert(row.path) }
+                    openChange(file, source(for: file))
+                } else {
+                    toggleFolder(row.path)
+                }
             } label: {
-                HStack(spacing: zoom(5)) {
-                    Image(systemName: row.file != nil ? "doc" : expanded.contains(row.path) ? "chevron.down" : "chevron.right")
+                HStack(spacing: zoom(6)) {
+                    if row.file != nil {
+                        Image(systemName: "doc.text").foregroundStyle(.secondary).accessibilityHidden(true)
+                    } else {
+                        Image(systemName: expanded.contains(row.path) ? "chevron.down" : "chevron.right")
+                            .font(.system(size: zoom(8), weight: .semibold))
+                            .foregroundStyle(.secondary).accessibilityHidden(true)
+                        Image(systemName: expanded.contains(row.path) ? "folder.fill" : "folder")
+                            .foregroundStyle(.secondary).accessibilityHidden(true)
+                    }
                     Text(tree ? String(row.path.split(separator: "/").last ?? "") : row.path)
+                        .fontWeight(selected ? .semibold : .regular)
                         .lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: zoom(2))
                     if let file = row.file {
-                        Text(status(file).rawValue).foregroundStyle(statusColor(status(file), using: theme))
+                        Label(status(file).rawValue, systemImage: status(file).icon)
+                            .labelStyle(.iconOnly)
+                            .foregroundStyle(statusColor(status(file), using: theme))
+                            .help(status(file).rawValue)
                     } else {
                         let counts = Dictionary(grouping: row.files, by: status)
                         ForEach(counts.keys.sorted { $0.rawValue < $1.rawValue }, id: \.self) { state in
@@ -563,24 +663,31 @@ private struct FileSection: View {
                         }
                     }
                 }
-                .frame(minHeight: zoom(22))
+                .padding(.horizontal, zoom(5))
+                .frame(minHeight: zoom(23))
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).help(row.path)
+            .buttonStyle(InspectorFileRowStyle(selected: selected))
+            .accessibilityLabel(row.file.map { file in
+                (tree ? String(row.path.split(separator: "/").last ?? "") : row.path) + ", " + status(file).rawValue
+            } ?? row.path)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .help(row.path)
             Button { changeIndex(row.files) } label: {
                 Image(systemName: staged ? "minus.circle" : "plus.circle")
                     .frame(width: zoom(22), height: zoom(22))
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).foregroundStyle(staged ? Color.orange : .mint)
+            .buttonStyle(InspectorFileRowStyle())
+            .foregroundStyle(staged ? theme.pull.amber : theme.patch.addition)
             .accessibilityLabel("\(verb) \(row.path)").help("\(verb) \(row.path)").disabled(!available)
         }
         .contextMenu {
             if let file = row.file {
-                Button("Open Diff") { openChange(file, staged ? .staged : .workingTree(status(file))) }
+                Button("Open Diff") { openChange(file, source(for: file)) }
             } else {
                 Button(expanded.contains(row.path) ? "Collapse Folder" : "Expand Folder") {
-                    if expanded.contains(row.path) { expanded.remove(row.path) } else { expanded.insert(row.path) }
+                    toggleFolder(row.path)
                 }
             }
             Button("\(verb) \(row.file == nil ? "Folder" : "File")") { changeIndex(row.files) }
@@ -591,6 +698,35 @@ private struct FileSection: View {
             }
             Divider()
             FileLocationMenu(root: root, path: row.path)
+        }
+    }
+}
+
+struct InspectorFileRowStyle: ButtonStyle {
+    var selected = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        Surface(selected: selected, configuration: configuration)
+    }
+
+    private struct Surface: View {
+        @Environment(\.appZoomLevel) private var zoom
+        @Environment(\.appTheme) private var theme
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @State private var hovering = false
+        let selected: Bool
+        let configuration: Configuration
+
+        var body: some View {
+            configuration.label
+                .background {
+                    RoundedRectangle(cornerRadius: zoom(5))
+                        .fill(selected ? theme.workspace.selection : Color.primary.opacity(hovering ? 0.07 : 0))
+                }
+                .opacity(configuration.isPressed ? 0.74 : 1)
+                .onHover { hovering = $0 }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: hovering)
+                .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: selected)
         }
     }
 }

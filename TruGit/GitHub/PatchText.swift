@@ -21,11 +21,14 @@ private struct PatchEditor: View {
     let path: String
     let compact: Bool
     @AppStorage("wrapPullRequestDiffLines") private var wrap = false
+    @AppStorage("splitPullRequestDiff") private var split = false
     @State private var changesOnly = false
     @State private var previous: [PatchPage.Cursor] = []
     @State private var cursor: PatchPage.Cursor?
     @State private var page: PatchPage?
     @State private var editorWidth: CGFloat = 0
+
+    private var sideBySide: Bool { split && !compact }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -56,31 +59,42 @@ private struct PatchEditor: View {
 
     @ViewBuilder
     private func canvas(_ page: PatchPage) -> some View {
-        if wrap && !compact {
-            rows(page)
+        if sideBySide {
+            splitCanvas(page)
+        } else if wrap && !compact {
+            unifiedRows(page)
         } else {
             ScrollView(.horizontal) {
-                rows(page).frame(minWidth: editorWidth, alignment: .leading)
+                unifiedRows(page).frame(minWidth: editorWidth, alignment: .leading)
             }
             .scrollBounceBehavior(.basedOnSize)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { editorWidth = $0 }
         }
     }
 
+    private func splitCanvas(_ page: PatchPage) -> some View {
+        splitRows(page, width: editorWidth)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { editorWidth = $0 }
+    }
+
     private var toolbar: some View {
         HStack(spacing: zoom(9)) {
-            HStack(spacing: 0) {
-                Text("Old").frame(width: PatchLineView.numberWidth)
-                Text("New").frame(width: PatchLineView.numberWidth)
+            if !sideBySide {
+                HStack(spacing: 0) {
+                    Text("Old").frame(width: zoom(PatchLineView.numberWidth))
+                    Text("New").frame(width: zoom(PatchLineView.numberWidth))
+                }
+                .font(.system(size: zoom(10), weight: .medium, design: .monospaced))
+                .foregroundStyle(.secondary)
+                .padding(.leading, zoom(2))
             }
-            .font(.system(size: zoom(10), weight: .medium, design: .monospaced))
-            .foregroundStyle(.secondary)
-            .padding(.leading, zoom(2))
             Spacer(minLength: 0)
             if let page, !previous.isEmpty || page.next != nil {
                 pagination(page)
             }
             if !compact {
+                layoutPicker
                 Button("Changes only", systemImage: "line.3.horizontal.decrease") { changesOnly.toggle() }
                     .labelStyle(.iconOnly)
                     .foregroundStyle(changesOnly ? theme.pull.blue : Color.secondary)
@@ -105,6 +119,24 @@ private struct PatchEditor: View {
         .background(theme.patch.gutter)
     }
 
+    private var layoutPicker: some View {
+        ViewThatFits(in: .horizontal) {
+            Picker("Diff layout", selection: $split) {
+                Text("Unified").tag(false)
+                Text("Split").tag(true)
+            }
+            .pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
+            Menu("Diff layout", systemImage: "rectangle.split.2x1") {
+                Picker("Diff layout", selection: $split) {
+                    Text("Unified").tag(false)
+                    Text("Split").tag(true)
+                }
+            }
+            .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help("Diff layout")
+        }
+    }
+
     private func pagination(_ page: PatchPage) -> some View {
         HStack(spacing: zoom(6)) {
             Button("Previous patch page", systemImage: "chevron.left") {
@@ -124,8 +156,12 @@ private struct PatchEditor: View {
         .disabled(page.start != (cursor ?? PatchPage.Cursor(startOf: text)))
     }
 
-    private func rows(_ page: PatchPage) -> some View {
-        let lines = changesOnly ? page.lines.filter { $0.kind != .context } : page.lines
+    private func visibleLines(_ page: PatchPage) -> [PatchPage.Line] {
+        changesOnly ? page.lines.filter { $0.kind != .context } : page.lines
+    }
+
+    private func unifiedRows(_ page: PatchPage) -> some View {
+        let lines = visibleLines(page)
         return VStack(spacing: 0) {
             ForEach(lines) { line in
                 PatchLineView(line: line, wrap: wrap && !compact)
@@ -137,6 +173,167 @@ private struct PatchEditor: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityIdentifier("pull-request-diff")
+    }
+
+    private func splitRows(_ page: PatchPage, width: CGFloat) -> some View {
+        let columnWidth = max(1, (width - 1) / 2)
+        let allRows = PatchSplitRow.build(from: page.lines)
+        let rows = changesOnly ? allRows.filter { $0.old?.kind != .context } : allRows
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 1) {
+                splitHeading("Old", width: columnWidth)
+                splitHeading("New", width: columnWidth)
+            }
+            .background(theme.pull.stroke)
+            if wrap {
+                wrappedSplitRows(rows, columnWidth: columnWidth)
+            } else {
+                HStack(alignment: .top, spacing: 1) {
+                    splitColumn(rows, oldSide: true, width: columnWidth)
+                    splitColumn(rows, oldSide: false, width: columnWidth)
+                }
+                .background(theme.pull.stroke)
+            }
+            if rows.isEmpty && changesOnly {
+                Text("No changed lines on this page")
+                    .font(zoom.font(.caption)).foregroundStyle(.secondary).padding(zoom(12))
+            }
+        }
+        .frame(width: columnWidth * 2 + 1, alignment: .leading)
+        .accessibilityIdentifier("pull-request-diff")
+    }
+
+    private func wrappedSplitRows(_ rows: [PatchSplitRow], columnWidth: CGFloat) -> some View {
+        ForEach(rows) { row in
+            if let metadata = row.metadata {
+                PatchLineView(line: metadata, wrap: true)
+            } else {
+                HStack(alignment: .top, spacing: 1) {
+                    SplitPatchCell(line: row.old, oldSide: true, wrap: true)
+                        .frame(width: columnWidth, alignment: .leading)
+                    SplitPatchCell(line: row.new, oldSide: false, wrap: true)
+                        .frame(width: columnWidth, alignment: .leading)
+                }
+                .background(alignment: .center) {
+                    Rectangle().fill(theme.pull.stroke).frame(width: 1)
+                }
+            }
+        }
+    }
+
+    private func splitColumn(_ rows: [PatchSplitRow], oldSide: Bool, width: CGFloat) -> some View {
+        ScrollView(.horizontal) {
+            VStack(spacing: 0) {
+                ForEach(rows) { row in
+                    if let metadata = row.metadata {
+                        PatchLineView(line: metadata, wrap: false)
+                            .frame(height: zoom(25))
+                            .accessibilityHidden(!oldSide)
+                    } else {
+                        SplitPatchCell(line: oldSide ? row.old : row.new, oldSide: oldSide, wrap: false)
+                            .frame(height: zoom(23))
+                    }
+                }
+            }
+            .frame(minWidth: width, alignment: .leading)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: width)
+        .background(theme.patch.editor)
+    }
+
+    private func splitHeading(_ label: String, width: CGFloat) -> some View {
+        Text(label)
+            .font(zoom.font(.caption2).monospaced()).foregroundStyle(.secondary)
+            .padding(.leading, zoom(9))
+            .frame(width: width, height: zoom(21), alignment: .leading)
+            .background(theme.patch.gutter)
+    }
+}
+
+private struct PatchSplitRow: Identifiable {
+    let old: PatchPage.Line?
+    let new: PatchPage.Line?
+    let metadata: PatchPage.Line?
+    var id: Int { metadata?.id ?? old?.id ?? new?.id ?? -1 }
+
+    static func build(from lines: [PatchPage.Line]) -> [Self] {
+        var rows: [Self] = []
+        var oldChanges: [PatchPage.Line] = []
+        var newChanges: [PatchPage.Line] = []
+
+        func appendChanges() {
+            let count = max(oldChanges.count, newChanges.count)
+            for index in 0..<count {
+                let old = oldChanges.indices.contains(index) ? oldChanges[index] : nil
+                let new = newChanges.indices.contains(index) ? newChanges[index] : nil
+                rows.append(Self(old: old, new: new, metadata: nil))
+            }
+            oldChanges.removeAll(keepingCapacity: true)
+            newChanges.removeAll(keepingCapacity: true)
+        }
+
+        for line in lines {
+            switch line.kind {
+            case .removed: oldChanges.append(line)
+            case .added: newChanges.append(line)
+            case .context:
+                appendChanges()
+                rows.append(Self(old: line, new: line, metadata: nil))
+            case .hunk, .note:
+                appendChanges()
+                rows.append(Self(old: nil, new: nil, metadata: line))
+            }
+        }
+        appendChanges()
+        return rows
+    }
+}
+
+private struct SplitPatchCell: View {
+    @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.appTheme) private var theme
+    let line: PatchPage.Line?
+    let oldSide: Bool
+    let wrap: Bool
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            Text((oldSide ? line?.before : line?.after).map(String.init) ?? "")
+                .font(zoom.font(.caption2).monospaced())
+                .foregroundStyle(.secondary)
+                .frame(width: zoom(PatchLineView.numberWidth - 6), alignment: .trailing)
+                .padding(.trailing, zoom(6))
+            Text(marker)
+                .foregroundStyle(oldSide ? theme.patch.deletion : theme.patch.addition)
+                .frame(width: zoom(15))
+                .accessibilityHidden(true)
+            Text(line?.code ?? AttributedString(" "))
+                .textSelection(.enabled)
+                .fixedSize(horizontal: !wrap, vertical: true)
+                .padding(.trailing, zoom(8))
+        }
+        .font(.system(size: zoom(12), design: .monospaced))
+        .foregroundStyle(theme.patch.code)
+        .padding(.vertical, zoom(3))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(background)
+    }
+
+    private var marker: String {
+        switch line?.kind {
+        case .added: "+"
+        case .removed: "−"
+        default: " "
+        }
+    }
+
+    private var background: Color {
+        switch line?.kind {
+        case .added: theme.patch.added
+        case .removed: theme.patch.removed
+        default: theme.patch.editor
+        }
     }
 }
 

@@ -21,9 +21,9 @@ final class HistoryTests: TruGitUITestCase {
         noPreview.isInverted = true
         XCTAssertEqual(XCTWaiter.wait(for: [noPreview], timeout: 0.5), .completed)
 
-        let divider = app.splitters["Branch / Tag column width"]
+        let references = app.splitters["Branch / Tag column width"]
         table.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
-            dx: divider.frame.maxX + 14 - table.frame.minX, dy: inline.frame.midY - table.frame.minY
+            dx: references.frame.maxX + 16 - table.frame.minX, dy: inline.frame.midY - table.frame.minY
         )).hover()
         let preview = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in hidden.count > hiddenCopies }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [preview], timeout: 5), .completed)
@@ -389,7 +389,7 @@ final class HistoryTests: TruGitUITestCase {
         let changedFile = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "checklist.md")).firstMatch
         let primaryAction = app.buttons["Switch to feature/staging-checklist"].firstMatch
         let more = app.menuButtons["More Branch Actions"].firstMatch
-        let refs = app.menuButtons["References at this commit, 2"].firstMatch
+        let refs = app.buttons["References at this commit, 2"].firstMatch
         let branchTitle = app.staticTexts
             .matching(NSPredicate(format: "value == %@", "feature/staging-checklist")).firstMatch
         for element in [hash, body, files, changedFile, primaryAction, more, refs, branchTitle] {
@@ -398,14 +398,22 @@ final class HistoryTests: TruGitUITestCase {
         let titles = app.descendants(matching: .any)
             .matching(NSPredicate(format: "value == %@ OR label == %@", subject, subject))
         let title = try XCTUnwrap(titles.allElementsBoundByIndex.first { $0.frame.minX >= files.frame.minX - 1 })
-        XCTAssertLessThan(title.frame.maxY, hash.frame.minY)
-        XCTAssertLessThan(hash.frame.maxY, body.frame.minY)
+        XCTAssertLessThan(hash.frame.maxY, title.frame.minY)
+        XCTAssertLessThan(title.frame.maxY, body.frame.minY)
         XCTAssertLessThan(body.frame.maxY, files.frame.minY)
         XCTAssertLessThan(files.frame.maxY, changedFile.frame.minY)
         XCTAssertLessThan(refs.frame.maxY, branchTitle.frame.minY)
         XCTAssertLessThanOrEqual(branchTitle.frame.maxX, primaryAction.frame.minX)
         XCTAssertEqual(branchTitle.frame.midY, primaryAction.frame.midY, accuracy: 3)
         XCTAssertEqual(primaryAction.frame.midY, more.frame.midY, accuracy: 2)
+
+        let disclosedBranch = app.buttons["Local · feature/staging-checklist"]
+        let disclosedTag = app.buttons["Tag · staging-preview"]
+        clickVisible(refs)
+        XCTAssertTrue(disclosedBranch.waitForExistence(timeout: 5))
+        XCTAssertTrue(disclosedTag.exists)
+        clickVisible(refs)
+        XCTAssertTrue(disclosedTag.waitForNonExistence(timeout: 5))
 
         XCTAssertFalse(app.buttons["Publish Branch"].exists)
         XCTAssertFalse(app.buttons["Merge into…"].exists)

@@ -18,27 +18,31 @@ final class RepositoryLifecycleTests: TruGitUITestCase {
         defer { try? FileManager.default.removeItem(at: destination) }
         enter(name, in: app.textFields["Folder name"])
         clickVisible(app.buttons["Clone"])
-        XCTAssertTrue(app.buttons["Close " + name].waitForExistence(timeout: 10))
+        expectRepository(named: name)
         XCTAssertEqual(try repository.git("-C", destination.path, "rev-parse", "HEAD"), try repository.git("rev-parse", "HEAD"))
-        clickVisible(app.buttons["Close " + name])
-        XCTAssertTrue(app.buttons[repository.root.lastPathComponent].exists)
+        app.typeKey("w", modifierFlags: .command)
+        expectRepository(named: repository.root.lastPathComponent)
     }
 
     func testAliasGroupRenameCollapseAndUngroup() {
         launch()
-        let tab = app.buttons[repository.root.lastPathComponent]
+        let tab = app.buttons["workspace-breadcrumb"]
+        tab.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.5)).click()
+        XCTAssertTrue(app.textFields["repository-switcher-search"].waitForExistence(timeout: 5))
+        app.typeKey(.escape, modifierFlags: [])
         tab.rightClick()
         app.menuItems["Edit Tab Alias…"].click()
         enter("My project", in: app.sheets.textFields.firstMatch)
         clickVisible(app.buttons["Save"])
-        let alias = app.buttons["My project"]
-        XCTAssertTrue(alias.waitForExistence(timeout: 5))
-        alias.rightClick()
+        expectRepository(named: "My project")
+        tab.rightClick()
         app.menuItems["Move Tab to Group"].hover()
         app.menuItems["New Group…"].click()
         enter("QA group", in: app.textFields["Group name"])
         clickVisible(app.buttons["Save"])
-        let group = app.buttons["QA group"]
+        let manager = openTabManager()
+        let group = manager.buttons["QA group"]
+        let alias = manager.buttons["My project"]
         clickVisible(group)
         XCTAssertFalse(alias.exists)
         clickVisible(group)
@@ -47,12 +51,13 @@ final class RepositoryLifecycleTests: TruGitUITestCase {
         app.menuItems["Rename Group…"].click()
         enter("Renamed", in: app.textFields["Group name"])
         clickVisible(app.buttons["Save"])
-        app.buttons["Renamed"].rightClick()
+        openTabManager().buttons["Renamed"].rightClick()
         app.menuItems["Ungroup Tabs"].click()
-        XCTAssertTrue(alias.exists)
-        alias.rightClick()
+        app.typeKey(.escape, modifierFlags: [])
+        expectRepository(named: "My project")
+        tab.rightClick()
         app.menuItems["Remove Alias"].click()
-        XCTAssertTrue(tab.waitForExistence(timeout: 5))
+        expectRepository(named: repository.root.lastPathComponent)
     }
 
     func testAddFolderInitializeAndReopenExistingRepo() throws {
@@ -67,14 +72,26 @@ final class RepositoryLifecycleTests: TruGitUITestCase {
         app.typeKey(.return, modifierFlags: [])
         clickVisible(app.buttons["Choose"])
         clickVisible(app.buttons["Initialize Repository"])
-        XCTAssertTrue(app.buttons["Close " + name].waitForExistence(timeout: 10))
+        expectRepository(named: name)
         XCTAssertEqual(try repository.git("-C", folder.path, "rev-parse", "--show-toplevel"), folder.path)
-        clickVisible(app.buttons["Close " + name])
+        app.typeKey("w", modifierFlags: .command)
         app.typeKey("o", modifierFlags: .command)
         app.typeKey("g", modifierFlags: [.command, .shift])
         app.typeText(folder.path)
         app.typeKey(.return, modifierFlags: [])
         clickVisible(app.buttons["Choose"])
-        XCTAssertTrue(app.buttons["Close " + name].waitForExistence(timeout: 10))
+        expectRepository(named: name)
+    }
+
+    private func openTabManager() -> XCUIElement {
+        clickVisible(app.buttons["workspace-breadcrumb"])
+        clickVisible(app.buttons["Manage Tabs"])
+        return app.descendants(matching: .any)["repository-tabs-manager"]
+    }
+
+    private func expectRepository(named name: String) {
+        let breadcrumb = app.buttons["workspace-breadcrumb"]
+        let match = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", name), object: breadcrumb)
+        XCTAssertEqual(XCTWaiter.wait(for: [match], timeout: 10), .completed)
     }
 }

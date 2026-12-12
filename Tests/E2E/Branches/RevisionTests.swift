@@ -80,9 +80,9 @@ final class RevisionTests: TruGitUITestCase {
         clickVisible(app.buttons["Clear branch filter"])
         context("topic", "Switch to topic")
         expectGit("topic", ["branch", "--show-current"])
-        clickVisible(app.buttons["Undo"])
+        performRepositoryAction("Undo")
         expectGit("main", ["branch", "--show-current"])
-        clickVisible(app.buttons["Redo"])
+        performRepositoryAction("Redo")
         expectGit("topic", ["branch", "--show-current"])
     }
 
@@ -292,6 +292,6 @@ final class RevisionTests: TruGitUITestCase {
 
         XCTAssertTrue(app.buttons["Close " + repository.root.lastPathComponent].exists)
         XCTAssertFalse(app.buttons["Close linked-checkout"].exists)
-        XCTAssertTrue(app.menuButtons["Checked out, linked"].exists)
+        XCTAssertTrue(app.buttons["workspace-breadcrumb"].label.hasSuffix(", linked"))
     }
 }

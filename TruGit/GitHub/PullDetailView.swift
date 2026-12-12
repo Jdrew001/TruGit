@@ -3,6 +3,8 @@ import SwiftUI
 struct PullDetailView: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var tabSelection
     private static let threadsPerPage = 25
 
     let api: GitHubAPI
@@ -14,15 +16,21 @@ struct PullDetailView: View {
     let didSubmitReview: () -> Void
     let requestClose: () -> Void
     @State private var pull: GitHubPull?
+    @State private var permissions: PullActionPermissions?
+    @State private var loadedSummary: Refresh?
+    @State private var summaryError: String?
     @State private var conversation = PullConversation(threads: [])
     @State private var conversationPage = 0
+    @State private var hasLoadedConversation = false
     @State private var submittedReviews: [String: PullActivity] = [:]
     @State private var revealedReview: String?
     @State private var files: [ReviewFile] = []
+    @State private var hasLoadedFiles = false
     @State private var selectedFile: String?
     @State private var showFiles = true
     @State private var message = ""
-    @State private var reviewTarget: GitHubPull?
+    @State private var reviewTarget: ReviewTarget?
+    @State private var sendingReview = false
     @State private var replyTo: PullActivity?
     @State private var sending = false
     @State private var loading = true
@@ -30,68 +38,93 @@ struct PullDetailView: View {
     @State private var error: String?
     @State private var commentError: String?
 
+    private var refreshRequest: Refresh { Refresh(refresh: refresh, revision: revision) }
+    private var panelRequest: DetailQuery { DetailQuery(refresh: refreshRequest, files: showFiles) }
+
     var body: some View {
-        let request = DetailQuery(refresh: refresh, revision: revision, files: showFiles)
+        let summary = refreshRequest
+        let panel = panelRequest
         VStack(alignment: .leading, spacing: 0) {
             if let pull {
                 header(pull)
                 Divider()
             }
-            if let error {
+            if let error = summaryError ?? error {
                 HStack {
                     Text(error).font(zoom.font(.callout)).foregroundStyle(.orange).textSelection(.enabled)
                     Spacer()
                     Button("Reload") { revision += 1 }
                 }.padding(zoom(8))
             }
-            if loading && pull == nil {
+            if loadedSummary != summary && pull == nil && summaryError == nil {
                 ProgressView("Loading pull request…").frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if showFiles {
-                if !files.isEmpty {
-                    PersonalFileReview(files: files, selection: $selectedFile, login: login, repository: repo.id, number: number)
-                } else if loading && pull != nil {
-                    ProgressView("Loading changed files…").frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if !loading && error == nil {
-                    ContentUnavailableView("No changed files", systemImage: "doc")
-                }
-            } else {
-                conversationPanel
-            }
-            if !showFiles && pull != nil {
-                Divider()
-                HStack(alignment: .bottom, spacing: zoom(10)) {
-                    AuthorAvatar(name: login)
-                    VStack(alignment: .leading, spacing: zoom(5)) {
-                        if let commentError {
-                            Text(commentError).font(zoom.font(.caption)).foregroundStyle(theme.pull.amber).textSelection(.enabled)
-                        }
-                        if let replyTo {
-                            HStack {
-                                Text("Reply to " + (replyTo.user?.login ?? "thread") + " · " + (replyTo.path ?? "")).font(zoom.font(.caption))
-                                Spacer()
-                                Button("Cancel reply") { self.replyTo = nil }.buttonStyle(.link)
-                            }
-                        }
-                        TextField(replyTo == nil ? "Write a comment…" : "Write a reply…", text: $message, axis: .vertical)
-                            .lineLimit(1...5).textFieldStyle(.plain).padding(zoom(9))
-                            .background(theme.pull.inset, in: RoundedRectangle(cornerRadius: zoom(6)))
-                            .overlay { RoundedRectangle(cornerRadius: zoom(6)).strokeBorder(theme.pull.stroke).allowsHitTesting(false) }
-                    }
-                    Button(replyTo == nil ? "Comment" : "Send reply") { Task { await postComment() } }
-                        .buttonStyle(PullPrimaryButton())
-                        .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    if sending { ProgressView().controlSize(.small).accessibilityLabel("Posting comment") }
-                }.padding(zoom(12)).background(theme.pull.rail).disabled(sending)
-
-            }
+            if pull != nil { detailPanes }
         }
         .frame(minWidth: zoom(230), maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: request) { await load(request) }
-        .sheet(item: $reviewTarget) { reviewed in
-            ReviewSheet(api: api, repo: repo, pull: reviewed, login: login, posted: showSubmittedReview)
-            .appZoomTypography()
+        .task(id: summary) { await loadSummary(summary) }
+        .task(id: panel) { await load(panel) }
+    }
+
+    private var detailPanes: some View {
+        ZStack {
+            filesPanel
+                .opacity(showFiles ? 1 : 0)
+                .accessibilityHidden(!showFiles)
+                .disabled(!showFiles)
+                .allowsHitTesting(showFiles)
+            VStack(spacing: 0) {
+                conversationPanel
+                Divider()
+                commentComposer
+            }
+            .opacity(showFiles ? 0 : 1)
+            .accessibilityHidden(showFiles)
+            .disabled(showFiles)
+            .allowsHitTesting(!showFiles)
         }
+        .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: showFiles)
+    }
+
+    @ViewBuilder
+    private var filesPanel: some View {
+        if !files.isEmpty {
+            PersonalFileReview(files: files, selection: $selectedFile, login: login, repository: repo.id, number: number)
+        } else if showFiles && loading {
+            ProgressView("Loading changed files…").frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if showFiles && error == nil {
+            ContentUnavailableView("No changed files", systemImage: "doc")
+        }
+    }
+
+    private var commentComposer: some View {
+        HStack(alignment: .bottom, spacing: zoom(10)) {
+            AuthorAvatar(name: login)
+            VStack(alignment: .leading, spacing: zoom(5)) {
+                if let commentError {
+                    Text(commentError).font(zoom.font(.caption)).foregroundStyle(theme.pull.amber).textSelection(.enabled)
+                }
+                if let replyTo {
+                    HStack {
+                        Text("Reply to " + (replyTo.user?.login ?? "thread") + " · " + (replyTo.path ?? "")).font(zoom.font(.caption))
+                        Spacer()
+                        Button("Cancel reply") { self.replyTo = nil }.buttonStyle(.link)
+                    }
+                }
+                TextField(replyTo == nil ? "Write a comment…" : "Write a reply…", text: $message, axis: .vertical)
+                    .lineLimit(1...5).textFieldStyle(.plain).padding(zoom(9))
+                    .background(theme.pull.inset, in: RoundedRectangle(cornerRadius: zoom(6)))
+                    .overlay { RoundedRectangle(cornerRadius: zoom(6)).strokeBorder(theme.pull.stroke).allowsHitTesting(false) }
+            }
+            Button(replyTo == nil ? "Comment" : "Send reply") { Task { await postComment() } }
+                .buttonStyle(PullPrimaryButton())
+                .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if sending { ProgressView().controlSize(.small).accessibilityLabel("Posting comment") }
+        }
+        .padding(zoom(12))
+        .frame(maxWidth: zoom(680))
+        .frame(maxWidth: .infinity)
+        .background(theme.pull.rail).disabled(sending)
     }
 
     private var conversationPanel: some View {
@@ -109,11 +142,8 @@ struct PullDetailView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: zoom(12)) {
-                        if page == 0, let body = pull?.body, !body.isEmpty {
-                            VStack(alignment: .leading, spacing: zoom(8)) {
-                                Text("Description").font(zoom.font(.caption).weight(.semibold)).foregroundStyle(.secondary)
-                                PullMessage(body)
-                            }.padding(zoom(14)).frame(maxWidth: .infinity, alignment: .leading).pullCard()
+                        if page == 0, let pull, let body = pull.body, !body.isEmpty {
+                            descriptionCard(body, pull: pull)
                         }
                         ForEach(conversation.threads[start..<end]) { thread in
                             PullActivityCard(entry: thread.entry, replies: thread.replies, canReply: !sending) { replyTo = $0 }
@@ -126,7 +156,10 @@ struct PullDetailView: View {
                                 Text("No comments or reviews yet").foregroundStyle(.secondary)
                             }
                         }
-                    }.padding(zoom(18)).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .padding(zoom(18))
+                    .frame(maxWidth: zoom(680), alignment: .leading)
+                    .frame(maxWidth: .infinity)
                 }
                 .accessibilityIdentifier("pull-request-conversation")
                 .onChange(of: reviewLocation, initial: true) { _, location in
@@ -137,6 +170,24 @@ struct PullDetailView: View {
                 .id(page)
             }
         }
+    }
+
+    private func descriptionCard(_ body: String, pull: GitHubPull) -> some View {
+        let author = pull.user?.login ?? "GitHub"
+        return VStack(alignment: .leading, spacing: zoom(9)) {
+            HStack(spacing: zoom(7)) {
+                AuthorAvatar(name: author, size: 19)
+                Text(AuthorAvatar.displayName(for: author)).font(zoom.font(.callout).weight(.semibold))
+                Text("Description").font(zoom.font(.caption)).foregroundStyle(.secondary)
+                Spacer(minLength: zoom(4))
+                if let opened = pull.createdAt {
+                    Text(opened.formatted(date: .abbreviated, time: .omitted))
+                        .font(zoom.font(.caption)).foregroundStyle(.secondary)
+                }
+            }
+            PullMessage(body)
+        }
+        .padding(zoom(14)).frame(maxWidth: .infinity, alignment: .leading).pullCard()
     }
 
     private struct ReviewLocation: Equatable {
@@ -198,28 +249,47 @@ struct PullDetailView: View {
         .padding(.horizontal, zoom(18)).padding(.vertical, zoom(7)).background(theme.pull.rail)
     }
 
+    private func loadSummary(_ request: Refresh) async {
+        guard request == refreshRequest, !Task.isCancelled else { return }
+        summaryError = nil
+        do {
+            async let access = try? api.pullActionPermissions(repo, number)
+            let latest = try await api.pull(repo, number)
+            guard request == refreshRequest, !Task.isCancelled else { return }
+            pull = latest
+            let confirmed = await access
+            guard request == refreshRequest, !Task.isCancelled else { return }
+            permissions = confirmed
+            loadedSummary = request
+        } catch {
+            if request == refreshRequest, !Task.isCancelled { summaryError = error.localizedDescription }
+        }
+    }
+
     private func load(_ request: DetailQuery) async {
+        guard request == panelRequest, !Task.isCancelled else { return }
         loading = true
         error = nil
-        defer { if !Task.isCancelled { loading = false } }
         do {
-            async let pending = loadPanel(files: request.files)
-            let latest = try await api.pull(repo, number)
-            try Task.checkCancellation()
-            pull = latest
-            let panel = try await pending
-            try Task.checkCancellation()
+            let panel = try await loadPanel(files: request.files)
+            guard request == panelRequest, !Task.isCancelled else { return }
             switch panel {
-            case .files(let files): self.files = files
+            case .files(let files):
+                self.files = files
+                hasLoadedFiles = true
             case .conversation(let conversation):
+                hasLoadedConversation = true
                 if !submittedReviews.isEmpty {
                     let loadedIDs = Set(conversation.threads.map(\.id))
                     submittedReviews = submittedReviews.filter { !loadedIDs.contains($0.key) }
                 }
                 updateConversation(conversation.includingSubmittedReviews(Array(submittedReviews.values)))
             }
+            loading = false
         } catch {
-            if !Task.isCancelled { self.error = error.localizedDescription }
+            guard request == panelRequest, !Task.isCancelled else { return }
+            self.error = error.localizedDescription
+            loading = false
         }
     }
 
@@ -238,90 +308,201 @@ struct PullDetailView: View {
     }
 
     private func header(_ pull: GitHubPull) -> some View {
-        VStack(alignment: .leading, spacing: zoom(10)) {
-            HStack(spacing: zoom(8)) {
-                Text("#\(number)").font(zoom.font(.caption).monospacedDigit()).foregroundStyle(.secondary)
-                PullStatus(status: pull.status)
-                Spacer()
-                if closing || loading {
-                    ProgressView().controlSize(.small)
-                        .accessibilityLabel(closing ? "Closing pull request" : "Refreshing pull request")
-                }
-                if pull.state == "open" {
-                    Button("Close pull request…", systemImage: "xmark.circle", action: requestClose)
-                        .font(zoom.font(.caption)).buttonStyle(.borderless)
-                        .disabled(closing || loading || sending)
-                }
-                Link(destination: URL(string: "https://github.com/" + repo.id + "/pull/\(number)")!) {
-                    Label("GitHub", systemImage: "arrow.up.right.square")
-                }
-                .font(zoom.font(.caption))
-                .help("Open this pull request on GitHub")
-            }
+        VStack(alignment: .leading, spacing: zoom(7)) {
+            summaryLine(pull)
             Text(pull.title)
-                .font(.system(size: zoom(24), weight: .semibold))
+                .font(.system(size: zoom(18), weight: .semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .lineLimit(3).help(pull.title).textSelection(.enabled)
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: zoom(13)) { authorDetails(pull); branchRange(pull) }
-                VStack(alignment: .leading, spacing: zoom(6)) { authorDetails(pull); branchRange(pull) }
+            HStack(alignment: .bottom, spacing: zoom(12)) {
+                tabs
+                Spacer(minLength: 0)
+                actions(pull).fixedSize().padding(.bottom, zoom(5))
             }
-            HStack(spacing: zoom(14)) {
-                detailTab("Conversation", icon: "bubble.left.and.bubble.right", fileTab: false)
-                detailTab("Files changed", icon: "doc.text", fileTab: true)
-                Spacer()
-                Button { reviewTarget = pull } label: { Label("Submit review…", systemImage: "checkmark.bubble") }
-                    .buttonStyle(PullPrimaryButton())
-                    .disabled(pull.state != "open" || closing || loading || sending || error != nil)
-            }
-            .padding(.top, zoom(4))
         }
-        .padding(.horizontal, zoom(20)).padding(.top, zoom(14)).padding(.bottom, zoom(7))
+        .padding(.horizontal, zoom(18)).padding(.top, zoom(11))
+        .background(theme.pull.rail)
+    }
+
+    private func summaryLine(_ pull: GitHubPull) -> some View {
+        HStack(spacing: zoom(8)) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: zoom(10)) {
+                    metadata(pull).fixedSize()
+                    branchRange(pull).fixedSize()
+                }
+                VStack(alignment: .leading, spacing: zoom(5)) {
+                    metadata(pull)
+                    branchRange(pull)
+                }
+            }
+            Spacer(minLength: 0)
+            if closing || (loadedSummary != refreshRequest && summaryError == nil) {
+                ProgressView().controlSize(.small)
+                    .accessibilityLabel(closing ? "Closing pull request" : "Refreshing pull request")
+            }
+        }
+    }
+
+    private func metadata(_ pull: GitHubPull) -> some View {
+        HStack(spacing: zoom(7)) {
+            PullStatus(status: pull.status)
+            Text("#\(pull.number)").font(zoom.font(.caption).monospacedDigit()).foregroundStyle(.secondary)
+            authorDetails(pull)
+        }
+    }
+
+    private var tabs: some View {
+        HStack(spacing: zoom(14)) {
+            detailTab("Conversation", fileTab: false, count: hasLoadedConversation ? conversation.threads.count : nil)
+            detailTab("Files changed", fileTab: true, count: hasLoadedFiles ? files.count : nil)
+        }
+        .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: showFiles)
     }
 
     private func authorDetails(_ pull: GitHubPull) -> some View {
         let author = pull.user?.login ?? "Unknown author"
-        return HStack(spacing: zoom(6)) {
-            AuthorAvatar(name: author, size: 20)
-            Text(AuthorAvatar.displayName(for: author)).font(zoom.font(.callout).weight(.medium)).lineLimit(1)
-            if let date = pull.createdAt {
-                Text("Opened \(date.formatted(date: .abbreviated, time: .omitted))")
-                    .font(zoom.font(.caption)).foregroundStyle(.secondary).fixedSize()
-            }
+        let activity = pull.updatedAt ?? pull.createdAt
+        return HStack(spacing: zoom(5)) {
+            Text(AuthorAvatar.displayName(for: author)).font(zoom.font(.caption).weight(.medium)).lineLimit(1)
+                .help(author)
+            Text(activity.map { "Updated " + $0.formatted(date: .abbreviated, time: .omitted) } ?? "Activity unavailable")
+                .font(zoom.font(.caption)).foregroundStyle(.secondary).lineLimit(1)
+                .help(activity?.formatted(date: .complete, time: .shortened) ?? "Last activity unavailable")
+                .accessibilityIdentifier("pull-request-last-activity")
         }
     }
 
     private func branchRange(_ pull: GitHubPull) -> some View {
-        HStack(spacing: zoom(5)) {
-            branchLabel(pull.head.label)
-            Image(systemName: "arrow.right").font(zoom.font(.caption2)).foregroundStyle(.secondary)
-                .accessibilityLabel("Into")
-            branchLabel(pull.base.label)
+        let baseRepo = pull.base.repo?.fullName ?? repo.id
+        let headRepo = pull.head.repo?.fullName
+        let crossRepository = headRepo.map { $0.caseInsensitiveCompare(baseRepo) != .orderedSame } ?? false
+        let from = crossRepository ? pull.head.displayRef(in: headRepo) : (headRepo == nil ? pull.head.label : pull.head.refName)
+        let into = crossRepository ? pull.base.displayRef(in: baseRepo) : pull.base.refName
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: zoom(7)) {
+                branchLabel("From", ref: from, fullRef: pull.head.displayRef(in: headRepo)).fixedSize()
+                branchLabel("Into", ref: into, fullRef: pull.base.displayRef(in: baseRepo)).fixedSize()
+            }
+            VStack(alignment: .leading, spacing: zoom(5)) {
+                branchLabel("From", ref: from, fullRef: pull.head.displayRef(in: headRepo))
+                branchLabel("Into", ref: into, fullRef: pull.base.displayRef(in: baseRepo))
+            }
         }
-        .lineLimit(1)
     }
 
-    private func branchLabel(_ name: String) -> some View {
-        Text(name).font(zoom.font(.caption).monospaced()).truncationMode(.middle).foregroundStyle(theme.pull.blue)
-            .padding(.horizontal, zoom(6)).padding(.vertical, zoom(3))
-            .background(theme.pull.blue.opacity(0.1), in: RoundedRectangle(cornerRadius: zoom(4))).help(name)
+    private func branchLabel(_ title: String, ref: String, fullRef: String) -> some View {
+        HStack(spacing: zoom(4)) {
+            Text(title).font(zoom.font(.caption).weight(.medium)).foregroundStyle(.secondary).fixedSize()
+            Text(ref).font(zoom.font(.caption).monospaced()).truncationMode(.middle).lineLimit(1)
+                .foregroundStyle(.primary)
+                .help(fullRef)
+                .accessibilityLabel(fullRef)
+                .accessibilityIdentifier("pull-request-" + title.lowercased())
+                .contextMenu {
+                    Button("Copy full ref") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(fullRef, forType: .string)
+                    }
+                }
+        }
     }
 
-    private func detailTab(_ name: String, icon: String, fileTab: Bool) -> some View {
+    private func actions(_ pull: GitHubPull) -> some View {
+        let access = loadedSummary == refreshRequest ? permissions : nil
+        let decisions = access?.reviewDecisions(for: pull) ?? []
+        let canReview = decisions.contains(.approve)
+        let canCommentOnReview = !canReview && decisions.contains(.comment)
+        let canClose = pull.state == "open" && access?.canClose == true
+        let hasSecondaryActions = canCommentOnReview || canClose || (canReview && pull.browserURL != nil)
+        let busy = closing || sending || sendingReview
+        let reviewDisabled = busy || loading || error != nil
+        return HStack(spacing: zoom(8)) {
+            if canReview {
+                Button {
+                    if reviewTarget == nil {
+                        openReview(pull, decisions: decisions, isAuthor: access?.isAuthor == true)
+                    } else {
+                        reviewTarget = nil
+                    }
+                } label: {
+                    HStack(spacing: zoom(5)) {
+                        Text("Submit review…")
+                        Image(systemName: "chevron.down")
+                            .font(zoom.font(.caption2).weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
+                }
+                .buttonStyle(PullPrimaryButton())
+                .accessibilityLabel("Review Changes")
+                .disabled(reviewDisabled)
+            } else if let url = pull.browserURL {
+                githubLink(url)
+                    .font(zoom.font(.callout))
+            }
+            if hasSecondaryActions {
+                Menu {
+                    if canCommentOnReview {
+                        Button("Leave a review comment", systemImage: "bubble.left") {
+                            openReview(pull, decisions: decisions, isAuthor: access?.isAuthor == true)
+                        }
+                        .disabled(reviewDisabled)
+                    }
+                    if canReview, let url = pull.browserURL { githubLink(url) }
+                    if canClose {
+                        Button("Close pull request…", systemImage: "xmark.circle", role: .destructive, action: requestClose)
+                            .disabled(busy || loading)
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .accessibilityLabel("Pull Request Actions")
+                .accessibilityIdentifier("pull-request-actions")
+                .help("Pull Request Actions")
+            }
+        }
+        .popover(item: $reviewTarget, arrowEdge: .bottom) { reviewed in
+            ReviewPopover(api: api, repo: repo, pull: reviewed.pull, decisions: reviewed.decisions,
+                          isAuthor: reviewed.isAuthor, posted: showSubmittedReview, sending: $sendingReview)
+                .appZoomTypography()
+        }
+    }
+
+    private func githubLink(_ url: URL) -> some View {
+        Link("Open on GitHub", destination: url)
+    }
+
+    private func openReview(_ pull: GitHubPull, decisions: [ReviewDecision], isAuthor: Bool) {
+        guard !decisions.isEmpty else { return }
+        reviewTarget = ReviewTarget(pull: pull, decisions: decisions, isAuthor: isAuthor)
+    }
+
+    private func detailTab(_ name: String, fileTab: Bool, count: Int?) -> some View {
         let active = showFiles == fileTab
         return Button {
             if fileTab { revealedReview = nil }
             showFiles = fileTab
         } label: {
-            Label(name, systemImage: icon).font(.system(size: zoom(12), weight: .semibold)).padding(.vertical, zoom(7))
-                .foregroundStyle(active ? theme.pull.mint : .secondary)
-                .overlay(alignment: .bottom) {
-                    if active {
-                        Rectangle().fill(theme.pull.mint).frame(height: zoom(2))
-                            .shadow(color: theme.pull.mint.opacity(theme.neonGlowOpacity), radius: 5)
-                    }
+            HStack(spacing: zoom(5)) {
+                Text(name).font(.system(size: zoom(12), weight: .medium))
+                    .foregroundStyle(active ? Color.primary : .secondary)
+                if let count {
+                    Text(count, format: .number).font(zoom.font(.caption).monospacedDigit()).foregroundStyle(.secondary)
                 }
-        }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+            }
+            .padding(.vertical, zoom(8))
+            .contentShape(Rectangle())
+            .overlay(alignment: .bottom) {
+                if active {
+                    Capsule().fill(theme.pull.blue).frame(height: zoom(2))
+                        .matchedGeometryEffect(id: "selectedPullRequestTab", in: tabSelection)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(name)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     private func postComment() async {
@@ -337,7 +518,14 @@ struct PullDetailView: View {
         catch { commentError = error.localizedDescription }
     }
 
-    private struct DetailQuery: Equatable { let refresh: Int; let revision: Int; let files: Bool }
+    private struct Refresh: Equatable { let refresh: Int; let revision: Int }
+    private struct DetailQuery: Equatable { let refresh: Refresh; let files: Bool }
+    private struct ReviewTarget: Identifiable {
+        let pull: GitHubPull
+        let decisions: [ReviewDecision]
+        let isAuthor: Bool
+        var id: Int { pull.number }
+    }
 }
 
 private struct PullActivityCard: View {
@@ -359,17 +547,19 @@ private struct PullActivityCard: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: zoom(10)) {
-            AuthorAvatar(name: entry.user?.login ?? "GitHub")
-            VStack(alignment: .leading, spacing: zoom(9)) {
-                HStack {
-                    Text(AuthorAvatar.displayName(for: entry.user?.login ?? "GitHub")).fontWeight(.semibold)
-                    Text(entry.title).foregroundStyle(accent).font(zoom.font(.callout))
-                    Spacer(minLength: zoom(4))
-                    if let date = entry.date {
-                        Text(date.formatted(date: .abbreviated, time: .shortened)).font(zoom.font(.caption2)).foregroundStyle(.secondary)
-                    }
+        let author = entry.user?.login ?? "GitHub"
+        VStack(alignment: .leading, spacing: zoom(9)) {
+            HStack(spacing: zoom(7)) {
+                AuthorAvatar(name: author, size: 19)
+                Text(AuthorAvatar.displayName(for: author)).font(zoom.font(.callout).weight(.semibold))
+                Text(entry.title).foregroundStyle(accent).font(zoom.font(.caption))
+                Spacer(minLength: zoom(4))
+                if let date = entry.date {
+                    Text(date.formatted(date: .abbreviated, time: .shortened))
+                        .font(zoom.font(.caption2)).foregroundStyle(.secondary)
                 }
+            }
+            VStack(alignment: .leading, spacing: zoom(9)) {
                 if let path = entry.path {
                     Label(path + (entry.line.map { ":\($0)" } ?? entry.originalLine.map { ":\($0) · outdated" } ?? ""),
                           systemImage: "chevron.left.forwardslash.chevron.right")
@@ -398,81 +588,150 @@ private struct PullActivityCard: View {
                         .buttonStyle(.link).font(zoom.font(.caption))
                 }
                 if entry.path != nil { Button("Reply") { reply(entry) }.buttonStyle(.link).font(zoom.font(.caption)).disabled(!canReply) }
-            }.padding(zoom(12)).frame(maxWidth: .infinity, alignment: .leading).pullCard()
+            }
         }
+        .padding(zoom(13)).frame(maxWidth: .infinity, alignment: .leading).pullCard()
     }
 }
 
-private struct ReviewSheet: View {
+private struct ReviewPopover: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let api: GitHubAPI
     let repo: GitHubRepository
     let pull: GitHubPull
-    let login: String
+    let decisions: [ReviewDecision]
+    let isAuthor: Bool
     let posted: (PullActivity?) -> Void
+    @Binding var sending: Bool
     @State private var decision = ReviewDecision.comment
     @State private var message = ""
-    @State private var sending = false
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
 
-    private var ownPR: Bool { login.lowercased() == pull.user?.login.lowercased() }
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: zoom(6)) {
-                Text(repo.id + "  /  #\(pull.number)").font(zoom.font(.caption).monospaced()).foregroundStyle(theme.pull.mint)
-                Text("Review changes").font(.system(size: zoom(24), weight: .semibold))
-                Text(pull.title).font(zoom.font(.callout)).foregroundStyle(.secondary).lineLimit(2)
-            }.padding(zoom(20))
-            Divider()
-            VStack(alignment: .leading, spacing: zoom(12)) {
-                if ownPR {
-                    Text("You can comment on your own pull request.").foregroundStyle(.secondary)
-                } else {
-                    ForEach(ReviewDecision.allCases, id: \.self) { option in decisionRow(option) }
+        VStack(alignment: .leading, spacing: zoom(10)) {
+            heading
+            summaryField
+            if isAuthor {
+                guidance("You can comment on your own pull request.")
+            } else if decisions.count == 1 {
+                guidance("You can leave feedback while this pull request is a draft.")
+            } else {
+                VStack(spacing: zoom(2)) {
+                    ForEach(decisions, id: \.self) { option in decisionRow(option) }
                 }
-                Text(decision == .approve ? "Review summary (optional)" : "Review summary").font(zoom.font(.callout).weight(.semibold))
-                TextField(decision == .changes ? "What needs to change?" : "Write your review…", text: $message, axis: .vertical)
-                    .textFieldStyle(.plain).lineLimit(3...7).padding(zoom(10)).pullCard()
-                if let error { Text(error).foregroundStyle(theme.pull.amber).textSelection(.enabled) }
-            }.padding(zoom(20))
-            Divider()
-            HStack {
-                Label(String(pull.head.sha.prefix(8)), systemImage: "point.topleft.down.to.point.bottomright.curvepath")
-                    .font(zoom.font(.caption).monospaced()).foregroundStyle(.secondary)
-                Spacer()
-                if sending { ProgressView("Submitting review…").controlSize(.small) }
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(decision == .approve ? "Approve PR" : decision == .changes ? "Request changes" : "Submit comment") {
-                    Task { await submit() }
-                }.buttonStyle(PullPrimaryButton(tint: decision == .changes ? theme.pull.amber : theme.pull.mint))
-                 .disabled(decision != .approve && message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }.padding(zoom(14)).background(theme.pull.rail)
-        }.frame(width: zoom(470)).background(theme.pull.canvas).preferredColorScheme(.dark)
-            .disabled(sending).interactiveDismissDisabled(sending)
+            }
+            if let error {
+                ScrollView {
+                    Text(error).font(zoom.font(.caption)).foregroundStyle(theme.pull.amber).textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: zoom(70))
+            }
+            footer
+        }
+        .padding(zoom(14))
+        .frame(width: zoom(320))
+        .background(theme.pull.rail.opacity(0.92))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("pull-request-review-popover")
+        .disabled(sending)
+        .interactiveDismissDisabled(sending)
+        .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: decision)
+    }
+
+    private var heading: some View {
+        HStack(spacing: zoom(8)) {
+            Text("Finish your review").font(.system(size: zoom(13), weight: .semibold))
+            Spacer(minLength: 0)
+            Button("Close review", systemImage: "xmark") { dismiss() }
+                .font(zoom.font(.caption2).weight(.semibold))
+                .labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.secondary)
+                .help("Close review")
+        }
+    }
+
+    private var summaryField: some View {
+        let title = decision == .changes ? "What needs to change?" : "Write your review…"
+        let hint = decision == .changes ? title : "Leave a review summary comment…"
+        let shape = RoundedRectangle(cornerRadius: zoom(10))
+        return TextField(title, text: $message, prompt: Text(hint), axis: .vertical)
+            .accessibilityLabel(title)
+            .accessibilityHint(decision == .approve ? "Summary is optional" : "Summary is required")
+            .font(zoom.font(.callout))
+            .textFieldStyle(.plain)
+            .lineLimit(3...5)
+            .padding(zoom(9))
+            .background(theme.pull.inset, in: shape)
+            .overlay { shape.strokeBorder(theme.pull.stroke).allowsHitTesting(false) }
+    }
+
+    private func guidance(_ note: String) -> some View {
+        Text(note).font(zoom.font(.caption)).foregroundStyle(.secondary)
+    }
+
+    private var footer: some View {
+        HStack(spacing: zoom(8)) {
+            if sending {
+                ProgressView().controlSize(.small).accessibilityLabel("Submitting review")
+            } else {
+                Text(String(pull.head.sha.prefix(8)))
+                    .font(zoom.font(.caption2).monospaced()).foregroundStyle(.secondary)
+                    .help("Reviewed commit: \(pull.head.sha)")
+            }
+            Spacer(minLength: 0)
+            Button("Cancel") { dismiss() }
+                .controlSize(.small)
+                .keyboardShortcut(.cancelAction)
+            Button("Submit") { Task { await submit() } }
+                .buttonStyle(PullPrimaryButton())
+                .accessibilityLabel(submitLabel)
+                .disabled(decision != .approve && message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+    }
+
+    private var submitLabel: String {
+        switch decision {
+        case .approve: "Approve PR"
+        case .changes: "Request changes"
+        case .comment: "Submit comment"
+        }
     }
 
     private func decisionRow(_ option: ReviewDecision) -> some View {
         let selected = decision == option
-        let tint = option == .approve ? theme.pull.mint : option == .changes ? theme.pull.amber : theme.pull.blue
-        let symbol = option == .approve ? "checkmark.circle" : option == .changes ? "arrow.uturn.backward.circle" : "bubble.left"
-        let explanation = option == .approve ? "Mark these changes as ready to merge." :
-            option == .changes ? "Ask the author to make revisions." : "Leave feedback without an approval decision."
+        let explanation = decisionExplanation(option)
         return Button { decision = option } label: {
-            HStack(spacing: zoom(12)) {
-                Image(systemName: symbol).font(zoom.font(.title3)).foregroundStyle(tint).frame(width: zoom(22))
-                VStack(alignment: .leading, spacing: zoom(3)) {
+            HStack(alignment: .top, spacing: zoom(8)) {
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                    .font(.system(size: zoom(11), weight: .medium))
+                    .foregroundStyle(selected ? theme.pull.blue : Color.secondary)
+                    .padding(.top, zoom(2))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: zoom(2)) {
                     Text(option.title).font(zoom.font(.callout).weight(.semibold))
                     Text(explanation).font(zoom.font(.caption)).foregroundStyle(.secondary)
                 }
-                Spacer()
-                Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(selected ? tint : .secondary)
-            }.padding(zoom(11)).background(selected ? tint.opacity(0.10) : theme.pull.surface, in: RoundedRectangle(cornerRadius: zoom(7)))
-                .overlay { RoundedRectangle(cornerRadius: zoom(7)).strokeBorder(selected ? tint.opacity(0.65) : theme.pull.stroke) }
-        }.buttonStyle(.plain).accessibilityLabel(option.title).accessibilityHint(explanation)
-            .accessibilityAddTraits(selected ? .isSelected : [])
+                Spacer(minLength: 0)
+            }
+            .padding(zoom(7))
+            .background(Color.primary.opacity(selected ? 0.08 : 0), in: RoundedRectangle(cornerRadius: zoom(9)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(option.title).accessibilityHint(explanation)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func decisionExplanation(_ option: ReviewDecision) -> String {
+        switch option {
+        case .comment: "Leave general feedback without approval."
+        case .approve: "Approve merging these changes."
+        case .changes: "Request revisions before merging."
+        }
     }
 
     private func submit() async {

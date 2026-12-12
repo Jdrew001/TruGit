@@ -38,20 +38,35 @@ struct MergeDraft {
 
     var remaining: Int { ranges.count - choices.count }
 
-    mutating func choose(_ choice: ConflictChoice, for hunk: ConflictHunk) {
-        if choices[hunk.id] != choice {
-            let range = ranges[hunk.id]
-            let replacement = String(decoding: hunk.content(for: choice), as: UTF8.self)
-            string = (string as NSString).replacingCharacters(in: range, with: replacement)
-            let length = replacement.utf16.count
-            ranges[hunk.id].length = length
-            for i in (hunk.id + 1)..<ranges.count {
-                ranges[i].location += length - range.length
-            }
+    mutating func choose(_ choice: ConflictChoice, for hunk: ConflictHunk, replacing: Bool = false) {
+        if choices[hunk.id] != choice || replacing {
+            replaceHunk(hunk.id, with: hunk.content(for: choice))
             choices[hunk.id] = choice
         }
+        reveal(hunk)
+    }
+
+    mutating func chooseLines(_ content: Data, for hunk: ConflictHunk) {
+        replaceHunk(hunk.id, with: content)
+        choices[hunk.id] = .both
+        hasManualEdits = true
+        reveal(hunk)
+    }
+
+    mutating func reveal(_ hunk: ConflictHunk) {
         focusedHunk = hunk.id
         revision = UUID()
+    }
+
+    private mutating func replaceHunk(_ id: Int, with content: Data) {
+        let range = ranges[id]
+        let replacement = String(decoding: content, as: UTF8.self)
+        string = (string as NSString).replacingCharacters(in: range, with: replacement)
+        let length = replacement.utf16.count
+        ranges[id].length = length
+        for index in (id + 1)..<ranges.count {
+            ranges[index].location += length - range.length
+        }
     }
 
     func canEdit(_ range: NSRange) -> Bool {
@@ -90,6 +105,7 @@ struct MergeEditor: NSViewRepresentable {
     let draft: MergeDraft
     let path: String
     let enabled: Bool
+    var focusRequest: UUID? = nil
     let edited: (MergeDraft) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -143,6 +159,13 @@ struct MergeEditor: NSViewRepresentable {
         view.isEditable = enabled
         let background = NSColor(theme.workspace.history)
         if view.backgroundColor != background { view.backgroundColor = background }
+        if let focusRequest, coordinator.focusRequest != focusRequest {
+            coordinator.focusRequest = focusRequest
+            DispatchQueue.main.async { [weak view] in
+                guard let view, view.isEditable else { return }
+                view.window?.makeFirstResponder(view)
+            }
+        }
         guard draft.revision != coordinator.revision else { return }
         coordinator.updating = true
         defer { coordinator.updating = false }
@@ -167,6 +190,7 @@ struct MergeEditor: NSViewRepresentable {
         fileprivate weak var view: NumberedCodeView?
         var updating = false
         var revision: UUID?
+        var focusRequest: UUID?
         private var pendingHighlight: NSRange?
 
         init(_ parent: MergeEditor) {
@@ -196,7 +220,8 @@ struct MergeEditor: NSViewRepresentable {
             // Keep the delegate's copy current even during a batch of native edits.
             var draft = parent.draft
             draft.recordEdit(range: old, replacementLength: range.length, result: storage.string)
-            parent = MergeEditor(draft: draft, path: parent.path, enabled: parent.enabled, edited: parent.edited)
+            parent = MergeEditor(draft: draft, path: parent.path, enabled: parent.enabled,
+                                 focusRequest: parent.focusRequest, edited: parent.edited)
             parent.edited(draft)
             view?.invalidateLines()
             // TextKit updates its temporary-attribute ranges after this callback.

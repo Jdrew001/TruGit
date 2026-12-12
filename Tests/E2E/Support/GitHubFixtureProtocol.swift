@@ -36,11 +36,29 @@ final class GitHubFixtureProtocol: URLProtocol {
             var delayMilliseconds = 0
             let payload: Any
             if route == "/graphql", request.httpMethod == "POST" {
-                if let response = pages?[pageKey], let body = response["body"] {
+                let fields = try JSONSerialization.jsonObject(with: bodyData()) as? [String: Any]
+                let document = fields?["query"] as? String ?? ""
+                if let number = document.firstMatch(of: /pullRequest\(number: ([0-9]+)\)/)?.1,
+                   document.hasPrefix("query TruGitPullActions") {
+                    if let response = pages?["/graphql/actions||\(number)"], let body = response["body"] {
+                        status = response["status"] as? Int ?? 200
+                        delayMilliseconds = response["delayMilliseconds"] as? Int ?? 0
+                        payload = body
+                    } else {
+                        let variables = fields?["variables"] as? [String: String]
+                        let path = "/repos/\(variables?["owner"] ?? "")/\(variables?["repo"] ?? "")/pulls/\(number)||1"
+                        let current = (pages?[path]?["body"] ?? pull) as? [String: Any]
+                        let author = (current?["user"] as? [String: String])?["login"]
+                        let login = ProcessInfo.processInfo.environment["TRUGIT_FIXTURE_LOGIN"]
+                        payload = ["data": ["repository": ["viewerPermission": "WRITE", "pullRequest": [
+                            "viewerCanClose": current?["state"] as? String == "open", "viewerDidAuthor": author == login
+                        ]]]]
+                    }
+                } else if let response = pages?[pageKey], let body = response["body"] {
                     status = response["status"] as? Int ?? 200
                     payload = body
                 } else {
-                    payload = try emptyPersonalReviews()
+                    payload = try emptyPersonalReviews(fields)
                 }
             } else if let method = request.httpMethod, method == "POST" || method == "PATCH" {
                 guard let ledger = ProcessInfo.processInfo.environment["TRUGIT_REQUEST_LOG"],
@@ -92,10 +110,9 @@ final class GitHubFixtureProtocol: URLProtocol {
         }
     }
 
-    private func emptyPersonalReviews() throws -> [String: Any] {
-        guard let fields = try JSONSerialization.jsonObject(with: bodyData()) as? [String: Any],
-              let query = fields["query"] as? String, query.hasPrefix("query TruGitPersonalReviews"),
-              let variables = fields["variables"] as? [String: String],
+    private func emptyPersonalReviews(_ fields: [String: Any]?) throws -> [String: Any] {
+        guard let query = fields?["query"] as? String, query.hasPrefix("query TruGitPersonalReviews"),
+              let variables = fields?["variables"] as? [String: String],
               variables["owner"]?.isEmpty == false, variables["repo"]?.isEmpty == false, variables["login"]?.isEmpty == false
         else { throw URLError(.unsupportedURL) }
 

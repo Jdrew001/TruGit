@@ -20,7 +20,7 @@ struct CloneRepositorySheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: zoom(16)) {
-            Text("Clone Repository").font(zoom.font(.headline))
+            WorkspaceModalHeading(title: "Clone Repository", icon: "arrow.down.to.line")
             Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
                 GridRow {
                     Text("Repository URL")
