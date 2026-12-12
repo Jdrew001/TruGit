@@ -3,6 +3,8 @@ import XCTest
 final class HostedReviewTests: TruGitUITestCase {
     private var receipt: URL { repository.root.appendingPathComponent(".git/request.json") }
     private var fixture: URL { repository.root.appendingPathComponent(".git/pull.json") }
+    private var requestStarted: URL { fixture.appendingPathExtension("request-started") }
+    private let morePages = ["Link": "<https://api.github.com/next>; rel=\"next\""]
 
     override func setUpWithError() throws {
         try super.setUpWithError()
@@ -87,8 +89,9 @@ final class HostedReviewTests: TruGitUITestCase {
         clickVisible(app.buttons["Close Pull Request"])
         try checkRequest("pulls/42", method: "PATCH", fields: ["state": "closed"])
         expectText("No open pull requests")
+        expectText("Pull request #42 is no longer in these results")
         XCTAssertFalse(close.exists)
-        XCTAssertFalse(app.buttons["Submit review…"].isEnabled)
+        XCTAssertFalse(app.buttons["Submit review…"].exists)
 
         clickVisible(app.radioButtons["Closed"])
         let item = app.buttons["pull-request-42"]
@@ -250,6 +253,13 @@ final class HostedReviewTests: TruGitUITestCase {
         try JSONSerialization.data(withJSONObject: data).write(to: fixture, options: .atomic)
     }
 
+    private func waitForInboxRequest() {
+        let started = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            FileManager.default.fileExists(atPath: self.requestStarted.path)
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [started], timeout: 6), .completed)
+    }
+
     func testAssigningGitHubAuthorAvatarIsLocal() {
         openPR()
         let pull = app.buttons["pull-request-42"]
@@ -279,6 +289,10 @@ final class HostedReviewTests: TruGitUITestCase {
             devin["number"] = 88
             devin["title"] = "Update billing summary"
             devin["user"] = ["login": "dev-ai-integration[bot]"]
+            var draft = devin
+            draft["number"] = 89
+            draft["title"] = "Polish billing summary"
+            draft["draft"] = true
             let empty: [String: Any] = ["nodes": []]
             let pulls: [String: Any] = [
                 "pr42": ["submitted": empty, "decision": empty, "viewerLatestReviewRequest": ["id": "RR42"]],
@@ -286,13 +300,18 @@ final class HostedReviewTests: TruGitUITestCase {
                     "submitted": ["nodes": [["state": "COMMENTED"]]],
                     "decision": ["nodes": [["state": "APPROVED"]]],
                     "viewerLatestReviewRequest": NSNull()
+                ],
+                "pr89": [
+                    "submitted": empty,
+                    "decision": ["nodes": [["state": "CHANGES_REQUESTED"]]],
+                    "viewerLatestReviewRequest": NSNull()
                 ]
             ]
             return [
                 "/repos/example/review/pulls|open|1": [
                     "body": [first], "headers": ["Link": "<https://api.github.com/next>; rel=\"next\""]
                 ],
-                "/repos/example/review/pulls|open|2": ["body": [devin]],
+                "/repos/example/review/pulls|open|2": ["body": [devin, draft]],
                 "/graphql||1": ["body": ["data": ["repository": pulls]]]
             ]
         }
@@ -309,10 +328,20 @@ final class HostedReviewTests: TruGitUITestCase {
         XCTAssertEqual(approved.value as? String, "My review: Approved")
         XCTAssertTrue(approved.label.contains("dev-ai-integration[bot]"))
         XCTAssertFalse(requested.exists)
+        expectText("Pull request #42 is no longer in these results")
         let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
         screenshot.name = "TruGit inbox with Devin and review status"
         screenshot.lifetime = .keepAlways
         add(screenshot)
+
+        chooseReviewFilter("Changes requested by me")
+        let draft = app.buttons["pull-request-89"]
+        XCTAssertTrue(draft.waitForExistence(timeout: 10))
+        XCTAssertTrue(draft.label.hasSuffix("Draft"))
+        XCTAssertEqual(draft.value as? String, "My review: Changes requested")
+        clickVisible(app.buttons["Expand pull request list"])
+        expectText("Review state")
+        XCTAssertEqual(draft.value as? String, "My review: Changes requested")
 
         chooseReviewFilter("Requested from me")
         XCTAssertTrue(requested.waitForExistence(timeout: 10))
@@ -355,7 +384,7 @@ final class HostedReviewTests: TruGitUITestCase {
         openPR()
         clickVisible(app.buttons["Expand pull request list"])
         expectText("Author")
-        expectText("Updated")
+        expectText("Last activity")
         let original = app.buttons["pull-request-42"]
         XCTAssertTrue(original.exists)
         XCTAssertTrue(original.label.contains("Review navigation"))
@@ -533,19 +562,186 @@ final class HostedReviewTests: TruGitUITestCase {
         }
         launch()
         openPullRequestsWithList()
+        expectText("Couldn’t load pull requests")
         expectText("GitHub returned 403. Access denied\nCheck the token’s repository access and organization approval.")
+        XCTAssertTrue(app.buttons["Retry"].exists)
         try writePages { _ in [:] }
         clickVisible(app.buttons["Refresh pull requests"])
         expectText("0 of 3 reviewed")
     }
 
     func testClosedInboxThenOpenRestoresSelection() throws {
+        try writePages { data in
+            let first = try XCTUnwrap(data["pull"] as? [String: Any])
+            var other = first
+            other["number"] = 88
+            other["title"] = "Second review"
+            return [
+                "/repos/example/review/pulls|open|1": ["body": [first, other]],
+                "/repos/example/review/pulls/88||1": ["body": other],
+                "/repos/example/review/pulls/88/files||1": ["body": try XCTUnwrap(data["files"])]
+            ]
+        }
         openPR()
+        clickVisible(app.buttons["pull-request-42"])
+        app.typeKey(.downArrow, modifierFlags: [])
+        expectText("Second review")
         clickVisible(app.radioButtons["Closed"])
         expectText("No closed pull requests")
         expectText("Select a pull request")
         clickVisible(app.radioButtons["Open"])
+        expectText("Second review")
         expectText("0 of 3 reviewed")
+    }
+
+    func testRefreshKeepsSecondPageSelectionAndRetriesTheFailedPage() throws {
+        let route = "/repos/example/review/pulls|open|"
+        func updatePageTwo(title: String, options: [String: Any] = [:], firstPageFails: Bool = false) throws {
+            try writePages { data in
+                let first = try XCTUnwrap(data["pull"] as? [String: Any])
+                var selected = first
+                selected["number"] = 88
+                selected["title"] = title
+                let additionalRows = (89...101).map { number -> [String: Any] in
+                    var row = first
+                    row["number"] = number
+                    row["title"] = "Queued review \(number)"
+                    return row
+                }
+                let firstPage: [String: Any] = firstPageFails
+                    ? ["body": ["message": "Retry must use page two"], "status": 503]
+                    : ["body": [first], "headers": morePages]
+                return [
+                    route + "1": firstPage,
+                    route + "2": options.merging(["body": [selected] + additionalRows]) { option, _ in option },
+                    "/repos/example/review/pulls/88||1": ["body": selected],
+                    "/repos/example/review/pulls/88/files||1": ["body": try XCTUnwrap(data["files"])]
+                ]
+            }
+        }
+
+        try updatePageTwo(title: "Second page review")
+        openPR()
+        chooseReviewFilter("No review from me")
+        clickVisible(app.buttons["Load more"])
+        let selected = app.buttons["pull-request-88"]
+        clickVisible(selected)
+        expectText("Second page review")
+        let inbox = app.scrollViews["pull-request-inbox"]
+        inbox.scroll(byDeltaX: 0, deltaY: -100)
+        XCTAssertTrue(inbox.frame.intersects(selected.frame))
+        let beforeRefresh = selected.frame.minY
+
+        try updatePageTwo(title: "Updated second page review",
+                          options: ["markStarted": true, "delayMilliseconds": 4_000])
+        clickVisible(app.buttons["Refresh pull requests"])
+        waitForInboxRequest()
+        XCTAssertTrue(selected.exists)
+        expectText("0 of 3 reviewed")
+        let refreshed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Updated second page review"),
+                                                  object: selected)
+        XCTAssertEqual(XCTWaiter.wait(for: [refreshed], timeout: 8), .completed)
+        expectText("Updated second page review")
+        XCTAssertTrue(inbox.frame.intersects(selected.frame))
+        XCTAssertLessThan(abs(selected.frame.minY - beforeRefresh), selected.frame.height)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "My review").firstMatch.value as? String,
+                       "No review from me")
+
+        try updatePageTwo(title: "Updated second page review", options: ["body": ["message": "Page two unavailable"], "status": 503])
+        clickVisible(app.buttons["Refresh pull requests"])
+        // The boundary is below the loaded rows.
+        inbox.scroll(byDeltaX: 0, deltaY: -2_000)
+        expectText("Couldn’t load more pull requests")
+        XCTAssertTrue(app.buttons["pull-request-101"].exists)
+        expectText("Updated second page review")
+        try updatePageTwo(title: "Recovered second page review", firstPageFails: true)
+        clickVisible(app.buttons["Retry"])
+        let recovered = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Recovered second page review"),
+                                                  object: selected)
+        XCTAssertEqual(XCTWaiter.wait(for: [recovered], timeout: 8), .completed)
+        XCTAssertTrue(inbox.frame.intersects(selected.frame))
+        expectText("0 of 3 reviewed")
+    }
+
+    func testSupersededSearchCannotChangeConfirmedSelection() throws {
+        let delay: TimeInterval = 10
+        try writePages { data in
+            let first = try XCTUnwrap(data["pull"] as? [String: Any])
+            let search = "/search/issues||1|repo:example/review is:pr is:open "
+            return [
+                search + "author:author": ["body": ["items": [first]], "markStarted": true, "delayMilliseconds": Int(delay * 1_000)],
+                search + "author:octavia": ["body": ["items": []]]
+            ]
+        }
+
+        openPR()
+        let search = app.textFields["Search pull requests"]
+        enter("@author", in: search)
+        waitForInboxRequest()
+        expectText("0 of 3 reviewed")
+        enter("@octavia", in: search)
+        let staleResponse = try delayedResponseDeadline(delay)
+        XCTAssertGreaterThan(staleResponse.timeIntervalSinceNow, 0)
+        expectText("No matching pull requests")
+        expectText("Pull request #42 is no longer in these results")
+        XCTAssertFalse(app.staticTexts["0 of 3 reviewed"].exists)
+        assertRowStaysAbsent(42, through: staleResponse)
+        XCTAssertEqual(search.value as? String, "@octavia")
+        clickVisible(app.links["Clear Search and Filters"])
+        XCTAssertTrue(app.buttons["pull-request-42"].waitForExistence(timeout: 8))
+    }
+
+    func testAccountSwitchIgnoresAPendingInboxPage() throws {
+        openPR()
+        let delay: TimeInterval = 20
+        let route = "/repos/example/review/pulls|open|1"
+        try writePages { data in
+            var stale = try XCTUnwrap(data["pull"] as? [String: Any])
+            stale["number"] = 77
+            stale["title"] = "Previous account result"
+            return [route: ["body": [stale], "markStarted": true, "delayMilliseconds": Int(delay * 1_000)]]
+        }
+        clickVisible(app.buttons["Refresh pull requests"])
+        waitForInboxRequest()
+        expectText("0 of 3 reviewed")
+
+        try writePages { data in
+            var replacement = try XCTUnwrap(data["pull"] as? [String: Any])
+            replacement["number"] = 88
+            replacement["title"] = "New account result"
+            return [
+                "/user||1": ["body": ["login": "new-reviewer"]],
+                route: ["body": [replacement]],
+                "/repos/example/review/pulls/88||1": ["body": replacement],
+                "/repos/example/review/pulls/88/files||1": ["body": try XCTUnwrap(data["files"])]
+            ]
+        }
+        clickVisible(app.buttons["pull-request-account"])
+        clickVisible(app.buttons["Replace token…"])
+        enter("test-account-token", in: app.secureTextFields["Personal access token"])
+        clickVisible(app.buttons["Save token"])
+        expectText("Connected as @new-reviewer")
+        let staleResponse = try delayedResponseDeadline(delay)
+        XCTAssertGreaterThan(staleResponse.timeIntervalSinceNow, 0, "Switch accounts while the first request is still pending")
+        let workspace = app.windows["main"]
+        let detail = workspace.staticTexts["New account result"]
+        XCTAssertTrue(detail.waitForExistence(timeout: 10))
+        XCTAssertFalse(workspace.buttons["pull-request-42"].exists)
+        assertRowStaysAbsent(77, through: staleResponse)
+        XCTAssertTrue(detail.exists)
+    }
+
+    private func delayedResponseDeadline(_ delay: TimeInterval) throws -> Date {
+        let started = try XCTUnwrap(requestStarted.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        return started.addingTimeInterval(delay)
+    }
+
+    private func assertRowStaysAbsent(_ number: Int, through deadline: Date) {
+        let unexpected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true"),
+                                                   object: app.buttons["pull-request-\(number)"])
+        unexpected.isInverted = true
+        let timeout = max(1, deadline.timeIntervalSinceNow + 1)
+        XCTAssertEqual(XCTWaiter.wait(for: [unexpected], timeout: timeout), .completed)
     }
 
     func testPersonalReviewIsIsolatedBetweenAccounts() throws {

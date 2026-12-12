@@ -112,10 +112,16 @@ final class GitHubAccount {
     }
 
     private func authenticate(_ token: String, save: Bool) async throws {
+        #if TRUGIT_E2E
+        let api = GitHubFixtureProtocol.api()
+        #else
         let api = GitHubAPI(token: token)
+        #endif
         let user = try await api.user()
         try Task.checkCancellation()
+        #if !TRUGIT_E2E
         if save { try await GitHubKeychain.shared.save(token) }
+        #endif
         setConnected(api, login: user.login)
     }
 

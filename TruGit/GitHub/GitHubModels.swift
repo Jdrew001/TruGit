@@ -64,7 +64,6 @@ enum PullRequestOrder: String, CaseIterable, Equatable {
     case updated, created
 
     var title: String { self == .updated ? "Recently updated" : "Newest opened" }
-    var dateHeading: String { self == .updated ? "Updated" : "Opened" }
 }
 
 struct PullRequestSummary: Decodable, Identifiable, Sendable {
@@ -84,8 +83,6 @@ struct PullRequestSummary: Decodable, Identifiable, Sendable {
     var id: Int { number }
     var status: PullRequestStatus { .init(state: state, draft: draft, mergedAt: mergedAt ?? pullRequest?.mergedAt) }
     var author: String { user?.login ?? "Unknown author" }
-
-    func date(for order: PullRequestOrder) -> Date? { order == .updated ? updatedAt : createdAt }
 }
 
 struct PersonalPullReview: Sendable {
