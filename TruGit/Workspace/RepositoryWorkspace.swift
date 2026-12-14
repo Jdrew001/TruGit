@@ -450,7 +450,7 @@ struct RepositoryWorkspace: View {
             Image(systemName: icon).foregroundStyle(.secondary).accessibilityHidden(true)
             Text(title)
         }
-        .font(.system(size: zoom(12), weight: .medium))
+        .font(.system(size: zoom(13), weight: .medium))
         .padding(.horizontal, zoom(12)).frame(height: zoom(27))
         .contentShape(Rectangle())
     }
@@ -469,7 +469,7 @@ struct RepositoryWorkspace: View {
             showDropdown(.actions)
         } label: {
             HStack(spacing: zoom(6)) {
-                Text("Actions").font(.system(size: zoom(12), weight: .medium))
+                Text("Actions").font(.system(size: zoom(13), weight: .medium))
                 Image(systemName: "chevron.down")
                     .font(.system(size: zoom(10), weight: .medium))
                     .rotationEffect(.degrees(showing ? 180 : 0))
@@ -495,7 +495,7 @@ struct RepositoryWorkspace: View {
             HStack(spacing: zoom(5)) {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: zoom(13), weight: .regular))
-                Text("⌘K").font(.system(size: zoom(10), design: .monospaced))
+                Text("⌘K").font(.system(size: zoom(12), design: .monospaced))
             }
             .foregroundStyle(.secondary)
             .padding(.horizontal, zoom(11)).frame(height: zoom(30))
