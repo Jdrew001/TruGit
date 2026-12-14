@@ -242,9 +242,15 @@ struct RepositoryWorkspace: View {
             if tab.selection != .pullRequests && !resolvingConflicts {
                 barButton(sidebarExpanded ? "Hide Sidebar" : "Show Sidebar", "sidebar.leading", "Toggle Sidebar (⌘\\)") {
                     setSidebarExpanded(!sidebarExpanded)
-                }.keyboardShortcut("\\")
+                }
+                .foregroundStyle(.secondary)
+                .keyboardShortcut("\\")
+                theme.workspace.divider.frame(width: 1, height: zoom(16))
+                    .padding(.leading, zoom(3)).padding(.trailing, zoom(2))
+                    .accessibilityHidden(true)
             }
             repositoryBreadcrumb
+            if snapshot.repository.integration != nil { conflictButton }
             if #available(macOS 15, *) {
                 Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture())
             } else {
@@ -253,7 +259,6 @@ struct RepositoryWorkspace: View {
             if !resolvingConflicts && (!sidebarExpanded || tab.selection == .pullRequests) {
                 workspaceNavigation(compact: true)
             }
-            if snapshot.repository.integration != nil { conflictButton }
             syncControls
             actionsMenu
             barButton("Search", "magnifyingglass", "Search commit messages on all branches") { searching.toggle() }
@@ -270,7 +275,7 @@ struct RepositoryWorkspace: View {
                 .buttonStyle(WorkspaceToolbarButtonStyle())
                 .accessibilityLabel("Settings").help("Settings (⌘,)")
         }
-        .padding(.leading, 81).padding(.trailing, zoom(10)).frame(height: zoom(48))
+        .padding(.leading, 82).padding(.trailing, zoom(10)).frame(height: zoom(48))
         .background {
             chromeBackground
         }
@@ -298,6 +303,7 @@ struct RepositoryWorkspace: View {
                                    expanded: activeDropdown == .repositories) { showDropdown(.repositories) }
             .contextMenu {
                 Menu("Switch Branch") { branchMenuItems }
+                Button("Clone Repository…", action: model.showCloneSheet).disabled(model.isLoading)
                 RepositoryTabMenu(tab: tab, model: model, editGroup: editGroup, editAlias: editAlias, includesClose: true)
             }
             .accessibilityAction(named: "Edit Tab Alias") { editAlias(tab) }
@@ -311,13 +317,7 @@ struct RepositoryWorkspace: View {
             closeDropdown()
             if let groupID { model.openRepository(in: groupID) }
             else { model.openRepository() }
-        }, editGroup: editGroup, editAlias: editAlias, clone: {
-            closeDropdown()
-            model.showCloneSheet()
-        }) {
-            Menu("Switch Branch") { branchMenuItems }
-                .menuStyle(.borderlessButton).fixedSize()
-        }
+        }, editGroup: editGroup, editAlias: editAlias)
     }
 
     private func editGroup(_ editor: GroupEditor) {
@@ -371,15 +371,27 @@ struct RepositoryWorkspace: View {
 
     private var conflictButton: some View {
         let count = snapshot.repository.changes.count { $0.staged == .conflict }
+        let tint = Color(red: 1, green: 0.80, blue: 0.22)
         return Button { openConflicts() } label: {
-            Label(count > 0 ? "Conflicts \(count)" : "Resolve Conflicts", systemImage: "exclamationmark.triangle")
-                .font(.system(size: zoom(12), weight: .semibold))
-                .foregroundStyle(.orange)
-                .padding(.horizontal, zoom(9)).frame(height: zoom(28))
-                .background(.orange.opacity(0.11), in: RoundedRectangle(cornerRadius: zoom(7)))
-                .contentShape(Rectangle())
+            HStack(spacing: zoom(6)) {
+                Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
+                Text(count > 0 ? "Conflicts" : "Resolve Conflicts").lineLimit(1)
+                if count > 0 {
+                    Text(count, format: .number)
+                        .font(.system(size: zoom(10), weight: .medium, design: .monospaced))
+                        .padding(.horizontal, zoom(6)).frame(height: zoom(16))
+                        .background(tint.opacity(0.20), in: Capsule())
+                }
+            }
+            .font(.system(size: zoom(12), weight: .medium))
+            .foregroundStyle(tint)
+            .padding(.horizontal, zoom(10)).frame(height: zoom(27))
+            .background(theme.workspace.history.opacity(0.45), in: Capsule())
+            .overlay { Capsule().strokeBorder(tint.opacity(0.28)).allowsHitTesting(false) }
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain).keyboardShortcut("m", modifiers: [.command, .option])
+        .accessibilityLabel(count > 0 ? "Conflicts \(count)" : "Resolve Conflicts")
         .help("Resolve Merge Conflicts (⌥⌘M)")
     }
 

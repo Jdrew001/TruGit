@@ -154,6 +154,7 @@ private extension TabGroupColor {
 
 struct WorkspaceBreadcrumb: View {
     @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let repository: String
     let branch: String
@@ -166,12 +167,17 @@ struct WorkspaceBreadcrumb: View {
         Button(action: toggle) {
             HStack(spacing: zoom(8)) {
                 if let group {
-                    Text(group).font(.system(size: zoom(11), weight: .medium))
-                        .foregroundStyle(.primary.opacity(0.85))
-                        .lineLimit(1).frame(maxWidth: zoom(130))
-                        .fixedSize(horizontal: true, vertical: false)
-                        .padding(.horizontal, zoom(7)).padding(.vertical, zoom(4))
-                        .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: zoom(6)))
+                    HStack(spacing: zoom(6)) {
+                        Image(systemName: "square.stack.3d.up")
+                            .foregroundStyle(theme.workspace.accent)
+                            .accessibilityHidden(true)
+                        Text(group).foregroundStyle(.primary.opacity(0.80))
+                            .lineLimit(1).frame(maxWidth: zoom(130))
+                    }
+                    .font(.system(size: zoom(11), weight: .medium))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, zoom(6)).frame(height: zoom(21))
+                    .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: zoom(6)))
                 }
                 Text(repository).font(.system(size: zoom(13), weight: .semibold))
                     .lineLimit(1).truncationMode(.middle).frame(maxWidth: zoom(160))
@@ -184,7 +190,7 @@ struct WorkspaceBreadcrumb: View {
                 Image(systemName: "chevron.down").font(.system(size: zoom(9), weight: .medium))
                     .foregroundStyle(.secondary).rotationEffect(.degrees(expanded ? 180 : 0))
             }
-            .padding(.horizontal, zoom(9)).frame(height: zoom(32))
+            .padding(.horizontal, zoom(10)).frame(height: zoom(33))
             .background(.white.opacity(expanded ? 0.11 : hovered ? 0.06 : 0),
                         in: RoundedRectangle(cornerRadius: zoom(8)))
             .contentShape(Rectangle())
@@ -373,7 +379,7 @@ struct RepositoryTabMenu: View {
     }
 }
 
-struct RepositorySwitcher<BranchMenu: View>: View {
+struct RepositorySwitcher: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -382,8 +388,6 @@ struct RepositorySwitcher<BranchMenu: View>: View {
     let add: (UUID?) -> Void
     let editGroup: (GroupEditor) -> Void
     let editAlias: (RepositoryTab) -> Void
-    let clone: () -> Void
-    @ViewBuilder let branchMenu: () -> BranchMenu
     @State private var managingTabs = false
     @AppStorage("pinnedRepositoryGroups") private var savedPins = ""
     @State private var query = ""
@@ -444,15 +448,29 @@ struct RepositorySwitcher<BranchMenu: View>: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(theme.workspace.accent)
                 }
-                Button("Clone…", action: clone).buttonStyle(.plain).disabled(model.isLoading)
                 Spacer(minLength: zoom(4))
-                branchMenu()
-                Button(managingTabs ? "Hide Tabs" : "Manage Tabs") {
+                if term.isEmpty && !model.tabGroups.isEmpty {
+                    Text("Click group to browse · Pin favorites")
+                        .font(.system(size: zoom(10), design: .monospaced))
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                }
+                let managerLabel = managingTabs ? "Hide Tabs" : "Manage Tabs"
+                Button {
                     withAnimation(WorkspaceMotion.panel(reduceMotion: reduceMotion)) { managingTabs.toggle() }
-                }.buttonStyle(.plain)
+                } label: {
+                    Image(systemName: "rectangle.on.rectangle")
+                        .foregroundStyle(managingTabs ? theme.workspace.accent : .secondary)
+                        .frame(width: zoom(24), height: zoom(24))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(managerLabel)
+                .help(managerLabel)
             }
             .font(.system(size: zoom(11), weight: .medium))
             .padding(.horizontal, zoom(12)).frame(height: zoom(33))
+            .background(.white.opacity(0.02))
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("repository-switcher")
@@ -469,10 +487,13 @@ struct RepositorySwitcher<BranchMenu: View>: View {
     private var divider: some View { theme.workspace.divider.frame(height: 1) }
 
     private func searchField(groupCount: Int, firstResult: RepositoryTab?) -> some View {
-        HStack(spacing: zoom(8)) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-            TextField("Filter groups or repositories…", text: $query,
-                      prompt: Text(groupCount > 0 ? "Filter groups or repositories…" : "Filter repositories…"))
+        let repositoryCount = model.tabs.count
+        let prompt = groupCount > 0
+            ? "Filter \(groupCount) \(groupCount == 1 ? "group" : "groups") or \(repositoryCount) \(repositoryCount == 1 ? "repository" : "repositories")…"
+            : "Filter repositories…"
+        return HStack(spacing: zoom(8)) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.tertiary).accessibilityHidden(true)
+            TextField("Filter groups or repositories", text: $query, prompt: Text(prompt).foregroundStyle(.tertiary))
                 .textFieldStyle(.plain).focused($searching)
                 .accessibilityIdentifier("repository-switcher-search")
                 .onSubmit { if let firstResult { select(firstResult) } }
@@ -482,24 +503,28 @@ struct RepositorySwitcher<BranchMenu: View>: View {
             }
         }
         .font(.system(size: zoom(12.5)))
-        .padding(.horizontal, zoom(12)).frame(height: zoom(40))
+        .padding(.horizontal, zoom(15)).frame(height: zoom(39))
+        .background(.white.opacity(0.02))
     }
 
     private func groupsRail(_ groups: [Section], selected: UUID?) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: zoom(11)) {
+            VStack(alignment: .leading, spacing: zoom(13)) {
                 let favorite = groups.filter(isPinned)
                 if !favorite.isEmpty { groupRows("Pinned", groups: favorite, selected: selected) }
-                groupRows("All Groups (\(model.tabGroups.count))",
-                          groups: groups.filter { !isPinned($0) }, selected: selected)
-            }.padding(zoom(8))
+                let otherGroups = groups.filter { !isPinned($0) }
+                if !otherGroups.isEmpty {
+                    groupRows(model.tabGroups.isEmpty ? "Repositories" : "All Groups (\(model.tabGroups.count))",
+                              groups: otherGroups, selected: selected)
+                }
+            }.padding(.horizontal, zoom(8)).padding(.vertical, zoom(12))
         }
-        .background(.black.opacity(0.16))
+        .background(.black.opacity(0.20))
     }
 
     private func groupRows(_ heading: String, groups: [Section], selected: UUID?) -> some View {
         VStack(alignment: .leading, spacing: zoom(2)) {
-            sectionLabel(heading).padding(.horizontal, zoom(8)).padding(.bottom, zoom(3))
+            sectionLabel(heading).padding(.horizontal, zoom(8)).padding(.bottom, zoom(2))
             ForEach(groups) { group in
                 Button {
                     withAnimation(WorkspaceMotion.selection(reduceMotion: reduceMotion)) { inspectedID = group.id }
@@ -525,7 +550,7 @@ struct RepositorySwitcher<BranchMenu: View>: View {
                 Spacer()
                 if let id = group.id {
                     let isPinned = pinned.contains(id.uuidString)
-                    Button(isPinned ? "Pinned" : "Pin", systemImage: isPinned ? "pin.fill" : "pin") { togglePin(id) }
+                    Button(isPinned ? "Pinned" : "Pin", systemImage: "pin") { togglePin(id) }
                         .buttonStyle(.plain)
                         .font(.system(size: zoom(10.5), weight: .medium))
                         .foregroundStyle(isPinned ? theme.workspace.accent : .secondary)
@@ -535,21 +560,31 @@ struct RepositorySwitcher<BranchMenu: View>: View {
                         .accessibilityLabel(isPinned ? "Unpin group" : "Pin group")
                 }
             }
-            .padding(.horizontal, zoom(15)).frame(height: zoom(32))
+            .padding(.horizontal, zoom(16)).frame(height: zoom(38))
             ScrollView {
                 LazyVStack(spacing: zoom(2)) {
                     ForEach(group.tabs) { repositoryRow($0) }
                 }.padding(.horizontal, zoom(8))
             }
-            divider.padding(.horizontal, zoom(12))
-            Button(group.id == nil ? "Add Repository…" : "Add Repo to \(group.name)…", systemImage: "plus") {
+            Button {
                 add(group.id)
+            } label: {
+                Label(group.id == nil ? "Add Repository…" : "Add Repo to \(group.name)…", systemImage: "plus")
+                    .lineLimit(1)
+                    .padding(.horizontal, zoom(12)).frame(height: zoom(32))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .font(.system(size: zoom(11.5), weight: .medium))
             .foregroundStyle(.secondary)
             .disabled(model.isLoading)
-            .padding(.horizontal, zoom(15)).frame(height: zoom(34))
+            .background(alignment: .top) {
+                UnevenRoundedRectangle(topLeadingRadius: zoom(8), topTrailingRadius: zoom(8))
+                    .strokeBorder(theme.workspace.divider)
+                    .mask(alignment: .top) { Rectangle().frame(height: zoom(8)) }
+            }
+            .padding(zoom(8))
         }
     }
 
@@ -582,7 +617,8 @@ struct RepositorySwitcher<BranchMenu: View>: View {
         let active = model.activeID == repository.id
         return Button { select(repository) } label: {
             HStack(spacing: zoom(8)) {
-                Image(systemName: repository.root == repository.id ? "arrow.triangle.branch" : "externaldrive")
+                Image(systemName: "arrow.triangle.branch")
+                    .foregroundStyle(active ? .primary : .tertiary)
                     .accessibilityHidden(true)
                 Text(repository.title).lineLimit(1)
                 Spacer(minLength: zoom(4))
@@ -601,7 +637,7 @@ struct RepositorySwitcher<BranchMenu: View>: View {
 
     private func sectionLabel(_ title: String) -> some View {
         Text(title.uppercased()).font(.system(size: zoom(10.5), weight: .semibold))
-            .tracking(zoom(0.65)).foregroundStyle(.secondary).lineLimit(1)
+            .tracking(zoom(0.65)).foregroundStyle(.tertiary).lineLimit(1)
     }
 
     private func isPinned(_ group: Section) -> Bool {
@@ -631,14 +667,19 @@ private struct SwitcherRowStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .foregroundStyle(active && repository && theme != .trugit ? theme.workspace.commitButtonLabel : .primary)
+            .foregroundStyle(foreground)
             .font(.system(size: zoom(repository ? 12.5 : 12), weight: active ? .medium : .regular))
-            .padding(.horizontal, zoom(8))
-            .frame(height: zoom(repository ? 28 : 27))
-            .background(fill, in: RoundedRectangle(cornerRadius: zoom(7)))
+            .padding(.horizontal, zoom(repository ? 11 : 8))
+            .frame(height: zoom(repository ? 31 : 30))
+            .background(fill, in: RoundedRectangle(cornerRadius: zoom(8)))
             .opacity(configuration.isPressed ? 0.78 : 1)
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
+    }
+
+    private var foreground: Color {
+        if active && repository { return theme == .trugit ? .white : theme.workspace.commitButtonLabel }
+        return .white.opacity(active || hovering ? 1 : repository ? 0.80 : 0.70)
     }
 }
 

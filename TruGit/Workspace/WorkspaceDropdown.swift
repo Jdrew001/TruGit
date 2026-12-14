@@ -40,27 +40,29 @@ struct WorkspaceDropdownHost<Content: View>: View {
         GeometryReader { proxy in
             if let active, let anchor = anchors[active] {
                 let trigger = proxy[anchor]
-                let width = zoom(active.width)
+                let width = min(zoom(active.width), max(0, proxy.size.width - zoom(16)))
                 let leading = active == .actions ? trigger.maxX - width : trigger.minX
                 let x = max(zoom(8), min(leading, proxy.size.width - width - zoom(8)))
+                let cornerRadius = zoom(active == .repositories ? 16 : 14)
+                let shape = RoundedRectangle(cornerRadius: cornerRadius)
                 ZStack(alignment: .topLeading) {
                     Color.clear.contentShape(Rectangle())
                         .onTapGesture(perform: dismiss)
                         .accessibilityHidden(true)
                     content(active)
                         .frame(width: width)
+                        .clipShape(shape)
                         .background {
-                            let shape = RoundedRectangle(cornerRadius: zoom(14))
-                            shape.fill(theme.workspace.panel.opacity(reduceTransparency ? 1 : 0.95))
-                                .background(.regularMaterial, in: shape)
-                                .shadow(color: .black.opacity(0.6), radius: zoom(24), y: zoom(12))
+                            ZStack {
+                                if !reduceTransparency { shape.fill(.regularMaterial) }
+                                shape.fill(theme.workspace.panel.opacity(reduceTransparency ? 1 : 0.95))
+                            }
+                            .shadow(color: .black.opacity(0.6), radius: zoom(24), y: zoom(12))
                         }
                         .overlay {
-                            RoundedRectangle(cornerRadius: zoom(14))
-                                .strokeBorder(.white.opacity(0.14))
-                                .allowsHitTesting(false)
+                            shape.strokeBorder(.white.opacity(0.14)).allowsHitTesting(false)
                         }
-                        .padding(.leading, x).padding(.top, trigger.maxY + zoom(6))
+                        .padding(.leading, x).padding(.top, trigger.maxY + zoom(active == .repositories ? 7.5 : 6))
                         .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
                 }
                 .onExitCommand(perform: dismiss)
