@@ -82,7 +82,8 @@ struct CommitPushDestination: Sendable {
             let push: GitBranchAction
             switch route {
             case .upstream(let upstream) where upstream == ref.pushUpstream:
-                push = .push(ref)
+                let remoteTip = refs.first { $0.id == ref.upstreamID && $0.remoteTarget == upstream }?.commitID
+                push = .push(ref, expectedRemoteTip: remoteTip)
             case .publish(let publishRemote, _, let previous) where ref.pushUpstream == nil && ref.upstreamID == previous:
                 push = .publish(ref, remote: publishRemote)
             default:

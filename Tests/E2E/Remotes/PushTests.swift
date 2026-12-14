@@ -138,8 +138,8 @@ final class PushTests: TruGitUITestCase {
         launch()
         expectFetchStatus("Fetching remotes…")
         XCTAssertEqual(try repository.git("rev-parse", "origin/main"), old)
-        clickVisible(app.buttons["Search"])
-        XCTAssertTrue(app.textFields["Search commit messages on all branches"].exists)
+        clickVisible(app.buttons["Command Palette"])
+        XCTAssertTrue(app.textFields["workspace-command-search"].exists)
         app.typeKey(.escape, modifierFlags: [])
         clickVisible(app.buttons["notes.txt, Untracked"])
         expectText("Work in progress")
@@ -154,32 +154,47 @@ final class PushTests: TruGitUITestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: gitFolder.appendingPathComponent("FETCH_HEAD").path))
     }
 
-    func testPushConfirmationForcePushRequiresReviewedRemoteTip() throws {
+    func testToolbarPushRewindsDifferentlyNamedUpstreamWithoutConfirmation() throws {
+        let remote = try trackedRemote()
+        let original = try repository.git("rev-parse", "HEAD")
+        try repository.git("commit", "--allow-empty", "-m", "Published commit to rewind")
+        try repository.git("push", "--set-upstream", "origin", "main:release")
+        try repository.git("reset", "--hard", original)
+        launch()
+        expectFetchStatus("Remotes fetched")
+
+        clickVisible(app.buttons["Push"].firstMatch)
+        expectSuccess("Pushed origin/release")
+        XCTAssertFalse(app.sheets.firstMatch.exists)
+        XCTAssertEqual(try repository.git("--git-dir", remote.path, "rev-parse", "refs/heads/release"), original)
+        XCTAssertEqual(try repository.git("--git-dir", remote.path, "rev-parse", "refs/heads/main"), original)
+    }
+
+    func testToolbarPushAndRetryKeepTheOriginalLease() throws {
         let remote = try trackedRemote()
         let peer = repository.root.appendingPathComponent(".git/peer").path
         let local = try repository.git("rev-parse", "HEAD")
         try repository.git("clone", remote.path, peer)
-        try repository.git("-C", peer, "commit", "--allow-empty", "-m", "Reviewed remote tip")
-        try repository.git("-C", peer, "push")
-        let reviewed = try repository.git("-C", peer, "rev-parse", "HEAD")
         launch()
         expectFetchStatus("Remotes fetched")
-        expectGit(reviewed, ["rev-parse", "origin/main"])
+        expectGit(local, ["rev-parse", "origin/main"])
 
-        clickVisible(app.buttons["Push"].firstMatch)
-        clickVisible(app.buttons["Force Push with Lease…"].firstMatch)
-        XCTAssertTrue(app.sheets.buttons["Choose target, origin/main"].waitForExistence(timeout: 5))
-        let submit = app.sheets.buttons.matching(identifier: "Force push with lease")
-        XCTAssertTrue(submit.firstMatch.waitForExistence(timeout: 5))
-
-        try repository.git("-C", peer, "commit", "--allow-empty", "-m", "Commit after the review opened")
+        try repository.git("-C", peer, "commit", "--allow-empty", "-m", "Unseen remote commit")
         try repository.git("-C", peer, "push")
         let incoming = try repository.git("-C", peer, "rev-parse", "HEAD")
-        clickVisible(try XCTUnwrap(submit.allElementsBoundByIndex.max { $0.frame.midY < $1.frame.midY }))
-        expectText("Force push with lease stopped · " + repository.root.lastPathComponent + " / main")
+
+        clickVisible(app.buttons["Push"].firstMatch)
+        let retry = app.buttons["Retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.sheets.firstMatch.exists)
         clickVisible(app.buttons["Show details"])
         let staleLease = app.staticTexts.matching(NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", "stale info", "stale info")).firstMatch
         XCTAssertTrue(staleLease.waitForExistence(timeout: 5))
+
+        performRepositoryAction("Fetch All Remotes")
+        expectGit(incoming, ["rev-parse", "origin/main"])
+        clickVisible(retry)
+        XCTAssertTrue(retry.waitForExistence(timeout: 10))
         XCTAssertEqual(try repository.git("--git-dir", remote.path, "rev-parse", "refs/heads/main"), incoming)
         XCTAssertEqual(try repository.git("rev-parse", "HEAD"), local)
     }
@@ -289,7 +304,6 @@ final class PushTests: TruGitUITestCase {
         try FileManager.default.moveItem(at: remote, to: offline)
         launch()
         clickVisible(app.buttons["Push"])
-        app.typeKey(.return, modifierFlags: [])
         let retry = app.buttons["Retry"]
         XCTAssertTrue(retry.waitForExistence(timeout: 10))
         clickVisible(app.buttons["Show details"])

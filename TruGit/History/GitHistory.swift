@@ -41,9 +41,14 @@ struct RepositoryReference: Identifiable, Hashable, Sendable {
     var remoteTarget: RemoteBranchTarget? = nil
     var upstreamBehindCount = 0
 
+    var remoteUpstream: RemoteBranchTarget? {
+        guard kind == .local, upstreamID != nil, let target = upstreamTarget, target.remote != "." else { return nil }
+        return target
+    }
+
     // Compare the branch on the server, even with a custom fetch refspec.
     var pushUpstream: RemoteBranchTarget? {
-        guard kind == .local, upstreamID != nil, let target = upstreamTarget, target.remote != ".", target.ref == id else { return nil }
+        guard let target = remoteUpstream, target.ref == id else { return nil }
         return target
     }
     var isGitHubRemote = false

@@ -36,9 +36,11 @@ final class PublishBranchStrategy: GitBranchActionStrategy {
 
 final class PushBranchStrategy: GitBranchActionStrategy {
     private let branch: RepositoryReference
+    private let expectedRemoteTip: String?
 
-    init(branch: RepositoryReference) {
+    init(branch: RepositoryReference, expectedRemoteTip: String?) {
         self.branch = branch
+        self.expectedRemoteTip = expectedRemoteTip
     }
 
     var successMessage: String { "Pushed " + (pushDestination ?? branch.name) }
@@ -46,11 +48,11 @@ final class PushBranchStrategy: GitBranchActionStrategy {
     var pushDestination: String? { branch.upstreamTarget?.displayName }
 
     func run(in root: URL) async throws {
-        guard branch.pushUpstream != nil, try await GitIntegration.read(in: root) == nil,
-              let upstream = try await reviewedUpstream(of: branch, in: root) else {
-            throw RepositoryReadError.commandFailed("The branch state changed. Review the push again.")
+        guard try await GitIntegration.read(in: root) == nil,
+              let upstream = try await reviewedUpstream(of: branch, in: root), upstream.remote != "." else {
+            throw RepositoryReadError.commandFailed("The branch state changed. Refresh and try again.")
         }
-        _ = try await GitRepository.git(["push", "--", upstream.remote, branch.commitID + ":" + upstream.ref], in: root)
+        try await upstream.forcePush(branch.commitID, expecting: expectedRemoteTip, in: root)
     }
 }
 

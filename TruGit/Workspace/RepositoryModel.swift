@@ -149,20 +149,17 @@ final class RepositoryModel {
     struct RemoteRetry {
         let root: URL
         let branch: RepositoryReference
-        let isPush: Bool
-        var exactPush: GitBranchAction?
+        let exactPush: GitBranchAction?
 
-        init?(_ action: GitBranchAction, in root: URL, pinPush: Bool = false) {
+        init?(_ action: GitBranchAction, in root: URL) {
             self.root = root
             switch action {
             case .revision(let request) where request.operation.pushes || request.operation == .publish:
                 guard let ref = request.source.reference else { return nil }
                 branch = ref
-                isPush = true
                 exactPush = action
-            case .publish(let ref, _, _): branch = ref; isPush = true; exactPush = action
-            case .pull(let ref): branch = ref; isPush = false
-            case .push(let ref): branch = ref; isPush = true; exactPush = pinPush ? action : nil
+            case .publish(let ref, _, _), .push(let ref, _): branch = ref; exactPush = action
+            case .pull(let ref): branch = ref; exactPush = nil
             default: return nil
             }
         }
@@ -560,12 +557,11 @@ final class RepositoryModel {
     func retryFailure(_ id: UUID) {
         guard !isLoading, let failure, failure.id == id, let retry = failure.retry,
               let tab = retryTab(in: retry.root) else { return }
-        // Use the latest tip on the original branch. The normal action rechecks
-        // HEAD and upstream against Git before it contacts the remote.
+        // Pull can use the latest branch tip. Keep the original commit and lease on push retries.
         let latest = tab.snapshot.references.first { $0.id == retry.branch.id && $0.upstreamID == retry.branch.upstreamID }
         let branch = latest ?? retry.branch
         selectTab(tab.id)
-        let action = retry.exactPush ?? (retry.isPush ? .push(branch) : .pull(branch))
+        let action = retry.exactPush ?? .pull(branch)
         performBranchAction(action, in: tab, retrying: id, retryRoot: retry.root)
     }
 
@@ -665,7 +661,7 @@ final class RepositoryModel {
         guard let actionError else { return nil }
 
         let title = pushFailure == nil ? action.failureTitle : "Committed locally · Push failed"
-        let retry = pushFailure?.push.flatMap { RemoteRetry($0, in: root, pinPush: true) }
+        let retry = pushFailure?.push.flatMap { RemoteRetry($0, in: root) }
             ?? (failureID != nil && failure?.id == failureID ? failure?.retry : nil)
             ?? RemoteRetry(action, in: root)
         return Failure(title: title, message: actionError.localizedDescription, retry: retry)

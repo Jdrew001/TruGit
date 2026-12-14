@@ -27,7 +27,6 @@ struct RepositoryWorkspace: View {
     @State private var referenceFocusRequest: UUID?
     @Namespace private var workspaceSelection
     @FocusState private var filteringReferences: Bool
-    @State private var pushBranch: RepositoryReference?
     @State private var publishBranch: RepositoryReference?
     @State private var collapsedSearchGroups: Set<String> = []
     @State private var tagTarget: RevisionPoint?
@@ -191,7 +190,6 @@ struct RepositoryWorkspace: View {
                                   if canMoveBranches { performBranchAction(.deleteLocalTag(tag)) }
                               }])
         }
-        .workspaceConfirmation(item: $pushBranch, decision: pushConfirmation)
         .workspaceSheet(item: $publishBranch) { branch in
             PublishBranchSheet(branch: branch, remotes: snapshot.remotes) { remote, url in
                 performBranchAction(.publish(branch, remote: remote, newURL: url))
@@ -261,17 +259,14 @@ struct RepositoryWorkspace: View {
             }
             syncControls
             actionsMenu
-            barButton("Search", "magnifyingglass", "Search commit messages on all branches") { searching.toggle() }
-                .popover(isPresented: $searching, arrowEdge: .bottom) {
-                    CommitSearch(root: tab.root) { commit in
-                        navigate(to: .history)
-                        tab.commitJump = CommitJump(commitID: commit.id)
-                        searching = false
-                    }.appZoomTypography()
-                }
-            barButton("Command Palette", "command", "Command Palette (⌘K)") { toggleCommandPalette() }
-                .keyboardShortcut("k")
-            SettingsLink { barLabel("Settings", "gearshape") }
+            commandPaletteButton
+            SettingsLink {
+                Image(systemName: "gearshape")
+                    .font(.system(size: zoom(14), weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .frame(width: zoom(27), height: zoom(30))
+                    .contentShape(Rectangle())
+            }
                 .buttonStyle(WorkspaceToolbarButtonStyle())
                 .accessibilityLabel("Settings").help("Settings (⌘,)")
         }
@@ -280,17 +275,6 @@ struct RepositoryWorkspace: View {
             chromeBackground
         }
         .overlay(alignment: .bottom) { theme.workspace.divider.frame(height: 1).allowsHitTesting(false) }
-    }
-
-    private func pushConfirmation(_ branch: RepositoryReference) -> WorkspaceDecision {
-        var actions: [WorkspaceDecision.Action] = [.init(title: "Push") { performBranchAction(.push(branch)) }]
-        if snapshot.forcePushTarget(for: branch) != nil {
-            actions.append(.init(title: "Force Push with Lease…") {
-                showActions(RevisionPoint(branch), preferred: .forcePush)
-            })
-        }
-        return WorkspaceDecision(title: "Push “\(branch.name)”?", message: branch.upstreamTarget.map { "Destination: " + $0.displayName },
-                                 icon: "arrow.up.to.line", actions: actions)
     }
 
     private func branchNameMessage(_ draft: BranchDraft) -> String {
@@ -356,11 +340,9 @@ struct RepositoryWorkspace: View {
     private var commandPalette: some View {
         ZStack(alignment: .top) {
             Color.black.opacity(0.55).onTapGesture { setCommandPalette(false) }.accessibilityHidden(true)
-            WorkspaceCommandPalette(root: tab.root, commands: workspaceCommands, references: snapshot.references,
-                                    openCommit: { commit in
-                                        navigate(to: .history)
-                                        tab.commitJump = CommitJump(commitID: commit.id)
-                                    }, openReference: selectReference, dismiss: { setCommandPalette(false) }) { command in
+            WorkspaceCommandPalette(root: tab.root, commands: workspaceCommands, repositoryCommands: repositoryCommands,
+                                    references: snapshot.references, openCommit: { showCommit($0.id) },
+                                    openReference: selectReference, dismiss: { setCommandPalette(false) }) { command in
                 setCommandPalette(false)
                 command.run()
             }
@@ -441,24 +423,44 @@ struct RepositoryWorkspace: View {
     }
 
     private var syncControls: some View {
-        HStack(spacing: zoom(2)) {
-            barButton("Pull", "arrow.down.to.line", "Fast-forward from the upstream branch",
-                      enabled: canMoveBranches && current?.upstreamID != nil, showsTitle: true) {
-                if let current { performBranchAction(.pull(current)) }
-            }.keyboardShortcut("l", modifiers: [.command, .shift])
-            theme.workspace.divider.frame(width: 1, height: zoom(14))
-            barButton("Push", "arrow.up.to.line", pushHelp(for: toolbarPushBranch),
-                      enabled: canMoveBranches && toolbarPushBranch != nil, showsTitle: true) {
-                if let branch = toolbarPushBranch { requestPush(branch) }
+        HStack(spacing: 0) {
+            Button(action: pullCurrentBranch) {
+                syncLabel("Pull", icon: "arrow.down")
             }
+            .help("Fast-forward from the upstream branch (⇧⌘L)")
+            .keyboardShortcut("l", modifiers: [.command, .shift])
+            .disabled(!canPullCurrentBranch)
+            Button {
+                if let branch = toolbarPushBranch { requestPush(branch) }
+            } label: {
+                syncLabel("Push", icon: "arrow.up")
+            }
+            .help(pushHelp(for: toolbarPushBranch))
+            .keyboardShortcut("p")
+            .disabled(!canMoveBranches || toolbarPushBranch == nil)
         }
-        .padding(.horizontal, zoom(3))
-        .background(.white.opacity(0.045), in: RoundedRectangle(cornerRadius: zoom(8)))
-        .overlay {
-            RoundedRectangle(cornerRadius: zoom(8))
-                .strokeBorder(theme.workspace.divider).allowsHitTesting(false)
-        }
+        .buttonStyle(WorkspaceToolbarButtonStyle())
+        .padding(zoom(2))
+        .background { toolbarOutline() }
         .fixedSize()
+    }
+
+    private func syncLabel(_ title: String, icon: String) -> some View {
+        HStack(spacing: zoom(7)) {
+            Image(systemName: icon).foregroundStyle(.secondary).accessibilityHidden(true)
+            Text(title)
+        }
+        .font(.system(size: zoom(12), weight: .medium))
+        .padding(.horizontal, zoom(12)).frame(height: zoom(27))
+        .contentShape(Rectangle())
+    }
+
+    private func toolbarOutline(selected: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: zoom(8))
+        return shape.fill(selected ? theme.workspace.accent.opacity(0.18) : .white.opacity(0.045))
+            .overlay {
+                shape.strokeBorder(selected ? theme.workspace.accent.opacity(0.45) : .white.opacity(0.09))
+            }
     }
 
     private var actionsMenu: some View {
@@ -467,22 +469,16 @@ struct RepositoryWorkspace: View {
             showDropdown(.actions)
         } label: {
             HStack(spacing: zoom(6)) {
-                Text("Actions").font(zoom.font(.caption).weight(.medium))
+                Text("Actions").font(.system(size: zoom(12), weight: .medium))
                 Image(systemName: "chevron.down")
-                    .font(.system(size: zoom(9), weight: .semibold))
+                    .font(.system(size: zoom(10), weight: .medium))
                     .rotationEffect(.degrees(showing ? 180 : 0))
                     .foregroundStyle(showing ? .primary : .secondary)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, zoom(9))
-            .frame(height: zoom(28))
-            .background(.white.opacity(showing ? 0.11 : 0.045),
-                        in: RoundedRectangle(cornerRadius: zoom(7)))
-            .overlay {
-                RoundedRectangle(cornerRadius: zoom(7))
-                    .strokeBorder(.white.opacity(showing ? 0.17 : 0.09))
-                    .allowsHitTesting(false)
-            }
+            .padding(.horizontal, zoom(13))
+            .frame(height: zoom(31))
+            .background { toolbarOutline(selected: showing) }
             .contentShape(Rectangle())
         }
         .buttonStyle(WorkspaceToolbarButtonStyle())
@@ -492,6 +488,31 @@ struct RepositoryWorkspace: View {
         .accessibilityValue(showing ? "Expanded" : "Collapsed")
         .help("Repository actions")
         .workspaceDropdownAnchor(.actions)
+    }
+
+    private var commandPaletteButton: some View {
+        Button(action: toggleCommandPalette) {
+            HStack(spacing: zoom(5)) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: zoom(13), weight: .regular))
+                Text("⌘K").font(.system(size: zoom(10), design: .monospaced))
+            }
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, zoom(11)).frame(height: zoom(30))
+            .background { toolbarOutline(selected: showingCommands) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(WorkspaceToolbarButtonStyle())
+        .fixedSize()
+        .keyboardShortcut("k")
+        .accessibilityLabel("Command Palette")
+        .help("Search commands, repositories, branches, and commits (⌘K)")
+        .popover(isPresented: $searching, arrowEdge: .bottom) {
+            CommitSearch(root: tab.root) { commit in
+                showCommit(commit.id)
+                searching = false
+            }.appZoomTypography()
+        }
     }
 
     private var actionsDropdown: some View {
@@ -543,7 +564,7 @@ struct RepositoryWorkspace: View {
                 performBranchAction(.fetch)
             },
             WorkspaceCommand("Refresh Repository", icon: "arrow.clockwise", enabled: canChangeBranch, run: model.refresh),
-            WorkspaceCommand("Open in Terminal", icon: "terminal", run: openTerminal),
+            WorkspaceCommand("Open in Terminal", icon: "terminal", keywords: "shell command line", run: openTerminal),
             WorkspaceCommand("Reveal Repository in Finder", icon: "folder") {
                 NSWorkspace.shared.activateFileViewerSelecting([tab.root])
             },
@@ -558,14 +579,52 @@ struct RepositoryWorkspace: View {
     }
 
     private var workspaceCommands: [WorkspaceCommand] {
-        conflictCommands + [
-            WorkspaceCommand("Show Changes", icon: "square.and.pencil", trailingText: "⌘1") { navigate(to: .changes) },
-            WorkspaceCommand("Show History", icon: "clock.arrow.circlepath", trailingText: "⌘2") { navigate(to: .history) },
-            WorkspaceCommand("Show Pull Requests", icon: "arrow.triangle.pull", trailingText: "⌘3") { navigate(to: .pullRequests) },
+        let head = snapshot.repository.headID
+        return conflictCommands + [
+            WorkspaceCommand("Show Changes", icon: "square.and.pencil", trailingText: "⌘1",
+                             keywords: "status WIP uncommitted working tree") { navigate(to: .changes) },
+            WorkspaceCommand("Show History", icon: "clock.arrow.circlepath", trailingText: "⌘2",
+                             keywords: "log graph commits") { navigate(to: .history) },
+            WorkspaceCommand("Show Pull Requests", icon: "arrow.triangle.pull", trailingText: "⌘3",
+                             keywords: "PR reviews") { navigate(to: .pullRequests) },
+            WorkspaceCommand("Switch Repository", icon: "square.stack.3d.up", trailingText: "⌥⌘P",
+                             keywords: "workspace group tab") { showDropdown(.repositories) },
+            WorkspaceCommand("Jump to Latest Commit", icon: "scope", enabled: head != nil,
+                             keywords: "HEAD tip current branch") {
+                if let head { showCommit(head) }
+            },
             WorkspaceCommand("Search Commit Messages", icon: "magnifyingglass") { searching = true },
             WorkspaceCommand("Filter References", icon: "line.3.horizontal.decrease", trailingText: "⌘F", run: focusReferenceFilter),
-            WorkspaceCommand("Add Repository…", icon: "folder.badge.plus", enabled: canChangeBranch, trailingText: "⌘O", run: model.openRepository)
+            WorkspaceCommand("Pull from Upstream", icon: "arrow.down", enabled: canPullCurrentBranch,
+                             trailingText: "⇧⌘L", keywords: "sync fast forward", run: pullCurrentBranch),
+            WorkspaceCommand("Copy Branch Name", icon: "document.on.document", enabled: current != nil,
+                             keywords: "clipboard current branch") {
+                if let current { copyGitText(current.name) }
+            },
+            WorkspaceCommand("Copy HEAD Commit SHA", icon: "number", enabled: head != nil, keywords: "hash id clipboard") {
+                if let head { copyGitText(head) }
+            },
+            WorkspaceCommand("Add Repository…", icon: "folder.badge.plus", enabled: canChangeBranch,
+                             trailingText: "⌘O", keywords: "open local folder", run: model.openRepository),
+            WorkspaceCommand("Clone Repository…", icon: "arrow.down.to.line", enabled: canChangeBranch,
+                             keywords: "remote URL", run: model.showCloneSheet)
         ] + gitCommands
+    }
+
+    private var repositoryCommands: [WorkspaceCommand] {
+        model.tabs.filter { $0.id != tab.id }.map { repository in
+            let group = model.tabGroups.first { $0.members.contains(repository.id.path) }?.name
+            return WorkspaceCommand("Switch to " + repository.title, icon: "folder", id: "repository/" + repository.id.path,
+                                    trailingText: group ?? "Repository",
+                                    keywords: ["repository", repository.root.path, group].compactMap { $0 }.joined(separator: " ")) {
+                model.selectTab(repository.id)
+            }
+        }
+    }
+
+    private func showCommit(_ id: String) {
+        navigate(to: .history)
+        tab.commitJump = CommitJump(commitID: id)
     }
 
     private func mergeFromSelection() {
@@ -604,18 +663,27 @@ struct RepositoryWorkspace: View {
         return current
     }
 
+    private var canPullCurrentBranch: Bool { canMoveBranches && current?.upstreamID != nil }
+
+    private func pullCurrentBranch() {
+        guard canPullCurrentBranch, let current else { return }
+        performBranchAction(.pull(current))
+    }
+
     private func pushHelp(for branch: RepositoryReference?) -> String {
         if snapshot.repository.headID == nil && branch == nil { return "Create the first commit to push this branch" }
         guard let branch else { return "Select a local branch to push" }
-        if let upstream = branch.pushUpstream { return "Push “" + branch.name + "” to " + upstream.displayName }
+        if let upstream = branch.remoteUpstream {
+            return "Force push “" + branch.name + "” to " + upstream.displayName + " with lease (⌘P)"
+        }
         if snapshot.remotes.count == 1 { return "Publish “" + branch.name + "” to " + snapshot.remotes[0] }
         return "Choose a remote to publish “" + branch.name + "”"
     }
 
     private func requestPush(_ branch: RepositoryReference) {
         guard canMoveBranches, branch.kind == .local else { return }
-        if branch.pushUpstream != nil {
-            pushBranch = branch
+        if branch.remoteUpstream != nil {
+            performBranchAction(.push(branch, expectedRemoteTip: snapshot.forcePushTarget(for: branch)?.commitID))
         } else if branch.upstreamID == nil, snapshot.remotes.count == 1, let remote = snapshot.remotes.first {
             performBranchAction(.publish(branch, remote: remote))
         } else {
@@ -1391,7 +1459,7 @@ struct RepositoryWorkspace: View {
                 .disabled(!canMoveBranches || snapshot.checkoutBranch(for: reference).map(snapshot.isCheckedOut) == true)
         }
         if reference.kind == .local {
-            Button(reference.pushUpstream == nil ? "Publish Branch" : "Push Branch", systemImage: "arrow.up.to.line") {
+            Button(reference.remoteUpstream == nil ? "Publish Branch" : "Push Branch", systemImage: "arrow.up.to.line") {
                 requestPush(reference)
             }.disabled(!canMoveBranches)
         }

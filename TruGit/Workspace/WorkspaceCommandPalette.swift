@@ -6,15 +6,18 @@ struct WorkspaceCommand: Identifiable {
     let icon: String
     let enabled: Bool
     let trailingText: String?
+    let keywords: String
     let run: () -> Void
 
     init(_ title: String, icon: String, enabled: Bool = true, id: String? = nil, trailingText: String? = nil,
+         keywords: String = "",
          run: @escaping () -> Void) {
         self.id = id ?? title
         self.title = title
         self.icon = icon
         self.enabled = enabled
         self.trailingText = trailingText
+        self.keywords = keywords
         self.run = run
     }
 }
@@ -26,6 +29,7 @@ struct WorkspaceCommandPalette: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let root: URL
     let commands: [WorkspaceCommand]
+    let repositoryCommands: [WorkspaceCommand]
     let references: [RepositoryReference]
     let openCommit: (GitCommit) -> Void
     let openReference: (RepositoryReference) -> Void
@@ -42,11 +46,16 @@ struct WorkspaceCommandPalette: View {
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var matches: [WorkspaceCommand] {
+        guard !term.isEmpty else { return commands }
         let words = term.split(whereSeparator: \.isWhitespace)
-        let matchingCommands = commands.filter { command in
-            words.allSatisfy { command.title.localizedStandardContains($0) }
+        func matchesWords(in text: String) -> Bool {
+            words.allSatisfy { text.localizedStandardContains($0) }
         }
-        guard !term.isEmpty else { return matchingCommands }
+        let matchingTitles = commands.filter { matchesWords(in: $0.title) }
+        let matchingKeywords = commands.filter {
+            !matchesWords(in: $0.title) && matchesWords(in: $0.title + " " + $0.keywords)
+        }
+        let repositories = repositoryCommands.lazy.filter { matchesWords(in: $0.title + " " + $0.keywords) }.prefix(10)
         let refs = references.lazy.filter { $0.name.localizedStandardContains(term) }.prefix(10)
         let refResults = refs.map { ref in
             WorkspaceCommand(ref.name, icon: ref.kind.icon, id: "ref/" + ref.id,
@@ -56,7 +65,7 @@ struct WorkspaceCommandPalette: View {
             WorkspaceCommand(commit.subject, icon: "circle.circle", id: "commit/" + commit.id,
                              trailingText: commit.shortID) { openCommit(commit) }
         }
-        return matchingCommands + refResults + commitResults
+        return matchingTitles + matchingKeywords + repositories + refResults + commitResults
     }
 
     var body: some View {
@@ -67,7 +76,7 @@ struct WorkspaceCommandPalette: View {
             HStack(spacing: zoom(12)) {
                 Image(systemName: "magnifyingglass").font(.system(size: zoom(15), weight: .medium))
                     .foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("Search commits, branches, or run a Git command…", text: $query)
+                TextField("Search commands, repositories, branches, or commits…", text: $query)
                     .font(.system(size: zoom(14)))
                     .textFieldStyle(.plain).focused($searchFocused)
                     .accessibilityIdentifier("workspace-command-search")

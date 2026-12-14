@@ -277,8 +277,7 @@ private final class PushRevisionStrategy: RevisionOperationStrategy {
 private final class ForcePushRevisionStrategy: RevisionOperationStrategy {
     func run(_ action: RevisionAction, in root: URL) async throws {
         let remote = try await reviewedPushTarget(for: action, in: root)
-        let lease = "--force-with-lease=" + remote.ref + ":" + action.target.oid
-        _ = try await GitRepository.git(["push", lease, "--", remote.remote, action.source.oid + ":" + remote.ref], in: root)
+        try await remote.forcePush(action.source.oid, expecting: action.target.oid, in: root)
     }
 }
 

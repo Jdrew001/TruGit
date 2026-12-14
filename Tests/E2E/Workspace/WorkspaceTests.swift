@@ -22,13 +22,57 @@ final class WorkspaceTests: TruGitUITestCase {
     func testSearchDistinguishesMatchingAndMissingCommit() throws { try verifySearch(at: 75) }
     func testMatchingCommitSearchAtDefaultZoom() throws { try verifySearch(at: 100) }
 
+    func testCommandPaletteFindsStatusAndJumpsToHEAD() throws {
+        try repository.git("commit", "--allow-empty", "-m", "Latest project commit")
+        let head = try repository.git("rev-parse", "HEAD")
+        launch()
+
+        app.typeKey("k", modifierFlags: .command)
+        let search = app.textFields["workspace-command-search"]
+        enter("status", in: search)
+        search.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Changes"].isSelected)
+
+        app.typeKey("k", modifierFlags: .command)
+        enter("latest HEAD", in: search)
+        search.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+        expectText("commit:  " + String(head.prefix(7)))
+    }
+
+    func testCommandPaletteSwitchesDirectlyToAnOpenRepository() throws {
+        let other = try RepositoryFixture()
+        defer { try? FileManager.default.removeItem(at: other.root) }
+        let root = repository.root.path
+        let destination = other.root.path
+        let session = "{ paths = (\"\(root)\", \"\(destination)\"); selectedPath = \"\(root)\"; "
+            + "aliases = { \"\(destination)\" = \"Tools Sandbox\"; }; }"
+        let argument = try XCTUnwrap(app.launchArguments.firstIndex(of: "-repositorySession.v1"))
+        app.launchArguments[argument + 1] = session
+        launch()
+
+        clickVisible(app.buttons["Command Palette"])
+        let search = app.textFields["workspace-command-search"]
+        enter("repo Tools Sandbox", in: search)
+        search.typeKey(.return, modifierFlags: [])
+        let breadcrumb = app.buttons["workspace-breadcrumb"]
+        let selected = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "label CONTAINS %@", "Tools Sandbox"), object: breadcrumb)
+        XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 10), .completed)
+        XCTAssertTrue(search.waitForNonExistence(timeout: 5))
+    }
+
     private func verifySearch(at zoom: Int) throws {
         try repository.git("commit", "--allow-empty", "-m", "Locate the blue heron")
         let targetID = try repository.git("rev-parse", "HEAD")
         try repository.git("commit", "--allow-empty", "-m", "Later work")
         XCTAssertEqual(try repository.git("log", "--all", "--grep=blue heron", "--format=%s"), "Locate the blue heron")
         launch(at: zoom)
-        clickVisible(app.buttons["Search"])
+        clickVisible(app.buttons["Command Palette"])
+        let commandSearch = app.textFields["workspace-command-search"]
+        enter("Search Commit Messages", in: commandSearch)
+        clickVisible(app.buttons["Search Commit Messages"])
         let field = app.textFields["Search commit messages on all branches"]
         enter("doesnotexist", in: field)
         expectText("No matching commits")

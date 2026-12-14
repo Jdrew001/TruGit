@@ -59,7 +59,8 @@ enum GitBranchAction: Sendable {
     case deleteRemoteTag(RemoteTagDeletion)
     case revision(RevisionAction)
     case skipIntegration(GitIntegration)
-    case pull(RepositoryReference), push(RepositoryReference), stash
+    case pull(RepositoryReference), stash
+    case push(RepositoryReference, expectedRemoteTip: String?)
     case publish(RepositoryReference, remote: String, newURL: String? = nil)
     case stashEntry(StashEntryAction, GitStash)
     case replaySwitch(from: String, expectedHead: String, to: String)
@@ -91,7 +92,7 @@ enum GitBranchAction: Sendable {
         case .revision(let action): RevisionStrategy(action: action)
         case .skipIntegration(let integration): SkipIntegrationStrategy(integration: integration)
         case .pull(let branch): PullBranchStrategy(branch: branch)
-        case .push(let branch): PushBranchStrategy(branch: branch)
+        case .push(let branch, let expectedRemoteTip): PushBranchStrategy(branch: branch, expectedRemoteTip: expectedRemoteTip)
         case .stash: StashChangesStrategy()
         case .publish(let branch, let remote, let url): PublishBranchStrategy(branch: branch, remote: remote, newURL: url)
         case .stashEntry(let action, let stash): StashEntryStrategy(action: action, stash: stash)
@@ -113,6 +114,11 @@ struct RemoteBranchTarget: Hashable, Sendable {
     let ref: String
     var name: String { String(ref.dropFirst("refs/heads/".count)) }
     var displayName: String { remote == "." ? name : remote + "/" + name }
+
+    func forcePush(_ commitID: String, expecting remoteTip: String?, in root: URL) async throws {
+        let lease = "--force-with-lease=" + ref + ":" + (remoteTip ?? "")
+        _ = try await GitRepository.git(["push", lease, "--", remote, commitID + ":" + ref], in: root)
+    }
 
     static func resolve(_ branch: RepositoryReference, in root: URL) async throws -> Self {
         let mappings = try await fetchMappings(in: root)
