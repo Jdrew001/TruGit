@@ -2,6 +2,14 @@
 
 Run the [native E2E suite](../Tests/E2E/README.md) against the isolated test host. Each [issue](Issues) has its own reproduction, outcome and regression command. Keep a report after a fix so its trigger remains discoverable.
 
+## When TruGit stops responding
+
+If possible, give TruGit about six seconds to collect three samples before force quitting. A background monitor writes the first sample after a main-thread check goes unanswered for three seconds. While the window is frozen, use **Go → Go to Folder** in Finder and open `~/Library/Application Support/TruGit/CrashReports/`. Look for the newest `Hang-*.txt`.
+
+After recovery or relaunch, open **Help → Crash & Hang Reports → Copy Report**. Review the text before sharing it and describe the action immediately before the freeze. TruGit also imports crash summaries from macOS on launch. Reports stay on this Mac for up to 30 days, with a limit of 20.
+
+Check the last activity, main-thread CPU usage and repeated stack frames together. A busy thread suggests work running on the UI thread. A waiting thread may be blocked on another operation. Use the [release symbols](../Release/README.md) to look up source lines. A fully suspended process or a force quit before the first sample can leave no hang report.
+
 ## Issue history
 
 | ID | Trigger | Status |

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct RepositoryWorkspace: View {
+    @Environment(PullMonitor.self) private var pullMonitor
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -21,6 +22,7 @@ struct RepositoryWorkspace: View {
     @State private var searching = false
     @State private var showingCommands = false
     @State private var linkedPull: PullRequestLink?
+    @State private var selectedPullRepo: GitHubRepository?
     @State private var activeDropdown: WorkspaceDropdown?
     @State private var groupEditor: GroupEditor?
     @State private var editingAlias: RepositoryTab?
@@ -141,6 +143,15 @@ struct RepositoryWorkspace: View {
             }
         }
         .onChange(of: tab.referenceFilter) { collapsedSearchGroups.removeAll() }
+        .onChange(of: tab.pendingPull?.id, initial: true) {
+            guard let link = tab.pendingPull else { return }
+            tab.pendingPull = nil
+            closeDropdown()
+            showingCommands = false
+            linkedPull = link
+            selectedPullRepo = link.repository
+            navigate(to: .pullRequests)
+        }
         .onChange(of: snapshot.repository.integration) {
             if snapshot.repository.integration == nil {
                 resolvingConflicts = false
@@ -341,6 +352,7 @@ struct RepositoryWorkspace: View {
     private var pullRequests: some View {
         PullRequestsView(root: tab.root, remotes: snapshot.remotes, branch: snapshot.repository.branch,
                          didMerge: { model.success = .init(message: $0) }, linkedPull: $linkedPull,
+                         selectedRepo: $selectedPullRepo,
                          back: { navigate(to: .history) })
     }
 
@@ -1084,17 +1096,42 @@ struct RepositoryWorkspace: View {
         .accessibilityLabel("Workspace")
     }
 
+    private var openPullCount: Int? {
+        guard pullMonitor.showBadge else { return nil }
+        let repos = pullMonitor.repositories(for: tab.root)
+        let selected = selectedPullRepo.flatMap { repos.contains($0) ? $0 : nil }
+        guard let repo = linkedPull?.repository ?? selected ?? repos.first,
+              let count = pullMonitor.openCount(for: repo), count > 0 else { return nil }
+        return count
+    }
+
     private func workspaceSegment(_ title: String, icon: String, selection: RepositorySelection, compact: Bool) -> some View {
         let selected = workspaceMode == selection
+        let count = selection == .pullRequests ? openPullCount : nil
+        let countLabel = count.map { $0 == 1 ? "1 open pull request" : "\($0) open pull requests" } ?? ""
         return Button { navigate(to: selection) } label: {
-            Group {
+            HStack(spacing: zoom(3)) {
                 if compact {
                     Image(systemName: icon).frame(width: zoom(25))
+                } else if count != nil {
+                    ViewThatFits(in: .horizontal) {
+                        Text(title).fixedSize()
+                        Text("PRs").fixedSize()
+                    }
                 } else {
                     Text(title).lineLimit(1).minimumScaleFactor(0.76)
-                        .frame(maxWidth: .infinity)
+                }
+                if let count {
+                    Text(count > 999 ? "999+" : String(count))
+                        .font(.system(size: zoom(10), weight: .semibold).monospacedDigit())
+                        .padding(.horizontal, zoom(4))
+                        .frame(minWidth: zoom(16), minHeight: zoom(16))
+                        .background(theme.workspace.accent.opacity(0.22), in: Capsule())
+                        .fixedSize()
                 }
             }
+            .padding(.trailing, count == nil ? 0 : zoom(3))
+            .frame(maxWidth: compact ? nil : .infinity)
             .font(.system(size: zoom(11.5), weight: selected ? .medium : .regular))
             .foregroundStyle(selected ? .primary : .secondary)
             .frame(height: zoom(24))
@@ -1109,8 +1146,9 @@ struct RepositoryWorkspace: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
+        .accessibilityValue(countLabel)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .help(title)
+        .help(count == nil ? title : countLabel)
     }
 
     private func sidebarRowLabel<Accessory: View>(_ title: String, icon: String,

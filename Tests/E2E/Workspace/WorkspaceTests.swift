@@ -1,6 +1,67 @@
 import XCTest
 
 final class WorkspaceTests: TruGitUITestCase {
+    func testHangIsSavedDuringStallAndCanBeCopiedAfterRecovery() throws {
+        let root = repository.root.appendingPathComponent(".git/diagnostics")
+        app.launchEnvironment["TRUGIT_CRASH_TEST_ROOT"] = root.path
+        app.launchEnvironment["TRUGIT_TEST_HANG"] = "1"
+        launch()
+        XCTAssertTrue(app.staticTexts["TruGit stopped responding"].waitForExistence(timeout: 18))
+        let directory = root.appendingPathComponent("CrashReports")
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+        let hangs = files.filter { $0.lastPathComponent.hasPrefix("Hang-") }
+        XCTAssertEqual(hangs.count, 1)
+        let report = try String(contentsOf: XCTUnwrap(hangs.first), encoding: .utf8)
+        XCTAssertTrue(report.contains("Main thread recovered after"))
+        XCTAssertTrue(report.contains("mostly waiting"))
+        XCTAssertTrue(report.contains("TruGit.debug.dylib + 0x") || report.contains("TruGit + 0x"))
+        XCTAssertFalse(report.contains(repository.root.path))
+        clickVisible(app.buttons["View Report"])
+        XCTAssertTrue(app.buttons["Reveal in Finder"].waitForExistence(timeout: 5))
+        let screenshot = XCTAttachment(screenshot: app.sheets.firstMatch.screenshot())
+        screenshot.name = "Recovered hang report"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        clickVisible(app.buttons["Copy Report"])
+        XCTAssertTrue(app.buttons["Copied"].waitForExistence(timeout: 2))
+        clickVisible(app.buttons["Done"])
+    }
+
+    func testCrashNoticeAndDeletionPersistAcrossLaunches() throws {
+        let root = repository.root.appendingPathComponent(".git/diagnostics")
+        let source = root.appendingPathComponent("DiagnosticReports")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let id = UUID().uuidString
+        let header = ["bundleID": "com.drewatkison.TruGit.E2E", "bug_type": "309", "incident_id": id,
+                      "timestamp": Date.now.ISO8601Format(), "app_version": "3.0.1", "build_version": "82"]
+        let details: [String: Any] = ["exception": ["type": "EXC_BAD_ACCESS", "signal": "SIGSEGV"],
+                                      "procPath": "/Users/private/project", "asi": ["secret": ["confidential"]]]
+        let ips = try JSONSerialization.data(withJSONObject: header) + Data([10]) + JSONSerialization.data(withJSONObject: details)
+        let original = source.appendingPathComponent("TruGit-\(id).ips")
+        try ips.write(to: original)
+        app.launchEnvironment["TRUGIT_CRASH_TEST_ROOT"] = root.path
+        launch()
+        expectText("TruGit quit unexpectedly")
+        let saved = root.appendingPathComponent("CrashReports/TruGit-\(id).txt")
+        let report = try String(contentsOf: saved, encoding: .utf8)
+        XCTAssertTrue(report.contains("EXC_BAD_ACCESS"))
+        XCTAssertFalse(report.contains("confidential") || report.contains("/Users/"))
+        clickVisible(app.buttons["Dismiss"])
+        app.menuBars.menuBarItems["Help"].click()
+        app.menuItems["Crash & Hang Reports…"].click()
+        clickVisible(app.buttons["Delete"])
+        clickVisible(app.buttons["Delete Report"])
+        expectText("No Crash or Hang Reports")
+        clickVisible(app.buttons["Done"])
+        app.terminate()
+        launch()
+        app.menuBars.menuBarItems["Help"].click()
+        app.menuItems["Crash & Hang Reports…"].click()
+        expectText("No Crash or Hang Reports")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: saved.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: original.path))
+    }
+
     func testZoomButtonsLimitsAndReset() {
         app.launch() // Exercise the actual zoom preference without a command-line override.
         let reset = app.buttons["Reset app zoom"]

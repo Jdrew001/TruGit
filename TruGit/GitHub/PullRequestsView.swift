@@ -9,13 +9,13 @@ struct PullRequestsView: View {
     let branch: String
     let didMerge: (String) -> Void
     @Binding var linkedPull: PullRequestLink?
+    @Binding var selectedRepo: GitHubRepository?
     let back: () -> Void
     @AppStorage("pullRequestSidebarExpanded") private var showsInbox = true
     @Environment(\.openSettings) private var openSettings
     @AppStorage(PreferenceKey.settingsSection) private var settingsSection = SettingsSection.workspace
     @Environment(GitHubAccount.self) private var account
     @State private var repos: [GitHubRepository] = []
-    @State private var selectedRepo: GitHubRepository?
     @State private var discovering = true
     @State private var discoveryError: String?
     @State private var discoveryAttempt = 0
@@ -192,6 +192,7 @@ private struct OpenPullRequestLinkSheet: View {
 }
 
 private struct PullBrowser: View {
+    @Environment(PullMonitor.self) private var pullMonitor
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -303,6 +304,7 @@ private struct PullBrowser: View {
     }
 
     private func refreshInbox() {
+        pullMonitor.refresh()
         refreshAnchor = refreshAnchor ?? scrollAnchor
         requestPage()
     }
@@ -367,6 +369,7 @@ private struct PullBrowser: View {
         }
         .workspaceSheet(isPresented: $creating) {
             NewPullRequestView(api: api, repo: repo, repos: remotes, localBranch: branch) { created in
+                pullMonitor.refresh()
                 filter = "open"
                 reviewFilter = .any
                 search = ""

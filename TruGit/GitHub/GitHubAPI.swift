@@ -3,9 +3,11 @@ import Foundation
 struct GitHubFailure: LocalizedError {
     let message: String
     let statusCode: Int?
-    init(_ message: String, statusCode: Int? = nil) {
+    let retryAt: Date?
+    init(_ message: String, statusCode: Int? = nil, retryAt: Date? = nil) {
         self.message = message
         self.statusCode = statusCode
+        self.retryAt = retryAt
     }
     var errorDescription: String? { message }
 }
@@ -52,9 +54,22 @@ struct GitHubAPI: Sendable {
             }
             if http.statusCode == 401 { message += "\nReconnect your account in GitHub settings." }
             if [403, 404].contains(http.statusCode) { message += "\nCheck the token’s repository access and organization approval." }
-            throw GitHubFailure("GitHub returned \(http.statusCode). " + message.replacingOccurrences(of: token, with: "••••"), statusCode: http.statusCode)
+            let limited = http.statusCode == 429 || message.localizedCaseInsensitiveContains("rate limit")
+            throw GitHubFailure("GitHub returned \(http.statusCode). " + message.replacingOccurrences(of: token, with: "••••"),
+                                statusCode: http.statusCode, retryAt: retryDate(http, limited: limited))
         }
         return (data, http)
+    }
+
+    private func retryDate(_ response: HTTPURLResponse, limited: Bool) -> Date? {
+        if let seconds = response.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init) {
+            return Date.now.addingTimeInterval(max(1, seconds))
+        }
+        if response.value(forHTTPHeaderField: "X-RateLimit-Remaining") == "0",
+           let reset = response.value(forHTTPHeaderField: "X-RateLimit-Reset").flatMap(TimeInterval.init) {
+            return Date(timeIntervalSince1970: reset + 1)
+        }
+        return limited ? Date.now.addingTimeInterval(120) : nil
     }
 
     private func decode<T: Decodable>(_ data: Data) throws -> T {
@@ -176,6 +191,100 @@ struct GitHubAPI: Sendable {
     private struct GraphQLQuery: Encodable {
         let query: String
         let variables: [String: String]
+    }
+
+    enum PullInterest: String, CaseIterable, Sendable {
+        case assignments, reviews
+
+        var qualifier: String { self == .assignments ? "assignee:@me" : "user-review-requested:@me" }
+    }
+
+    struct MonitoredPull: Decodable, Sendable {
+        struct ReviewRequest: Decodable, Sendable { let id: String }
+        let number: Int
+        let title: String
+        let viewerLatestReviewRequest: ReviewRequest?
+    }
+
+    struct PullSnapshot: Sendable {
+        var openCount = 0
+        var matches: [PullInterest: [MonitoredPull]] = [:]
+    }
+
+    private struct MonitorResponse: Decodable {
+        struct Failure: Decodable { let type: String? }
+        struct Results: Decodable {
+            struct Repository: Decodable {
+                struct Pulls: Decodable { let totalCount: Int }
+                let pullRequests: Pulls
+            }
+            struct Search: Decodable {
+                struct Page: Decodable { let hasNextPage: Bool; let endCursor: String? }
+                let issueCount: Int
+                let nodes: [MonitoredPull]
+                let pageInfo: Page?
+            }
+            let repository: Repository?
+            let assignments: Search?
+            let reviews: Search?
+        }
+        let data: Results?
+        let errors: [Failure]?
+    }
+
+    // The badge reflects the whole repository. Only request search results for enabled alerts.
+    func pullSnapshot(_ repo: GitHubRepository, interests: Set<PullInterest>) async throws -> PullSnapshot {
+        var result = PullSnapshot()
+        var pending = interests
+        var cursors: [PullInterest: String] = [:]
+        repeat {
+            try Task.checkCancellation()
+            var variables = ["owner": repo.owner, "repo": repo.name]
+            var arguments = ["$owner: String!", "$repo: String!"]
+            var fields = ["repository(owner: $owner, name: $repo) { pullRequests(states: [OPEN], first: 1) { totalCount } }"]
+            for interest in PullInterest.allCases where pending.contains(interest) {
+                let name = interest.rawValue
+                variables[name] = "repo:\(repo.id) is:pr is:open \(interest.qualifier)"
+                variables[name + "After"] = cursors[interest]
+                arguments += ["$\(name): String!", "$\(name)After: String"]
+                let review = interest == .reviews ? "viewerLatestReviewRequest { id }" : ""
+                fields.append("""
+                    \(name): search(type: ISSUE, query: $\(name), first: 100, after: $\(name)After) {
+                        issueCount pageInfo { hasNextPage endCursor }
+                        nodes { ... on PullRequest { number title \(review) } }
+                    }
+                    """)
+            }
+            let query = "query TruGitPullMonitor(\(arguments.joined(separator: ", "))) { \(fields.joined(separator: "\n")) }"
+            let body = try JSONEncoder().encode(GraphQLQuery(query: query, variables: variables))
+            let (data, http) = try await request(["graphql"], method: .post, body: body)
+            let response: MonitorResponse = try decode(data)
+            let limited = response.errors?.contains { $0.type == "RATE_LIMITED" } == true
+            guard !limited, let values = response.data, let repository = values.repository else {
+                throw GitHubFailure("GitHub couldn’t update pull requests.", retryAt: retryDate(http, limited: limited))
+            }
+            result.openCount = repository.pullRequests.totalCount
+            if response.errors?.isEmpty == false { return PullSnapshot(openCount: result.openCount) }
+            // Never treat a partial search as removals and then notify again on the next poll.
+            for interest in pending {
+                guard let search = interest == .assignments ? values.assignments : values.reviews,
+                      search.issueCount <= 1000 else {
+                    result.matches[interest] = nil
+                    pending.remove(interest)
+                    continue
+                }
+                result.matches[interest, default: []] += search.nodes
+                if search.pageInfo?.hasNextPage == true, let cursor = search.pageInfo?.endCursor,
+                   !search.nodes.isEmpty, cursor != cursors[interest], result.matches[interest, default: []].count < 1000 {
+                    cursors[interest] = cursor
+                } else {
+                    let unique = Set(result.matches[interest, default: []].map(\.number))
+                    if unique.count != search.issueCount { result.matches[interest] = nil }
+                    pending.remove(interest)
+                }
+            }
+        } while !pending.isEmpty
+        return result
     }
 
     private struct ReviewResponse: Decodable {

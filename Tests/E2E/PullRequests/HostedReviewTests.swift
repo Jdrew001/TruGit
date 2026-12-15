@@ -22,6 +22,66 @@ final class HostedReviewTests: TruGitUITestCase {
         expectText("0 of 3 reviewed")
     }
 
+    func testNewPullAlertSwitchesTabsAndBadgeUsesRepositoryTotal() throws {
+        let other = try RepositoryFixture()
+        defer { try? FileManager.default.removeItem(at: other.root) }
+        let root = repository.root.path
+        let session = try XCTUnwrap(app.launchArguments.firstIndex(of: "-repositorySession.v1"))
+        app.launchArguments[session + 1] = "{ paths = (\"\(other.root.path)\", \"\(root)\"); selectedPath = \"\(other.root.path)\"; }"
+        app.launchArguments += ["-notifyPullAssignments", "YES", "-notifyPullReviews", "YES", "-showPullRequestBadge", "YES"]
+        let log = repository.root.appendingPathComponent(".git/alerts.jsonl")
+        app.launchEnvironment["TRUGIT_PULL_ALERT_LOG"] = log.path
+        app.launchEnvironment["TRUGIT_PULL_AUTO_OPEN"] = "1"
+        app.launchEnvironment["TRUGIT_PULL_POLL_SECONDS"] = "1"
+        let key = "/graphql/monitor|example/review|1"
+        func update(_ number: Int, total: Int) throws {
+            try writePages { _ in
+                let node: [String: Any] = ["number": number, "title": "Review navigation",
+                                           "viewerLatestReviewRequest": ["id": "request-\(number)"]]
+                let result: [String: Any] = ["issueCount": 1, "nodes": [node]]
+                return [key: ["markStarted": true, "body": ["data": ["repository": ["pullRequests": ["totalCount": total]],
+                                               "assignments": result, "reviews": result]]]]
+            }
+        }
+        try update(41, total: 7)
+        launch()
+        waitForInboxRequest()
+        let pulls = app.buttons["Pull Requests"]
+        XCTAssertTrue(pulls.waitForExistence(timeout: 5))
+        XCTAssertFalse(pulls.isSelected)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: log.path))
+        try update(42, total: 123)
+        expectText("0 of 3 reviewed")
+        XCTAssertTrue(pulls.isSelected)
+        XCTAssertEqual(pulls.value as? String, "123 open pull requests")
+        let alerts = try String(contentsOf: log, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(alerts.count, 1)
+        XCTAssertTrue(alerts[0].contains("PR assigned and review requested"))
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "Notification destination and compact badge"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
+
+    func testDeniedNotificationsKeepTheOpenCount() throws {
+        app.launchArguments += ["-notifyPullReviews", "YES", "-showPullRequestBadge", "YES"]
+        app.launchEnvironment["TRUGIT_PULL_PERMISSION"] = "denied"
+        try writePages { _ in
+            ["/graphql/monitor|example/review|1": ["body": ["data": ["repository": ["pullRequests": ["totalCount": 12]]]]]]
+        }
+        launch()
+        let button = app.buttons["Pull Requests"]
+        let count = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "12 open pull requests"), object: button)
+        XCTAssertEqual(XCTWaiter.wait(for: [count], timeout: 8), .completed)
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "Repository badge in sidebar"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        clickVisible(app.buttons["Settings"])
+        clickVisible(app.buttons["GitHub"])
+        expectText("To receive alerts, allow TruGit in System Settings → Notifications.")
+    }
+
     func testRelaunchRestoresSavedGitHubConnectionWithoutTokenPrompt() throws {
         app.launchEnvironment["TRUGIT_FIXTURE_ACCOUNT_RESTORE"] = "validate"
         try writePages { _ in ["/user||1": ["body": ["login": "reviewer"]]] }

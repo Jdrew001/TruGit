@@ -17,6 +17,31 @@ The pipeline verifies that the tag matches the checkout, archives for Intel and 
 
 A failed build stays in ShipStack. Retry it from the same `shipstack/releases/vX.Y.Z` branch. Publish a new tag for source changes. Unrelated tags, prereleases and versions older than the current stable release are skipped.
 
+### Keep private debug symbols
+
+ShipStack saves the app’s dSYM on the signing Mac under `~/Library/Application Support/TruGit/Release/Symbols/<tag>-<build>/` before the temporary archive is removed. Each filename includes both binary UUIDs. Publishing stops if the UUIDs for Intel and Apple silicon differ from the exported executable. Back up this directory privately and keep it out of release assets. For manual distribution, retain the matching `.xcarchive` privately.
+
+On the signing Mac, copy a release report using **Help → Crash & Hang Reports**. The following command reads the clipboard locally and adds function names and source locations where available. It checks the architecture and binary UUID before resolving any frames.
+
+```sh
+pbpaste | python3 Release/symbolicate.py
+```
+
+To use a saved report and a manual archive, specify both paths.
+
+```sh
+python3 Release/symbolicate.py report.txt --symbols /path/to/TruGit.app.dSYM
+```
+
+Run the local report storage and universal dSYM checks from the repository root with
+
+```sh
+mkdir -p .build
+swiftc -swift-version 6 TruGit/App/CrashReportStore.swift Tests/CrashReportStoreChecks.swift -o .build/CrashReportStoreChecks
+.build/CrashReportStoreChecks
+python3 -B -m unittest Tests.test_release_symbols
+```
+
 ### Install the tag trigger on a replacement signing Mac
 
 In ShipStack create a project for `Jdrew001/TruGit` using the Node.js custom pipeline target, semantic versioning, and branch-triggered automatic builds disabled. Authenticate the release user's GitHub CLI with repository write access. Restore the same Sparkle key in the `TruGit` Keychain account, the Apple Developer ID identity for the distribution team, and the `TruGit` notarytool profile. Then run:

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shutil
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
@@ -56,6 +57,32 @@ def signing_identity():
     return matches[0]
 
 
+def binary_uuids(path):
+    entries = re.findall(r"^UUID: ([\dA-Fa-f-]+) \(([^)]+)\)", output("xcrun", "dwarfdump", "--uuid", path), re.M)
+    uuids = {arch: uuid.upper() for uuid, arch in entries}
+    if len(entries) != 2 or set(uuids) != {"arm64", "x86_64"}:
+        raise ValueError(f"Expected both architecture UUIDs for {path}")
+    return uuids
+
+
+def retain_symbols(archive, app, tag, build):
+    # Different attempts at the same version can produce different binaries.
+    expected = binary_uuids(app / "Contents/MacOS/TruGit")
+    directory = STATE / "Symbols" / f"{tag}-{build}"
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    destination = directory / ("-".join(sorted(expected.values())) + ".dSYM")
+    if not destination.exists():
+        with tempfile.TemporaryDirectory(dir=directory) as work:
+            staged = Path(work) / "TruGit.app.dSYM"
+            shutil.copytree(archive / "dSYMs/TruGit.app.dSYM", staged)
+            if binary_uuids(staged) != expected:
+                raise ValueError("Archived dSYM does not match the exported app")
+            staged.rename(destination)
+    if binary_uuids(destination) != expected:
+        raise ValueError("Saved dSYM does not match the exported app")
+    print("Saved private debug symbols", destination, flush=True)
+
+
 def build_app(tag, build, folder, signer):
     cache = STATE / "ShipStackBuildCache"
     tools = cache / "SourcePackages/artifacts/sparkle/Sparkle/bin"
@@ -82,6 +109,7 @@ def build_app(tag, build, folder, signer):
     if set(output("lipo", "-archs", app / "Contents/MacOS/TruGit").split()) != {"arm64", "x86_64"}:
         raise ValueError("Expected a universal Mac app")
     run("codesign", "--verify", "--deep", "--strict", app)
+    retain_symbols(archive, app, tag, build)
     return app, tools
 
 

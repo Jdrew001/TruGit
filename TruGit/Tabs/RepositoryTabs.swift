@@ -77,6 +77,7 @@ final class RepositoryTab: Identifiable {
     var historyPageLimit = GitHistory.pageSize
     var worktreeFileCommit: String?
     var commitJump: CommitJump?
+    var pendingPull: PullRequestLink?
     var commitDraft = CommitDraft()
     var pendingCommitBatch: CommitBatch?
     var diff: DiffSelection?

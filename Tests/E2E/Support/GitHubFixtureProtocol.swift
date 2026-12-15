@@ -38,7 +38,24 @@ final class GitHubFixtureProtocol: URLProtocol {
             if route == "/graphql", request.httpMethod == "POST" {
                 let fields = try JSONSerialization.jsonObject(with: bodyData()) as? [String: Any]
                 let document = fields?["query"] as? String ?? ""
-                if let number = document.firstMatch(of: /pullRequest\(number: ([0-9]+)\)/)?.1,
+                if document.hasPrefix("query TruGitPullMonitor") {
+                    let variables = fields?["variables"] as? [String: String]
+                    guard let owner = variables?["owner"], let repo = variables?["repo"] else {
+                        throw URLError(.badURL)
+                    }
+                    let cursor = variables?["assignmentsAfter"] ?? variables?["reviewsAfter"] ?? "1"
+                    let response = pages?["/graphql/monitor|\(owner)/\(repo)|\(cursor)"]
+                    if response?["markStarted"] as? Bool == true {
+                        try Data().write(to: URL(fileURLWithPath: fixture).appendingPathExtension("request-started"), options: .atomic)
+                    }
+                    status = response?["status"] as? Int ?? 200
+                    headers = response?["headers"] as? [String: String] ?? [:]
+                    delayMilliseconds = response?["delayMilliseconds"] as? Int ?? 0
+                    let empty: [String: Any] = ["issueCount": 0, "nodes": []]
+                    payload = response?["body"] ?? ["data": [
+                        "repository": ["pullRequests": ["totalCount": 0]], "assignments": empty, "reviews": empty
+                    ]]
+                } else if let number = document.firstMatch(of: /pullRequest\(number: ([0-9]+)\)/)?.1,
                    document.hasPrefix("query TruGitPullActions") {
                     if let response = pages?["/graphql/actions||\(number)"], let body = response["body"] {
                         status = response["status"] as? Int ?? 200

@@ -68,7 +68,12 @@ struct TruGitSettings: View {
                 case .workspace: WorkspaceSettings().padding(zoom(22))
                 case .appearance: AppearanceSettings(theme: $selectedTheme).padding(zoom(22))
                 case .avatars: AvatarSettings().padding(zoom(22))
-                case .github: GitHubAccountView().padding(zoom(16))
+                case .github:
+                    VStack(spacing: zoom(16)) {
+                        GitHubAccountView()
+                        PullRequestSettings()
+                    }
+                    .padding(zoom(16))
                 case .updates: UpdateSettings()
                 case .shortcuts: ShortcutSettings().padding(zoom(22))
                 }
@@ -80,6 +85,36 @@ struct TruGitSettings: View {
         .background(theme.pull.canvas)
         .tint(theme.workspace.accent)
         .preferredColorScheme(.dark)
+    }
+}
+
+private struct PullRequestSettings: View {
+    @Environment(PullMonitor.self) private var monitor
+    @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.appTheme) private var theme
+
+    var body: some View {
+        @Bindable var monitor = monitor
+        VStack(alignment: .leading, spacing: zoom(10)) {
+            Text("Pull requests").font(zoom.font(.headline))
+            Toggle("Show open count on the Pull Requests button", isOn: $monitor.showBadge)
+            Divider()
+            Toggle("Notify me when a pull request is assigned to me", isOn: $monitor.notifyAssignments)
+            Toggle("Notify me when someone requests my review", isOn: $monitor.notifyReviews)
+            Text("TruGit checks open repositories every two minutes while running. Only direct assignments and review requests trigger notifications.")
+                .font(zoom.font(.caption)).foregroundStyle(.secondary)
+            if monitor.permissionDenied && (monitor.notifyAssignments || monitor.notifyReviews) {
+                Text("To receive alerts, allow TruGit in System Settings → Notifications.")
+                    .font(zoom.font(.caption)).foregroundStyle(theme.pull.amber)
+            }
+            if let error = monitor.error {
+                Text(error).font(zoom.font(.caption)).foregroundStyle(theme.pull.amber)
+            }
+        }
+        .toggleStyle(.checkbox)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(zoom(22)).frame(width: zoom(440))
+        .background(theme.pull.rail, in: RoundedRectangle(cornerRadius: zoom(10)))
     }
 }
 
