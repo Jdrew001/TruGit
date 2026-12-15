@@ -109,16 +109,15 @@ struct FeedbackView: View {
         HStack(spacing: zoom(12)) {
             Link("Open GitHub Form", destination: kind.browserURL)
             Spacer()
-            if submitting { ProgressView().controlSize(.small) }
             Button(zoomed: "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
             if let client = account.client {
-                Button(zoomed: "Submit Issue") {
+                Button(zoomed: submitting ? "Submitting…" : "Submit Issue") {
                     let issueTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
                     let body = kind.issueBody(details.trimmingCharacters(in: .whitespacesAndNewlines))
                     submitting = true
                     Task { await submit(using: client, title: issueTitle, body: body) }
                 }
-                .buttonStyle(PullPrimaryButton())
+                .buttonStyle(PullPrimaryButton(working: submitting))
                 .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
                           details.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }

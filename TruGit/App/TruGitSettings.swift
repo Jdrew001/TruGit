@@ -88,7 +88,7 @@ private struct WorkspaceSettings: View {
     @AppStorage(PreferenceKey.commitAction) private var action = CommitButtonAction.commitAndPush
     @AppStorage(PreferenceKey.workingTree) private var workingTree = true
     @AppStorage(PreferenceKey.workingDescending) private var workingDescending = false
-    @AppStorage(PreferenceKey.historyTree) private var historyTree = true
+    @AppStorage(PreferenceKey.historyTree) private var historyTree = false
     @AppStorage(PreferenceKey.historyDescending) private var historyDescending = false
     @AppStorage(PreferenceKey.diffLayout) private var diffLayout: DiffLayout = .split
     @AppStorage(PreferenceKey.diffWrapLines) private var wrapsLines = true

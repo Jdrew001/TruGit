@@ -24,8 +24,7 @@ struct WorktreePanel: View {
     let remotes: [String]
     let canCombine: Bool
     let busy: Bool
-    let commitActivity: CommitActivity?
-    let pushing: Bool
+    @Environment(\.repositoryActivity) private var activity
     let canPush: Bool
     let pushHelp: String
     let push: () -> Void
@@ -88,8 +87,10 @@ struct WorktreePanel: View {
     }
 
     private var actionProgress: CommitActivity? {
-        if let commitActivity { return commitActivity }
-        return selectedAction == .push && pushing ? .push : nil
+        if case .commit(let amending, let andPush) = activity {
+            return .commit(amending: amending, andPush: andPush)
+        }
+        return selectedAction == .push && activity == .push ? .push : nil
     }
 
     private func moveCommitFocus(_ key: KeyPress) -> KeyPress.Result {
@@ -161,11 +162,10 @@ struct WorktreePanel: View {
                     if progress != nil { Image(systemName: "hourglass").accessibilityHidden(true) }
                     Text(title).fontWeight(.semibold).lineLimit(1)
                 }
+                .actionGlimmer(progress != nil)
                 .frame(maxWidth: .infinity, minHeight: zoom(29)).contentShape(Rectangle())
                 .background {
-                    if progress != nil && !reduceMotion {
-                        CommitButtonGlimmer().clipShape(RoundedRectangle(cornerRadius: zoom(5)))
-                    } else if keyboardFocused {
+                    if keyboardFocused {
                         RoundedRectangle(cornerRadius: zoom(5)).fill(theme.workspace.commitButtonLabel.opacity(0.12))
                     }
                 }
@@ -264,9 +264,11 @@ struct WorktreePanel: View {
                     .foregroundStyle(.secondary)
                     .accessibilityLabel("\(files.count) changed files")
                 Spacer(minLength: 0)
+                let discarding = activity == .discard
                 Button { discard = unstaged } label: {
-                    Image(systemName: "trash")
+                    Image(systemName: discarding ? "hourglass" : "trash")
                         .foregroundStyle(theme.patch.deletion)
+                        .actionGlimmer(discarding)
                         .frame(width: zoom(24), height: zoom(24))
                         .contentShape(Rectangle())
                 }
@@ -432,25 +434,6 @@ private struct CommitPrimaryButtonStyle: ButtonStyle {
     }
 }
 
-private struct CommitButtonGlimmer: View {
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30)) { context in
-            let cycle = 1.6
-            let phase = context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: cycle) / cycle
-            GeometryReader { geometry in
-                let width = geometry.size.width
-                LinearGradient(colors: [.clear, .white.opacity(0.24), .clear], startPoint: .leading, endPoint: .trailing)
-                    .frame(width: width * 0.45)
-                    .offset(x: width * (1.45 * phase - 0.45))
-            }
-            .clipped()
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
-
 struct FileHierarchy<Item: Identifiable> {
     struct Row: Identifiable {
         let path: String
@@ -517,6 +500,7 @@ private struct FileSection: View {
     let tree: Bool
     let descending: Bool
     let available: Bool
+    @Environment(\.repositoryActivity) private var activity
     let root: URL
     let openChange: (FileChange, DiffRequest.Source?) -> Void
     let discard: ([FileChange]) -> Void
@@ -541,13 +525,23 @@ private struct FileSection: View {
         }
     }
 
-    private func changeIndex(_ files: [FileChange]?) {
-        let paths = files.map { files in
-            Array(Set(files.flatMap { file -> [String] in
-                if status(file) == .renamed, let original = file.originalPath { return [original, file.path] }
-                return [file.path]
-            }))
+    private func indexPaths(_ files: [FileChange]) -> Set<String> {
+        Set(files.flatMap { file -> [String] in
+            if status(file) == .renamed, let original = file.originalPath { return [original, file.path] }
+            return [file.path]
+        })
+    }
+
+    private func changingIndex(_ files: [FileChange]?) -> Bool {
+        switch activity {
+        case .stage(let paths) where !staged, .unstage(let paths) where staged:
+            paths == files.map(indexPaths)
+        default: false
         }
+    }
+
+    private func changeIndex(_ files: [FileChange]?) {
+        let paths = files.map { Array(indexPaths($0)) }
         perform(staged ? .unstage(paths) : .stage(paths))
     }
 
@@ -573,12 +567,13 @@ private struct FileSection: View {
                     .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
                 Spacer(minLength: 0)
                 if !files.isEmpty {
+                    let working = changingIndex(nil)
                     if staged {
-                        Button(zoomed: "Unstage All") { changeIndex(nil) }
+                        Button(zoomed: "Unstage All", progress: working ? "Unstaging…" : nil) { changeIndex(nil) }
                             .buttonStyle(.borderless)
                             .disabled(!available)
                     } else {
-                        Button(zoomed: "Stage All Changes") { changeIndex(nil) }
+                        Button(zoomed: "Stage All Changes", progress: working ? "Staging…" : nil) { changeIndex(nil) }
                             .buttonStyle(.borderless)
                             .keyboardShortcut("s", modifiers: [.command, .shift])
                             .disabled(!available)
@@ -673,8 +668,10 @@ private struct FileSection: View {
             } ?? row.path)
             .accessibilityAddTraits(selected ? .isSelected : [])
             .help(row.path)
+            let working = changingIndex(row.files)
             Button { changeIndex(row.files) } label: {
-                Image(systemName: staged ? "minus.circle" : "plus.circle")
+                Image(systemName: working ? "hourglass" : staged ? "minus.circle" : "plus.circle")
+                    .actionGlimmer(working)
                     .frame(width: zoom(22), height: zoom(22))
                     .contentShape(Rectangle())
             }

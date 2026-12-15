@@ -1,6 +1,74 @@
 import XCTest
 
 final class HistoryTests: TruGitUITestCase {
+    func testResetHistoryLayoutRestoresPaneWidths() throws {
+        try repository.git("branch", "release")
+        try repository.git("branch", "development")
+        try repository.git("switch", "-c", "feature/audit")
+        try FileManager.default.createDirectory(at: repository.root.appendingPathComponent("docs"), withIntermediateDirectories: true)
+        try repository.write("docs/design.md", "Review branch activity\n")
+        try repository.write("docs/example.json", "{}\n")
+        try repository.git("add", ".")
+        try repository.git("commit", "-m", "Document branch activity in the audit view")
+        try repository.git("commit", "--allow-empty", "-m", "Review the audit checklist")
+        launch()
+        let sidebar = app.splitters["Sidebar width"]
+        let graph = app.splitters["Graph column width"]
+        XCTAssertTrue(graph.waitForExistence(timeout: 5))
+        let handle = sidebar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        handle.click(forDuration: 0.15, thenDragTo: handle.withOffset(CGVector(dx: 40, dy: 0)))
+        graph.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .withOffset(CGVector(dx: -25, dy: 0)).rightClick()
+        clickVisible(app.menuItems["Reset History Layout"])
+        XCTAssertEqual((sidebar.value as? NSNumber)?.intValue, 228)
+        XCTAssertEqual((graph.value as? NSNumber)?.intValue, 76)
+        clickVisible(app.tables["Commit history"].staticTexts["Document branch activity in the audit view"].firstMatch)
+        expectText("2 additions")
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "Default history layout"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
+
+    func testHistoryFitsSavedColumnsAndShowsLineCountsAt125Percent() throws {
+        try repository.write("notes.md", "old\n")
+        try repository.git("add", ".")
+        try repository.git("commit", "-m", "Draft notes")
+        try repository.write("notes.md", "new\nsummary\n")
+        try FileManager.default.createDirectory(at: repository.root.appendingPathComponent("docs"), withIntermediateDirectories: true)
+        try repository.write("docs/guide.md", "overview\n")
+        try repository.git("add", ".")
+        try repository.git("commit", "-m", "Publish notes")
+        try repository.git("branch", "release")
+        try repository.git("commit", "--allow-empty", "-m", "Next revision")
+
+        app.launchArguments += ["-repositorySidebarWidth", "212", "-historyInspectorWidth", "258",
+                                "-historyBranchTagWidth", "162", "-historyGraphWidth", "96",
+                                "-historyCommitMessageWidth", "0", "-historyAuthorWidth", "94",
+                                "-historyCommitDateWidth", "96"]
+        launch(at: 125)
+        clickVisible(app.tables["Commit history"].staticTexts["Publish notes"].firstMatch)
+        let date = app.splitters["Commit date / time column width"]
+        let inspector = app.splitters["Inspector width"]
+        XCTAssertTrue(date.waitForExistence(timeout: 5))
+        XCTAssertEqual(date.frame.maxX, inspector.frame.minX, accuracy: 2)
+        expectText("3 additions")
+        expectText("1 deletion")
+        // The previous session may have left the inspector in Tree mode.
+        clickVisible(app.buttons["Path"])
+        let guide = app.buttons["Quick Look docs/guide.md"]
+        XCTAssertTrue(guide.waitForExistence(timeout: 5))
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "History with saved columns at 125 percent"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        clickVisible(app.buttons["Tree"])
+        XCTAssertTrue(app.buttons["Expand All"].waitForExistence(timeout: 5))
+        XCTAssertFalse(guide.exists)
+        clickVisible(app.buttons["Path"])
+        XCTAssertTrue(guide.waitForExistence(timeout: 5))
+    }
+
     func testReferenceHoverOnlyShowsLabelsMissingFromTheRow() throws {
         try repository.git("tag", "v1.2.3")
         try repository.git("tag", "zzz-secondary-release")
@@ -30,6 +98,30 @@ final class HistoryTests: TruGitUITestCase {
         XCTAssertEqual(visible.count, inlineCopies)
     }
 
+    func testBranchIconsKeepTheirGapWhenTheNameTruncates() throws {
+        let remote = repository.root.appendingPathComponent(".git/label-fixture.git")
+        try repository.git("init", "--bare", "-b", "main", remote.path)
+        try repository.git("remote", "add", "origin", remote.path)
+        try repository.git("push", "-u", "origin", "main")
+        let branch = "feature/mobile-production-feedback"
+        try repository.git("switch", "-c", branch)
+        try repository.git("commit", "--allow-empty", "-m", "Review mobile feedback")
+        try repository.git("push", "-u", "origin", branch)
+        app.launchArguments += ["-historyBranchTagWidth", "164"]
+        launch(at: 125)
+
+        let table = app.tables["Commit history"]
+        let head = table.buttons[branch + ", checked-out local branch"]
+        let upstream = table.buttons["origin/" + branch + ", Remote"]
+        XCTAssertTrue(upstream.waitForExistence(timeout: 5))
+        XCTAssertEqual(upstream.frame.minX - head.frame.maxX, 7.5, accuracy: 1)
+        XCTAssertLessThan(upstream.frame.maxX, app.splitters["Branch / Tag column width"].frame.midX)
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "Branch icon spacing at 125 percent"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
+
     func testGeneratedReleaseBranchSharesItsMatchingTagLabel() throws {
         let remote = repository.root.appendingPathComponent(".git/release-fixture.git")
         try repository.git("init", "--bare", remote.path)
@@ -49,7 +141,7 @@ final class HistoryTests: TruGitUITestCase {
         XCTAssertTrue(companion.waitForExistence(timeout: 5))
         XCTAssertTrue(tag.exists)
         XCTAssertEqual(tag.frame.midY, companion.frame.midY, accuracy: 1)
-        XCTAssertLessThan(abs(companion.frame.minX - tag.frame.maxX), 8)
+        XCTAssertEqual(companion.frame.minX - tag.frame.maxX, 6, accuracy: 1)
         XCTAssertTrue(differentTip.exists)
         XCTAssertLessThan(differentTip.frame.midY, table.buttons["v1.2.4, Tag"].frame.midY)
         clickVisible(companion)

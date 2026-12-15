@@ -42,13 +42,9 @@ struct CloneRepositorySheet: View {
             }.disabled(cloning)
             if let error { GitErrorDetails(title: "Couldn’t Clone Repository", message: error) }
             HStack {
-                if cloning {
-                    ProgressView().controlSize(.small)
-                    Text("Cloning repository…").foregroundStyle(.secondary)
-                }
                 Spacer()
                 Button(zoomed: "Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(cloning)
-                Button(zoomed: "Clone", action: clone).keyboardShortcut(.defaultAction)
+                Button(zoomed: "Clone", progress: cloning ? "Cloning…" : nil, action: clone).keyboardShortcut(.defaultAction)
                     .disabled(cloning || source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }.padding(zoom(20)).frame(width: zoom(490)).interactiveDismissDisabled(cloning)

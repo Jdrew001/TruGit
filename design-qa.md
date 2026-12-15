@@ -77,4 +77,38 @@ The initial branch test found that clicking the Actions disclosure could activat
 
 Compared the revised 3736 × 2410 pixel native window and 1536 × 980 pixel Quick Look sheet against the 3716 × 2410 Safari capture at 2×. The breadcrumb showed the matching group, repository, and branch in a compact line with a neutral group chip, muted monospaced branch, and no leading icon. The chooser focused its search field on click and on ⌥⌘P. The revised Quick Look matched the 768-point reference width, the inset dark diff, and the labeled copy control. Native Quick Look also exposes the selected diff layout, wrapping, and Git comparison metadata. Visual verification covered the dark desktop breadcrumb, chooser, a naming form, and Quick Look.
 
+## Commit history refinement, December 14, 2026
+
+The first image attached to the request is the visual target. The second shows the existing native app at 125% zoom. Both show dark history windows with a selected commit. The reference is about 1800 × 1036 points at 2× (roughly 3600 × 2072 pixels). The local comparison uses a 1340 × 800 point window captured at 2680 × 1600 pixels in the isolated macOS test app. Native points are the layout unit. The smaller window and disposable repository change the author, number of branches, selected commit, and available message length.
+
+### Findings and verification
+
+| Priority | Finding and effect | Change and evidence |
+| --- | --- | --- |
+| P1 | The original capture cuts off dates and gives the graph much more space than its visible lanes need. | Automatic message width now accounts for the resolved widths of all other columns. At 125% the test measured the date edge against the inspector with a two-point tolerance. The full date is visible. Dense lanes scroll independently. |
+| P2 | Wide saved panes and narrow reference columns persisted in the first pinned-branch capture. The branch heading was truncated. | Reset History Layout on the header restores the 228-point sidebar and automatic inspector and table widths. The native test dragged a divider and verified the reset. Narrow columns use shorter headings. The default capture shows all five full headings. |
+| P2 | The expanded reference and parent cards pushed the file list well down the inspector. | The default capture shows a two-line subject, author, parent SHA, real line totals, and the Path and Tree controls above the first file. Branch actions remain available at branch tips. The alternate-theme test opened the references and actions menus and the file diff. |
+| P2 | The first uppercase heading changed its accessibility label. An initial test also forced Path through a launch argument while attempting to select Tree. | Restored the mixed-case accessibility label. Verified the heading, then exercised the actual nested file and folder controls without forcing the preference. |
+
+### Visual checks
+
+- Compared full-window captures at one pixel per native point in `.build/history-default.png` and `.build/history-125.png`. The latter uses explicit saved widths. The earlier pinned state is in `.build/pins.png`. The original 2× captures are local Xcode test attachments in `.build/history-final/` and `.build/initial-check/`.
+- Checked `.build/history-detail.png` and `.build/inspector-detail.png` at 2×. The 40-point rows and 29-point header align with the target at 100%. The message and author use regular system type, metadata uses monospaced text, and the file names and directory lines remain distinct. The native font metrics and weight differ slightly from the web screenshot.
+- The dark canvas, subtle separators, blue checked-out label, muted graph edges, colored status letters and file-type symbols remain sharp. Native selection highlighting, Changes navigation, custom avatars, Quick Look, sorting, View all files and the status bar remain available. The app uses real repository state for pins and conflicts.
+- The 125% Path capture in `.build/history-125-path.png` shows +3 and −1. The nested file disappears in the collapsed Tree and returns in Path. One repeat lost the app window before the commit could be selected. The isolated rerun of the same build passed.
+- Scope covers the standard Debug build and 11 distinct focused macOS UI tests that passed across iterations with disposable repositories. No exact full-size comparison against the personal repository or full regression suite was performed.
+
+### Action feedback and graph labels, December 14, 2026
+
+- Held a push to a disposable local remote while the command palette closed. The toolbar highlighted Push and kept it disabled until completion. Pull stayed idle. Verified that Commit and Push kept its progress label while the same remote was waiting.
+- Compared four consecutive toolbar crops from the isolated app. The glyph highlight moved in the standard run. The four crops were byte-identical when a temporary test override selected the Reduce Motion path. Removed the override after capture. The macOS accessibility setting was unchanged.
+- Measured the gap between the paired tag and remote controls at 100% zoom and a truncated checked-out branch and its remote at 125%. Both matched the six-point gap scaled by zoom within one point. Verified that the overflow preview still only showed hidden labels and that the paired remote remained independently clickable.
+
+### PR actions and links, December 14, 2026
+
+- The PR header shares the workspace Actions trigger, dropdown host, hover rows and separators. The approval fixture checked for all six actions before submitting a review. Request changes still requires a summary. Cancelling Merge and Close leaves the PR open.
+- The command palette accepted a link in Go to PR, rejected a lookalike host, and opened a closed PR in a different repository from a URL with a file fragment. The cross-repository test used the native text field and Return.
+- The isolated GitHub transport verified the chosen squash method and reviewed head SHA, the success notice and the Merged row in Closed. A changed head prevented the write. A denied write kept the PR open and showed the Contents permission guidance.
+- The tests use local Git repositories and fixture HTTP responses. They do not exercise real GitHub authorization, branch protections or a live merge.
+
 final result: passed

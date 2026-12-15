@@ -6,18 +6,22 @@ struct WorkspaceCommand: Identifiable {
     let icon: String
     let enabled: Bool
     let trailingText: String?
+    let detail: String?
     let keywords: String
+    let dismissOnRun: Bool
     let run: () -> Void
 
     init(_ title: String, icon: String, enabled: Bool = true, id: String? = nil, trailingText: String? = nil,
-         keywords: String = "",
+         detail: String? = nil, keywords: String = "", dismissOnRun: Bool = true,
          run: @escaping () -> Void) {
         self.id = id ?? title
         self.title = title
         self.icon = icon
         self.enabled = enabled
         self.trailingText = trailingText
+        self.detail = detail
         self.keywords = keywords
+        self.dismissOnRun = dismissOnRun
         self.run = run
     }
 }
@@ -33,11 +37,12 @@ struct WorkspaceCommandPalette: View {
     let references: [RepositoryReference]
     let openCommit: (GitCommit) -> Void
     let openReference: (RepositoryReference) -> Void
+    let openPull: (PullRequestLink) -> Void
     let dismiss: () -> Void
-    let select: (WorkspaceCommand) -> Void
 
     @FocusState private var searchFocused: Bool
     @State private var query = ""
+    @State private var enteringPullLink = false
     @State private var highlighted: String?
     @State private var matchingCommits: [GitCommit] = []
     @State private var loadedQuery = ""
@@ -45,15 +50,52 @@ struct WorkspaceCommandPalette: View {
 
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private func exactMatch(_ command: WorkspaceCommand) -> Bool {
+        term.localizedCaseInsensitiveCompare(command.title) == .orderedSame ||
+        term.localizedCaseInsensitiveCompare("git " + command.title) == .orderedSame
+    }
+
+    private var goToPull: WorkspaceCommand {
+        WorkspaceCommand("Go to PR", icon: "link", detail: "Paste a GitHub link",
+                         keywords: "goto open pull request URL", dismissOnRun: false) {
+            enteringPullLink = true
+            query = ""
+            searchFocused = true
+        }
+    }
+
+    private func select(_ command: WorkspaceCommand) {
+        guard command.enabled else { return }
+        if command.dismissOnRun { dismiss() }
+        command.run()
+    }
+
+    private var isLinkSearch: Bool {
+        enteringPullLink || (term.contains("://") && term.contains("/pull/"))
+    }
+
     private var matches: [WorkspaceCommand] {
-        guard !term.isEmpty else { return commands }
+        if isLinkSearch {
+            guard let link = PullRequestLink(term) else { return [] }
+            return [WorkspaceCommand("Go to PR", icon: "arrow.triangle.pull",
+                                     detail: "\(link.repository.id) #\(link.number)") { openPull(link) }]
+        }
+        let available = commands + [goToPull]
+        guard !term.isEmpty else { return available }
         let words = term.split(whereSeparator: \.isWhitespace)
         func matchesWords(in text: String) -> Bool {
             words.allSatisfy { text.localizedStandardContains($0) }
         }
-        let matchingTitles = commands.filter { matchesWords(in: $0.title) }
-        let matchingKeywords = commands.filter {
-            !matchesWords(in: $0.title) && matchesWords(in: $0.title + " " + $0.keywords)
+        var matchingTitles: [WorkspaceCommand] = []
+        var matchingKeywords: [WorkspaceCommand] = []
+        for command in available {
+            if exactMatch(command) {
+                matchingTitles.insert(command, at: 0)
+            } else if matchesWords(in: command.title) {
+                matchingTitles.append(command)
+            } else if matchesWords(in: command.title + " " + command.keywords) {
+                matchingKeywords.append(command)
+            }
         }
         let repositories = repositoryCommands.lazy.filter { matchesWords(in: $0.title + " " + $0.keywords) }.prefix(10)
         let refs = references.lazy.filter { $0.name.localizedStandardContains(term) }.prefix(10)
@@ -68,15 +110,24 @@ struct WorkspaceCommandPalette: View {
         return matchingTitles + matchingKeywords + repositories + refResults + commitResults
     }
 
+    private func activeCommand(in results: [WorkspaceCommand]) -> WorkspaceCommand? {
+        if let highlighted, let selected = results.first(where: { $0.enabled && $0.id == highlighted }) {
+            return selected
+        }
+        // Return on a disabled "Pull" must not open Pull Requests or a similarly named ref.
+        if let first = results.first, !first.enabled, exactMatch(first) { return nil }
+        return results.first(where: \.enabled)
+    }
+
     var body: some View {
         let results = matches
-        let active = results.first { $0.enabled && $0.id == highlighted } ?? results.first(where: \.enabled)
+        let active = activeCommand(in: results)
         let shape = RoundedRectangle(cornerRadius: zoom(15))
         VStack(spacing: 0) {
             HStack(spacing: zoom(12)) {
-                Image(systemName: "magnifyingglass").font(.system(size: zoom(15), weight: .medium))
+                Image(systemName: isLinkSearch ? "link" : "magnifyingglass").font(.system(size: zoom(15), weight: .medium))
                     .foregroundStyle(.secondary).accessibilityHidden(true)
-                TextField("Search commands, repositories, branches, or commits…", text: $query)
+                TextField(enteringPullLink ? "Paste a GitHub pull request link…" : "Search commands, repos, branches, commits, or paste a PR link…", text: $query)
                     .font(.system(size: zoom(14)))
                     .textFieldStyle(.plain).focused($searchFocused)
                     .accessibilityIdentifier("workspace-command-search")
@@ -91,7 +142,7 @@ struct WorkspaceCommandPalette: View {
             .padding(.horizontal, zoom(16)).frame(height: zoom(49))
             theme.workspace.divider.frame(height: 1)
             if results.isEmpty {
-                Text(searchError ?? (loadedQuery == term ? "No matching results" : "Searching commits…"))
+                Text(emptyMessage)
                     .font(.system(size: zoom(12.5))).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: zoom(64))
             } else {
@@ -133,10 +184,18 @@ struct WorkspaceCommandPalette: View {
         Button { select(command) } label: {
             HStack(spacing: zoom(10)) {
                 Image(systemName: command.icon).frame(width: zoom(16)).foregroundStyle(.secondary).accessibilityHidden(true)
-                Text(command.title).lineLimit(1)
+                Text(command.title).lineLimit(1).layoutPriority(1)
+                if let detail = command.detail {
+                    Text(detail)
+                        .font(.system(size: zoom(11)))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1).truncationMode(.middle)
+                        .help(detail)
+                }
                 Spacer(minLength: zoom(5))
                 if let trailing = command.trailingText {
                     Text(trailing).font(.system(size: zoom(10.5), design: .monospaced)).foregroundStyle(.secondary)
+                        .lineLimit(1)
                 } else if active {
                     Image(systemName: "return").foregroundStyle(.secondary).accessibilityHidden(true)
                 }
@@ -149,12 +208,21 @@ struct WorkspaceCommandPalette: View {
         .buttonStyle(.plain)
         .keyboardShortcut(active ? .defaultAction : nil)
         .disabled(!command.enabled).opacity(command.enabled ? 1 : 0.42)
+        .accessibilityLabel(command.title)
+        .accessibilityValue(command.detail ?? command.trailingText ?? "")
         .accessibilityAddTraits(active ? .isSelected : [])
+    }
+
+    private var emptyMessage: String {
+        if isLinkSearch {
+            return term.isEmpty ? "https://github.com/owner/repo/pull/123" : "Enter a link to a pull request on github.com."
+        }
+        return searchError ?? (loadedQuery == term ? "No matching results" : "Searching commits…")
     }
 
     private func searchCommits(_ term: String) async {
         searchError = nil
-        guard !term.isEmpty else {
+        guard !term.isEmpty, !isLinkSearch else {
             loadedQuery = ""
             matchingCommits = []
             return
@@ -175,6 +243,10 @@ struct WorkspaceCommandPalette: View {
 
     private func moveHighlight(in results: [WorkspaceCommand], from active: WorkspaceCommand?, by step: Int) -> KeyPress.Result {
         let enabled = results.filter(\.enabled)
+        if active == nil, let first = enabled.first {
+            highlighted = first.id
+            return .handled
+        }
         guard let index = enabled.firstIndex(where: { $0.id == active?.id }) else { return .ignored }
         highlighted = enabled[min(enabled.count - 1, max(0, index + step))].id
         return .handled
@@ -219,15 +291,15 @@ struct RepositoryActionsDropdown: View {
             ForEach(CommandGroup.allCases, id: \.self) { group in
                 disclosure(group)
             }
-            divider
+            ActionsDropdownDivider()
             if !sensitive.isEmpty {
                 ForEach(sensitive) { command in action(command, sensitive: true) }
-                divider
+                ActionsDropdownDivider()
             }
             ForEach(commands.filter { !nestedIDs.contains($0.id) && !utilities.contains($0.id) }) {
                 action($0)
             }
-            divider
+            ActionsDropdownDivider()
             ForEach(commands.filter { utilities.contains($0.id) }) { action($0) }
         }
         .padding(zoom(Self.menuPadding))
@@ -242,15 +314,6 @@ struct RepositoryActionsDropdown: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Repository Actions")
         .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: expanded)
-    }
-
-    private var divider: some View {
-        Rectangle()
-            .fill(.white.opacity(0.085))
-            .frame(height: 1)
-            .padding(.horizontal, zoom(5))
-            .padding(.vertical, zoom(3))
-            .accessibilityHidden(true)
     }
 
     private func disclosure(_ group: CommandGroup) -> some View {
@@ -306,7 +369,19 @@ struct RepositoryActionsDropdown: View {
     }
 }
 
-private struct ActionsDropdownRow: View {
+struct ActionsDropdownDivider: View {
+    @Environment(\.appZoomLevel) private var zoom
+    var body: some View {
+        Rectangle()
+            .fill(.white.opacity(0.085))
+            .frame(height: 1)
+            .padding(.horizontal, zoom(5))
+            .padding(.vertical, zoom(3))
+            .accessibilityHidden(true)
+    }
+}
+
+struct ActionsDropdownRow: View {
     static let height: CGFloat = 29
 
     enum Accessory {

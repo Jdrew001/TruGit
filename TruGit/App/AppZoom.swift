@@ -152,15 +152,18 @@ struct AppZoomButtonLabel: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.font) private var font
     let title: Text
+    var progress: String?
 
     var body: some View {
-        title.font(zoom == .percent100 ? nil : font ?? zoom.font(.body))
+        (progress.map { Text($0) } ?? title)
+            .font(zoom == .percent100 ? nil : font ?? zoom.font(.body))
+            .actionGlimmer(progress != nil)
     }
 }
 
 extension Button where Label == AppZoomButtonLabel {
-    init(zoomed title: LocalizedStringKey, action: @escaping () -> Void) {
-        self.init(action: action) { AppZoomButtonLabel(title: Text(title)) }
+    init(zoomed title: LocalizedStringKey, progress: String? = nil, action: @escaping () -> Void) {
+        self.init(action: action) { AppZoomButtonLabel(title: Text(title), progress: progress) }
     }
 
     init<S: StringProtocol>(zoomed title: S, action: @escaping () -> Void) {

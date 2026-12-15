@@ -19,7 +19,7 @@ private final class NoGitHubRedirect: NSObject, URLSessionTaskDelegate {
 }
 
 struct GitHubAPI: Sendable {
-    private enum Method: String { case get = "GET", post = "POST", patch = "PATCH" }
+    private enum Method: String { case get = "GET", post = "POST", patch = "PATCH", put = "PUT" }
 
     static let baseURL = URL(string: "https://api.github.com")!
     private let token: String
@@ -213,7 +213,11 @@ struct GitHubAPI: Sendable {
                     struct Pull: Decodable {
                         let viewerCanClose: Bool
                         let viewerDidAuthor: Bool
+                        let mergeStateStatus: String?
                     }
+                    let mergeCommitAllowed: Bool?
+                    let squashMergeAllowed: Bool?
+                    let rebaseMergeAllowed: Bool?
                     let viewerPermission: PullActionPermissions.Role?
                     let pullRequest: Pull?
                 }
@@ -226,7 +230,8 @@ struct GitHubAPI: Sendable {
             query TruGitPullActions($owner: String!, $repo: String!) {
                 repository(owner: $owner, name: $repo) {
                     viewerPermission
-                    pullRequest(number: \(number)) { viewerCanClose viewerDidAuthor }
+                    mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed
+                    pullRequest(number: \(number)) { viewerCanClose viewerDidAuthor mergeStateStatus }
                 }
             }
             """
@@ -235,7 +240,46 @@ struct GitHubAPI: Sendable {
         let response: Response = try decode(data)
         guard let repository = response.data?.repository,
               let pull = repository.pullRequest else { return nil }
-        return PullActionPermissions(role: repository.viewerPermission, canClose: pull.viewerCanClose, isAuthor: pull.viewerDidAuthor)
+        var methods: [PullMergeMethod] = []
+        if repository.mergeCommitAllowed == true { methods.append(.merge) }
+        if repository.squashMergeAllowed == true { methods.append(.squash) }
+        if repository.rebaseMergeAllowed == true { methods.append(.rebase) }
+        return PullActionPermissions(role: repository.viewerPermission, canClose: pull.viewerCanClose,
+                                     isAuthor: pull.viewerDidAuthor, mergeMethods: methods, mergeState: pull.mergeStateStatus)
+    }
+
+    func mergePull(_ repo: GitHubRepository, target: PullMergeTarget, method: PullMergeMethod) async throws {
+        let reviewed = target.pull
+        let permissions = try await pullActionPermissions(repo, reviewed.number)
+        let latest = try await pull(repo, reviewed.number)
+        guard latest.number == reviewed.number, latest.state == "open", latest.status == .open,
+              !reviewed.head.sha.isEmpty, latest.head.sha == reviewed.head.sha, latest.base.sha == reviewed.base.sha,
+              latest.base.refName == reviewed.base.refName, latest.head.refName == reviewed.head.refName else {
+            throw GitHubFailure("The pull request changed. Refresh and review the latest changes before merging.")
+        }
+        guard let permissions, permissions.methods(for: latest).contains(method) else {
+            throw GitHubFailure("GitHub no longer allows this merge method for your account and pull request.")
+        }
+        if let blocker = permissions.mergeBlocker(for: latest) { throw GitHubFailure(blocker) }
+        if permissions.mergeState != target.access.mergeState, permissions.mergeState != "CLEAN" {
+            throw GitHubFailure("The merge status changed. Refresh and check the latest status before merging.")
+        }
+        try Task.checkCancellation()
+        // GitHub checks this SHA atomically even if a push lands after our refresh.
+        let body = try JSONEncoder().encode(["sha": reviewed.head.sha, "merge_method": method.rawValue])
+        let data: Data
+        do {
+            (data, _) = try await request(repo.endpoint + ["pulls", String(reviewed.number), "merge"], method: .put, body: body)
+        } catch let error as GitHubFailure where error.statusCode == 403 {
+            throw GitHubFailure(error.message + "\nMerging with a fine-grained token requires Contents read and write access.", statusCode: 403)
+        } catch let error as GitHubFailure where error.statusCode == 409 {
+            throw GitHubFailure("The pull request changed. Refresh and review the latest changes before merging.", statusCode: 409)
+        }
+        struct MergeResponse: Decodable { let merged: Bool }
+        let response: MergeResponse? = try? decode(data)
+        guard response?.merged == true else {
+            throw GitHubFailure("GitHub did not confirm the merge. Refresh the pull request to check its status.")
+        }
     }
 
     func closePull(_ repo: GitHubRepository, _ number: Int) async throws -> GitHubPull {

@@ -6,16 +6,19 @@ struct PullPrimaryButton: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var tint: Color?
+    var working = false
 
     func makeBody(configuration: Configuration) -> some View {
         let accent = tint ?? theme.pull.blue
+        let highlighted = enabled || working
         configuration.label
+            .actionGlimmer(working)
             .font(.system(size: zoom(11.5), weight: .semibold))
             .lineLimit(1)
             .padding(.horizontal, zoom(12)).padding(.vertical, zoom(5))
-            .foregroundStyle(enabled ? theme.pull.canvas : Color.secondary)
+            .foregroundStyle(highlighted ? theme.pull.canvas : Color.secondary)
             .background {
-                Capsule().fill(enabled ? accent.opacity(configuration.isPressed ? 0.76 : 1) : theme.pull.surface)
+                Capsule().fill(highlighted ? accent.opacity(configuration.isPressed ? 0.76 : 1) : theme.pull.surface)
             }
             .contentShape(Capsule())
             .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: configuration.isPressed)

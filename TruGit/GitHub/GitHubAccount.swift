@@ -232,22 +232,21 @@ struct GitHubAccountView: View {
         }
         HStack {
             if account.hasStoredToken {
-                Button("Disconnect") {
+                Button(zoomed: "Disconnect", progress: account.busy && !showsTokenEditor ? "Disconnecting…" : nil) {
                     clearEditor()
                     Task { await account.disconnect() }
                 }
             }
             Spacer()
-            if account.busy { ProgressView().controlSize(.small) }
             if showsTokenEditor {
                 if editingToken { Button("Cancel", action: clearEditor) }
-                Button(account.hasStoredToken ? "Save token" : "Connect") {
+                Button(account.busy ? "Connecting…" : account.hasStoredToken ? "Save token" : "Connect") {
                     Task {
                         await account.connect(token)
                         if account.error == nil { clearEditor() }
                     }
                 }
-                .buttonStyle(PullPrimaryButton())
+                .buttonStyle(PullPrimaryButton(working: account.busy))
                 .disabled(token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             } else {
                 Button("Replace token…") { editingToken = true }
@@ -272,7 +271,9 @@ struct GitHubAccountView: View {
                 Text("Fine-grained token access").font(zoom.font(.callout).weight(.semibold))
                 Text("Select the repositories you want to use.").font(zoom.font(.caption)).foregroundStyle(.secondary)
                 HStack { Text("Pull requests"); Spacer(); Text("Read and write").foregroundStyle(.secondary) }
-                HStack { Text("Contents"); Spacer(); Text("Read").foregroundStyle(.secondary) }
+                HStack { Text("Contents"); Spacer(); Text("Read for reviews").foregroundStyle(.secondary) }
+                Text("To merge pull requests, set Contents to Read and write.")
+                    .font(zoom.font(.caption)).foregroundStyle(.secondary)
             }.font(zoom.font(.callout)).padding(zoom(12)).pullCard()
         }
     }

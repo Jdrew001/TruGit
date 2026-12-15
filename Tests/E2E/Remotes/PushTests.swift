@@ -1,6 +1,63 @@
 import XCTest
 
 final class PushTests: TruGitUITestCase {
+    func testCommandPalettePushAndPullUseConfiguredUpstream() throws {
+        let remote = try trackedRemote()
+        let original = try repository.git("rev-parse", "HEAD")
+        try repository.git("push", "-u", "origin", "main:release")
+        try repository.git("commit", "--allow-empty", "-m", "Outgoing change")
+        let outgoing = try repository.git("rev-parse", "HEAD")
+        launch()
+        expectFetchStatus("Remotes fetched")
+
+        let search = app.textFields["workspace-command-search"]
+        app.typeKey("k", modifierFlags: .command)
+        enter("push", in: search)
+        XCTAssertEqual(app.buttons["Push"].firstMatch.value as? String, "Force with lease · main → origin/release")
+        search.typeKey(.return, modifierFlags: [])
+        expectSuccess("Pushed origin/release")
+        expectGit(outgoing, ["--git-dir", remote.path, "rev-parse", "refs/heads/release"])
+        expectGit(original, ["--git-dir", remote.path, "rev-parse", "refs/heads/main"])
+
+        let peer = repository.root.appendingPathComponent(".git/peer").path
+        try repository.git("clone", "-b", "release", remote.path, peer)
+        try repository.git("-C", peer, "commit", "--allow-empty", "-m", "Incoming change")
+        try repository.git("-C", peer, "push")
+        let incoming = try repository.git("-C", peer, "rev-parse", "HEAD")
+        app.typeKey("k", modifierFlags: .command)
+        enter("pull", in: search)
+        XCTAssertEqual(app.buttons["Pull"].firstMatch.value as? String, "Fast-forward · origin/release → main")
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "Pull command and upstream"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        search.typeKey(.return, modifierFlags: [])
+        expectSuccess("Pulled changes into main")
+        expectGit(incoming, ["rev-parse", "HEAD"])
+    }
+
+    func testCommandPaletteDisabledPullAndFirstPublish() throws {
+        let remote = repository.root.appendingPathComponent(".git/remote.git")
+        try repository.git("init", "--bare", "-b", "main", remote.path)
+        try repository.git("remote", "add", "origin", remote.path)
+        launch()
+        expectFetchStatus("Remotes fetched")
+        app.typeKey("k", modifierFlags: .command)
+        let search = app.textFields["workspace-command-search"]
+        enter("pull", in: search)
+        let pull = app.buttons["Pull"].firstMatch
+        XCTAssertFalse(pull.isEnabled)
+        XCTAssertEqual(pull.value as? String, "No upstream for main")
+        search.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(search.exists)
+        enter("git push", in: search)
+        XCTAssertEqual(app.buttons["Push"].firstMatch.value as? String, "Publish · main → origin/main")
+        search.typeKey(.return, modifierFlags: [])
+        expectSuccess("Published main to origin")
+        expectGit("origin/main", ["rev-parse", "--abbrev-ref", "@{upstream}"])
+        expectGit(try repository.git("rev-parse", "HEAD"), ["--git-dir", remote.path, "rev-parse", "refs/heads/main"])
+    }
+
     func testFirstPushPublishesBranchAndShowsSuccess() throws {
         let remote = repository.root.appendingPathComponent(".git/test-remote.git")
         try repository.git("init", "--bare", remote.path)
@@ -224,9 +281,7 @@ final class PushTests: TruGitUITestCase {
         XCTAssertEqual(try repository.git("--git-dir", remote.path, "show", "main:new.txt"), "publish")
     }
 
-    func testTabToCommitAndPushShowsProgressUntilPushCompletes() throws {
-        let remote = try trackedRemote()
-        let before = try repository.git("rev-parse", "HEAD")
+    private func holdPush(to remote: URL) throws -> URL {
         let release = remote.appendingPathComponent("allow-push")
         let delay = """
         for attempt in $(seq 1 150); do
@@ -236,6 +291,41 @@ final class PushTests: TruGitUITestCase {
         exit 1
         """
         try repository.git("config", "remote.origin.receivepack", "/bin/sh -c '\(delay)' receive-pack")
+        return release
+    }
+
+    func testPalettePushShowsOnlyPushInProgressUntilGitFinishes() throws {
+        let remote = try trackedRemote()
+        let release = try holdPush(to: remote)
+        defer { try? Data().write(to: release) }
+        try repository.git("commit", "--allow-empty", "-m", "Glimmer test")
+        launch()
+        expectFetchStatus("Remotes fetched")
+        app.typeKey("k", modifierFlags: .command)
+        let search = app.textFields["workspace-command-search"]
+        enter("push", in: search)
+        search.typeKey(.return, modifierFlags: [])
+
+        let push = app.buttons["Push"].firstMatch
+        let working = NSPredicate(format: "value == %@", "Pushing…")
+        let started = XCTNSPredicateExpectation(predicate: working, object: push)
+        XCTAssertEqual(XCTWaiter.wait(for: [started], timeout: 5), .completed)
+        XCTAssertFalse(push.isEnabled)
+        XCTAssertNotEqual(app.buttons["Pull"].firstMatch.value as? String, "Pulling…")
+        let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        screenshot.name = "Push from command palette while Git is running"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        try Data().write(to: release)
+        expectSuccess("Pushed origin/main")
+        XCTAssertTrue(push.isEnabled)
+        XCTAssertNotEqual(push.value as? String, "Pushing…")
+    }
+
+    func testTabToCommitAndPushShowsProgressUntilPushCompletes() throws {
+        let remote = try trackedRemote()
+        let before = try repository.git("rev-parse", "HEAD")
+        let release = try holdPush(to: remote)
         defer { try? Data().write(to: release) }
         try repository.write("keyboard.txt", "published by keyboard")
         try repository.git("add", "keyboard.txt")

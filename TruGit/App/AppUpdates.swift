@@ -262,7 +262,7 @@ struct AppStatusBar: View {
             .buttonStyle(.plain)
             .disabled(!updates.canCheck)
         case .checking:
-            Text(updates.status.title).foregroundStyle(.secondary)
+            Text(updates.status.title).actionGlimmer()
         default:
             Button(updates.status.title, action: updates.check)
                 .buttonStyle(.plain)
@@ -287,7 +287,7 @@ private struct RepositoryFetchIndicator: View {
     private var indicator: some View {
         switch status {
         case .fetching:
-            Label("Fetching remotes…", systemImage: "arrow.down.circle")
+            Label("Fetching remotes…", systemImage: "arrow.down.circle").actionGlimmer()
         case .fetched(let date):
             Label("Remotes fetched", systemImage: "checkmark.circle")
                 .help("Last fetched \(date.formatted(date: .abbreviated, time: .shortened))")

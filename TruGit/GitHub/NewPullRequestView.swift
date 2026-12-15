@@ -72,10 +72,9 @@ struct NewPullRequestView: View {
             Divider()
             HStack {
                 Spacer()
-                if busy { ProgressView("Creating pull request…").controlSize(.small) }
                 Button(zoomed: "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Create pull request") { Task { await submit() } }
-                    .buttonStyle(PullPrimaryButton())
+                Button(busy ? "Creating pull request…" : "Create pull request") { Task { await submit() } }
+                    .buttonStyle(PullPrimaryButton(working: busy))
                     .disabled(loading || !heads.contains(head) || !bases.contains(base) ||
                               (repo == source && head == base) || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.padding(zoom(14)).background(theme.pull.rail)

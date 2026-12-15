@@ -15,6 +15,10 @@ struct PullDetailView: View {
     let closing: Bool
     let didSubmitReview: () -> Void
     let requestClose: () -> Void
+    let didMerge: (GitHubPull) -> Void
+    @Environment(\.openURL) private var openURL
+    @State private var showingActions = false
+    @State private var mergeTarget: PullMergeTarget?
     @State private var pull: GitHubPull?
     @State private var permissions: PullActionPermissions?
     @State private var loadedSummary: Refresh?
@@ -62,6 +66,20 @@ struct PullDetailView: View {
             if pull != nil { detailPanes }
         }
         .frame(minWidth: zoom(230), maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityHidden(showingActions)
+        .overlayPreferenceValue(WorkspaceDropdownAnchors.self) { anchors in
+            WorkspaceDropdownHost(active: showingActions ? .actions : nil, anchors: anchors,
+                                  dismiss: { setActions(false) }) { _ in
+                if let pull { actionsDropdown(pull) }
+            }
+        }
+        // The repository toolbar has its own Actions anchor above this view.
+        .transformPreference(WorkspaceDropdownAnchors.self) { $0.removeAll() }
+        .workspaceSheet(item: $mergeTarget) { target in
+            PullMergeSheet(api: api, repo: repo, target: target,
+                           refresh: { revision += 1 }, merged: { didMerge(target.pull) })
+                .appZoomTypography()
+        }
         .task(id: summary) { await loadSummary(summary) }
         .task(id: panel) { await load(panel) }
     }
@@ -116,10 +134,9 @@ struct PullDetailView: View {
                     .background(theme.pull.inset, in: RoundedRectangle(cornerRadius: zoom(6)))
                     .overlay { RoundedRectangle(cornerRadius: zoom(6)).strokeBorder(theme.pull.stroke).allowsHitTesting(false) }
             }
-            Button(replyTo == nil ? "Comment" : "Send reply") { Task { await postComment() } }
-                .buttonStyle(PullPrimaryButton())
+            Button(sending ? "Posting…" : replyTo == nil ? "Comment" : "Send reply") { Task { await postComment() } }
+                .buttonStyle(PullPrimaryButton(working: sending))
                 .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            if sending { ProgressView().controlSize(.small).accessibilityLabel("Posting comment") }
         }
         .padding(zoom(12))
         .frame(maxWidth: zoom(680))
@@ -317,7 +334,7 @@ struct PullDetailView: View {
             HStack(alignment: .bottom, spacing: zoom(12)) {
                 tabs
                 Spacer(minLength: 0)
-                actions(pull).fixedSize().padding(.bottom, zoom(5))
+                actionsButton.padding(.bottom, zoom(5))
             }
         }
         .padding(.horizontal, zoom(18)).padding(.top, zoom(11))
@@ -337,9 +354,11 @@ struct PullDetailView: View {
                 }
             }
             Spacer(minLength: 0)
-            if closing || (loadedSummary != refreshRequest && summaryError == nil) {
-                ProgressView().controlSize(.small)
-                    .accessibilityLabel(closing ? "Closing pull request" : "Refreshing pull request")
+            if closing {
+                Text("Closing…").font(zoom.font(.caption)).actionGlimmer()
+                    .accessibilityLabel("Closing pull request")
+            } else if loadedSummary != refreshRequest && summaryError == nil {
+                ProgressView().controlSize(.small).accessibilityLabel("Refreshing pull request")
             }
         }
     }
@@ -408,74 +427,63 @@ struct PullDetailView: View {
         }
     }
 
-    private func actions(_ pull: GitHubPull) -> some View {
-        let access = loadedSummary == refreshRequest ? permissions : nil
-        let decisions = access?.reviewDecisions(for: pull) ?? []
-        let canReview = decisions.contains(.approve)
-        let canCommentOnReview = !canReview && decisions.contains(.comment)
-        let canClose = pull.state == "open" && access?.canClose == true
-        let hasSecondaryActions = canCommentOnReview || canClose || (canReview && pull.browserURL != nil)
-        let busy = closing || sending || sendingReview
-        let reviewDisabled = busy || loading || error != nil
-        return HStack(spacing: zoom(8)) {
-            if canReview {
-                Button {
-                    if reviewTarget == nil {
-                        openReview(pull, decisions: decisions, isAuthor: access?.isAuthor == true)
-                    } else {
-                        reviewTarget = nil
-                    }
-                } label: {
-                    HStack(spacing: zoom(5)) {
-                        Text("Submit review…")
-                        Image(systemName: "chevron.down")
-                            .font(zoom.font(.caption2).weight(.semibold))
-                            .accessibilityHidden(true)
-                    }
-                }
-                .buttonStyle(PullPrimaryButton())
-                .accessibilityLabel("Review Changes")
-                .disabled(reviewDisabled)
-            } else if let url = pull.browserURL {
-                githubLink(url)
-                    .font(zoom.font(.callout))
-            }
-            if hasSecondaryActions {
-                Menu {
-                    if canCommentOnReview {
-                        Button("Leave a review comment", systemImage: "bubble.left") {
-                            openReview(pull, decisions: decisions, isAuthor: access?.isAuthor == true)
-                        }
-                        .disabled(reviewDisabled)
-                    }
-                    if canReview, let url = pull.browserURL { githubLink(url) }
-                    if canClose {
-                        Button("Close pull request…", systemImage: "xmark.circle", role: .destructive, action: requestClose)
-                            .disabled(busy || loading)
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("Pull Request Actions")
-                .accessibilityIdentifier("pull-request-actions")
-                .help("Pull Request Actions")
-            }
+    private func setActions(_ open: Bool) {
+        withAnimation(WorkspaceMotion.selection(reduceMotion: reduceMotion)) { showingActions = open }
+    }
+
+    private var actionsButton: some View {
+        WorkspaceActionsButton(title: "PR actions", showing: showingActions, working: closing || sendingReview) {
+            setActions(!showingActions)
         }
+        .accessibilityIdentifier("pull-request-actions")
+        .disabled(loadedSummary != refreshRequest && summaryError == nil)
         .popover(item: $reviewTarget, arrowEdge: .bottom) { reviewed in
             ReviewPopover(api: api, repo: repo, pull: reviewed.pull, decisions: reviewed.decisions,
-                          isAuthor: reviewed.isAuthor, posted: showSubmittedReview, sending: $sendingReview)
+                          isAuthor: reviewed.isAuthor, posted: showSubmittedReview, sending: $sendingReview,
+                          decision: reviewed.initial)
                 .appZoomTypography()
         }
     }
 
-    private func githubLink(_ url: URL) -> some View {
-        Link("Open on GitHub", destination: url)
-    }
-
-    private func openReview(_ pull: GitHubPull, decisions: [ReviewDecision], isAuthor: Bool) {
-        guard !decisions.isEmpty else { return }
-        reviewTarget = ReviewTarget(pull: pull, decisions: decisions, isAuthor: isAuthor)
+    private func actionsDropdown(_ pull: GitHubPull) -> some View {
+        let access = loadedSummary == refreshRequest ? permissions : nil
+        let decisions = access?.reviewDecisions(for: pull) ?? []
+        let busy = closing || sending || sendingReview || loading
+        return VStack(spacing: zoom(2)) {
+            ForEach(decisions, id: \.self) { option in
+                ActionsDropdownRow(title: option.title + "…", icon: option.icon) {
+                    setActions(false)
+                    reviewTarget = ReviewTarget(pull: pull, decisions: decisions,
+                                                isAuthor: access?.isAuthor == true, initial: option)
+                }
+                .disabled(busy || error != nil)
+            }
+            if !decisions.isEmpty { ActionsDropdownDivider() }
+            if let access, !access.methods(for: pull).isEmpty {
+                ActionsDropdownRow(title: "Merge pull request…", icon: "arrow.triangle.merge", tint: theme.pull.mint) {
+                    setActions(false)
+                    mergeTarget = PullMergeTarget(pull: pull, access: access)
+                }
+                .disabled(busy || error != nil)
+            }
+            if let url = pull.browserURL {
+                ActionsDropdownRow(title: "Open on GitHub", icon: "arrow.up.right.square") {
+                    setActions(false)
+                    openURL(url)
+                }
+            }
+            if pull.state == "open", access?.canClose == true {
+                ActionsDropdownDivider()
+                ActionsDropdownRow(title: "Close pull request…", icon: "xmark.circle", tint: .pink) {
+                    setActions(false)
+                    requestClose()
+                }
+                .disabled(busy)
+            }
+        }
+        .padding(zoom(6))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Pull Request Actions")
     }
 
     private func detailTab(_ name: String, fileTab: Bool, count: Int?) -> some View {
@@ -524,7 +532,92 @@ struct PullDetailView: View {
         let pull: GitHubPull
         let decisions: [ReviewDecision]
         let isAuthor: Bool
+        let initial: ReviewDecision
         var id: Int { pull.number }
+    }
+}
+
+private struct PullMergeSheet: View {
+    @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.appTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+    let api: GitHubAPI
+    let repo: GitHubRepository
+    let target: PullMergeTarget
+    let refresh: () -> Void
+    let merged: () -> Void
+    @State private var selected: PullMergeMethod?
+    @State private var merging = false
+    @State private var failure: String?
+
+    private var pull: GitHubPull { target.pull }
+    private var methods: [PullMergeMethod] { target.access.methods(for: pull) }
+    private var blocker: String? { failure ?? target.access.mergeBlocker(for: pull) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: zoom(14)) {
+            WorkspaceModalHeading(title: "Merge pull request #\(pull.number)?", message: pull.title,
+                                  icon: "arrow.triangle.merge")
+            Grid(alignment: .leading, horizontalSpacing: zoom(12), verticalSpacing: zoom(6)) {
+                branch("From", pull.head.displayRef(in: pull.head.repo?.fullName))
+                branch("Into", pull.base.displayRef(in: repo.id))
+                branch("Commit", String(pull.head.sha.prefix(7)))
+            }
+            .padding(zoom(10)).frame(maxWidth: .infinity, alignment: .leading).pullCard()
+            if let blocker {
+                Text(blocker).foregroundStyle(theme.pull.amber)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            } else if let first = methods.first {
+                Picker("Merge method", selection: Binding(get: { selected ?? first }, set: { selected = $0 })) {
+                    ForEach(methods, id: \.self) { method in
+                        Text(method.title).tag(method)
+                    }
+                }
+                .pickerStyle(.radioGroup)
+                if target.access.mergeState == "UNSTABLE" {
+                    Text("Some checks are pending or unsuccessful.").foregroundStyle(theme.pull.amber)
+                } else if target.access.mergeState == "BEHIND" {
+                    Text("This branch is behind the target branch.").foregroundStyle(theme.pull.amber)
+                }
+            }
+            Divider()
+            HStack(spacing: zoom(10)) {
+                if let url = pull.browserURL { Link("Open on GitHub", destination: url) }
+                Spacer()
+                Button(zoomed: "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                if blocker == nil, let first = methods.first {
+                    Button(merging ? "Merging…" : "Confirm merge") { submit(selected ?? first) }
+                        .buttonStyle(PullPrimaryButton(tint: theme.pull.mint, working: merging))
+                } else {
+                    Button(zoomed: "Refresh pull request") { dismiss(); refresh() }
+                }
+            }
+        }
+        .padding(zoom(20)).frame(width: zoom(440))
+        .disabled(merging).interactiveDismissDisabled(merging)
+    }
+
+    private func branch(_ label: String, _ ref: String) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(.secondary)
+            Text(verbatim: ref).font(zoom.font(.callout).monospaced())
+                .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        }
+    }
+
+    private func submit(_ method: PullMergeMethod) {
+        guard !merging, blocker == nil, methods.contains(method) else { return }
+        merging = true
+        Task {
+            do {
+                try await api.mergePull(repo, target: target, method: method)
+                dismiss()
+                merged()
+            } catch {
+                failure = error.localizedDescription
+                merging = false
+            }
+        }
     }
 }
 
@@ -605,7 +698,7 @@ private struct ReviewPopover: View {
     let isAuthor: Bool
     let posted: (PullActivity?) -> Void
     @Binding var sending: Bool
-    @State private var decision = ReviewDecision.comment
+    @State var decision: ReviewDecision
     @State private var message = ""
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
@@ -675,20 +768,16 @@ private struct ReviewPopover: View {
 
     private var footer: some View {
         HStack(spacing: zoom(8)) {
-            if sending {
-                ProgressView().controlSize(.small).accessibilityLabel("Submitting review")
-            } else {
-                Text(String(pull.head.sha.prefix(8)))
-                    .font(zoom.font(.caption2).monospaced()).foregroundStyle(.secondary)
-                    .help("Reviewed commit: \(pull.head.sha)")
-            }
+            Text(String(pull.head.sha.prefix(8)))
+                .font(zoom.font(.caption2).monospaced()).foregroundStyle(.secondary)
+                .help("Reviewed commit: \(pull.head.sha)")
             Spacer(minLength: 0)
             Button("Cancel") { dismiss() }
                 .controlSize(.small)
                 .keyboardShortcut(.cancelAction)
-            Button("Submit") { Task { await submit() } }
-                .buttonStyle(PullPrimaryButton())
-                .accessibilityLabel(submitLabel)
+            Button(sending ? "Submitting…" : "Submit") { Task { await submit() } }
+                .buttonStyle(PullPrimaryButton(working: sending))
+                .accessibilityLabel(sending ? "Submitting review" : submitLabel)
                 .disabled(decision != .approve && message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
     }

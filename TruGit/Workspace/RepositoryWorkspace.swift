@@ -10,7 +10,8 @@ struct RepositoryWorkspace: View {
     let model: RepositoryModel
     @Binding var sidebarExpanded: Bool
     let performBranchAction: (GitBranchAction) -> Void
-    @AppStorage("repositorySidebarWidth") private var sidebarWidth: Double = 240
+    private static let defaultSidebarWidth: Double = 228
+    @AppStorage("repositorySidebarWidth") private var sidebarWidth = RepositoryWorkspace.defaultSidebarWidth
     @AppStorage("changesInspectorWidth") private var changesInspectorWidth: Double = 330
     @AppStorage("sidebarBranchOrder") private var branchOrder: SidebarBranchOrder = .ascending
     @AppStorage("pinnedBranchesByRepository") private var savedBranchPins = Data()
@@ -19,6 +20,7 @@ struct RepositoryWorkspace: View {
     @State private var draggingChangesInspector: CGFloat?
     @State private var searching = false
     @State private var showingCommands = false
+    @State private var linkedPull: PullRequestLink?
     @State private var activeDropdown: WorkspaceDropdown?
     @State private var groupEditor: GroupEditor?
     @State private var editingAlias: RepositoryTab?
@@ -73,14 +75,11 @@ struct RepositoryWorkspace: View {
             if resolvingConflicts, let integration = snapshot.repository.integration {
                 conflictWorkspace(integration)
             } else if tab.selection == .pullRequests {
-                PullRequestsView(root: tab.root, remotes: snapshot.remotes, branch: snapshot.repository.branch) {
-                    navigate(to: .history)
-                }
+                pullRequests
             } else {
                 if let destination = tab.pushingTo {
                     HStack(spacing: zoom(7)) {
-                        ProgressView().controlSize(.small)
-                        Text("Pushing to " + destination + "…")
+                        Text("Pushing to " + destination + "…").actionGlimmer()
                         Spacer()
                     }
                     .font(zoom.font(.callout)).padding(.horizontal, zoom(12)).padding(.vertical, zoom(5))
@@ -110,6 +109,7 @@ struct RepositoryWorkspace: View {
             }
         }
         .font(.system(size: zoom(12.5)))
+        .environment(\.repositoryActivity, tab.activity)
         .accessibilityHidden(activeDropdown != nil || showingCommands)
         .overlayPreferenceValue(WorkspaceDropdownAnchors.self) { anchors in
             WorkspaceDropdownHost(active: activeDropdown, anchors: anchors, dismiss: closeDropdown) { dropdown in
@@ -160,6 +160,7 @@ struct RepositoryWorkspace: View {
             if let stashRevealRequest { await resolveStashReveal(stashRevealRequest) }
         }
         .onChange(of: tab.selection) {
+            if tab.selection != .pullRequests { linkedPull = nil }
             tab.diff = nil
             if let reference = selectedReference {
                 tab.commitJump = CommitJump(commitID: reference.commitID)
@@ -337,15 +338,21 @@ struct RepositoryWorkspace: View {
         withAnimation(WorkspaceMotion.panel(reduceMotion: reduceMotion)) { showingCommands = presented }
     }
 
+    private var pullRequests: some View {
+        PullRequestsView(root: tab.root, remotes: snapshot.remotes, branch: snapshot.repository.branch,
+                         didMerge: { model.success = .init(message: $0) }, linkedPull: $linkedPull,
+                         back: { navigate(to: .history) })
+    }
+
     private var commandPalette: some View {
         ZStack(alignment: .top) {
             Color.black.opacity(0.55).onTapGesture { setCommandPalette(false) }.accessibilityHidden(true)
             WorkspaceCommandPalette(root: tab.root, commands: workspaceCommands, repositoryCommands: repositoryCommands,
                                     references: snapshot.references, openCommit: { showCommit($0.id) },
-                                    openReference: selectReference, dismiss: { setCommandPalette(false) }) { command in
-                setCommandPalette(false)
-                command.run()
-            }
+                                    openReference: selectReference, openPull: { link in
+                                        linkedPull = link
+                                        navigate(to: .pullRequests)
+                                    }, dismiss: { setCommandPalette(false) })
             .padding(.top, zoom(90))
         }
         .transition(reduceMotion ? .identity : .opacity)
@@ -423,71 +430,49 @@ struct RepositoryWorkspace: View {
     }
 
     private var syncControls: some View {
-        HStack(spacing: 0) {
+        let pulling = tab.activity == .pull
+        let pushing = tab.activity == .push
+        return HStack(spacing: 0) {
             Button(action: pullCurrentBranch) {
-                syncLabel("Pull", icon: "arrow.down")
+                syncLabel("Pull", icon: "arrow.down", working: pulling)
             }
+            .buttonStyle(WorkspaceToolbarButtonStyle(working: pulling))
+            .accessibilityValue(pulling ? "Pulling…" : "")
             .help("Fast-forward from the upstream branch (⇧⌘L)")
             .keyboardShortcut("l", modifiers: [.command, .shift])
             .disabled(!canPullCurrentBranch)
-            Button {
-                if let branch = toolbarPushBranch { requestPush(branch) }
-            } label: {
-                syncLabel("Push", icon: "arrow.up")
+            Button(action: pushSelectedBranch) {
+                syncLabel("Push", icon: "arrow.up", working: pushing)
             }
+            .buttonStyle(WorkspaceToolbarButtonStyle(working: pushing))
+            .accessibilityValue(pushing ? "Pushing…" : "")
             .help(pushHelp(for: toolbarPushBranch))
             .keyboardShortcut("p")
-            .disabled(!canMoveBranches || toolbarPushBranch == nil)
+            .disabled(!canPushSelectedBranch)
         }
-        .buttonStyle(WorkspaceToolbarButtonStyle())
         .padding(zoom(2))
-        .background { toolbarOutline() }
+        .background { ToolbarOutline() }
         .fixedSize()
     }
 
-    private func syncLabel(_ title: String, icon: String) -> some View {
+    private func syncLabel(_ title: String, icon: String, working: Bool) -> some View {
         HStack(spacing: zoom(7)) {
-            Image(systemName: icon).foregroundStyle(.secondary).accessibilityHidden(true)
-            Text(title)
+            Image(systemName: working ? "hourglass" : icon)
+                .frame(width: zoom(13))
+                .foregroundStyle(working ? theme.workspace.accent : Color.secondary)
+                .accessibilityHidden(true)
+            Text(title).actionGlimmer(working)
         }
-        .font(.system(size: zoom(13), weight: .medium))
-        .padding(.horizontal, zoom(12)).frame(height: zoom(27))
+        .font(.system(size: zoom(13), weight: .regular))
+        .padding(.horizontal, zoom(11)).frame(height: zoom(27))
         .contentShape(Rectangle())
     }
 
-    private func toolbarOutline(selected: Bool = false) -> some View {
-        let shape = RoundedRectangle(cornerRadius: zoom(8))
-        return shape.fill(selected ? theme.workspace.accent.opacity(0.18) : .white.opacity(0.045))
-            .overlay {
-                shape.strokeBorder(selected ? theme.workspace.accent.opacity(0.45) : .white.opacity(0.09))
-            }
-    }
-
     private var actionsMenu: some View {
-        let showing = activeDropdown == .actions
-        return Button {
+        WorkspaceActionsButton(title: "Actions", showing: activeDropdown == .actions, working: tab.activity == .actions) {
             showDropdown(.actions)
-        } label: {
-            HStack(spacing: zoom(6)) {
-                Text("Actions").font(.system(size: zoom(13), weight: .medium))
-                Image(systemName: "chevron.down")
-                    .font(.system(size: zoom(10), weight: .medium))
-                    .rotationEffect(.degrees(showing ? 180 : 0))
-                    .foregroundStyle(showing ? .primary : .secondary)
-                    .accessibilityHidden(true)
-            }
-            .padding(.horizontal, zoom(13))
-            .frame(height: zoom(31))
-            .background { toolbarOutline(selected: showing) }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(WorkspaceToolbarButtonStyle())
-        .fixedSize()
-        .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: showing)
-        .accessibilityLabel("Actions")
-        .accessibilityValue(showing ? "Expanded" : "Collapsed")
         .help("Repository actions")
-        .workspaceDropdownAnchor(.actions)
     }
 
     private var commandPaletteButton: some View {
@@ -499,7 +484,7 @@ struct RepositoryWorkspace: View {
             }
             .foregroundStyle(.secondary)
             .padding(.horizontal, zoom(11)).frame(height: zoom(30))
-            .background { toolbarOutline(selected: showingCommands) }
+            .background { ToolbarOutline(selected: showingCommands) }
             .contentShape(Rectangle())
         }
         .buttonStyle(WorkspaceToolbarButtonStyle())
@@ -560,7 +545,7 @@ struct RepositoryWorkspace: View {
                              enabled: canMoveBranches && !snapshot.stashes.isEmpty && !hasConflicts) {
                 if let latest = snapshot.stashes.first { performBranchAction(.stashEntry(.pop, latest)) }
             },
-            WorkspaceCommand("Fetch All Remotes", icon: "arrow.down.to.line", enabled: canChangeBranch) {
+            WorkspaceCommand("Fetch All Remotes", icon: "arrow.down.to.line", enabled: canChangeBranch, keywords: "git sync") {
                 performBranchAction(.fetch)
             },
             WorkspaceCommand("Refresh Repository", icon: "arrow.clockwise", enabled: canChangeBranch, run: model.refresh),
@@ -587,6 +572,12 @@ struct RepositoryWorkspace: View {
                              keywords: "log graph commits") { navigate(to: .history) },
             WorkspaceCommand("Show Pull Requests", icon: "arrow.triangle.pull", trailingText: "⌘3",
                              keywords: "PR reviews") { navigate(to: .pullRequests) },
+            WorkspaceCommand("Pull", icon: "arrow.down", enabled: canPullCurrentBranch,
+                             trailingText: "⇧⌘L", detail: pullDetail, keywords: "sync from upstream fast forward",
+                             run: pullCurrentBranch),
+            WorkspaceCommand("Push", icon: "arrow.up", enabled: canPushSelectedBranch,
+                             trailingText: "⌘P", detail: pushDetail, keywords: "publish",
+                             run: pushSelectedBranch),
             WorkspaceCommand("Switch Repository", icon: "square.stack.3d.up", trailingText: "⌥⌘P",
                              keywords: "workspace group tab") { showDropdown(.repositories) },
             WorkspaceCommand("Jump to Latest Commit", icon: "scope", enabled: head != nil,
@@ -595,8 +586,6 @@ struct RepositoryWorkspace: View {
             },
             WorkspaceCommand("Search Commit Messages", icon: "magnifyingglass") { searching = true },
             WorkspaceCommand("Filter References", icon: "line.3.horizontal.decrease", trailingText: "⌘F", run: focusReferenceFilter),
-            WorkspaceCommand("Pull from Upstream", icon: "arrow.down", enabled: canPullCurrentBranch,
-                             trailingText: "⇧⌘L", keywords: "sync fast forward", run: pullCurrentBranch),
             WorkspaceCommand("Copy Branch Name", icon: "document.on.document", enabled: current != nil,
                              keywords: "clipboard current branch") {
                 if let current { copyGitText(current.name) }
@@ -664,6 +653,28 @@ struct RepositoryWorkspace: View {
     }
 
     private var canPullCurrentBranch: Bool { canMoveBranches && current?.upstreamID != nil }
+    private var canPushSelectedBranch: Bool { canMoveBranches && toolbarPushBranch != nil }
+
+    private var pullDetail: String {
+        guard let current else { return "Check out a local branch first" }
+        guard let upstream = current.upstreamTarget else { return "No upstream for " + current.name }
+        return "Fast-forward · " + upstream.displayName + " → " + current.name
+    }
+
+    private var pushDetail: String {
+        guard let branch = toolbarPushBranch else { return pushHelp(for: nil) }
+        if let upstream = branch.remoteUpstream {
+            return "Force with lease · " + branch.name + " → " + upstream.displayName
+        }
+        if let remote = automaticPublishRemote(for: branch) {
+            return "Publish · " + branch.name + " → " + remote + "/" + branch.name
+        }
+        return (snapshot.remotes.isEmpty ? "Set up a remote for " : "Choose a remote for ") + branch.name
+    }
+
+    private func pushSelectedBranch() {
+        if let branch = toolbarPushBranch { requestPush(branch) }
+    }
 
     private func pullCurrentBranch() {
         guard canPullCurrentBranch, let current else { return }
@@ -676,15 +687,20 @@ struct RepositoryWorkspace: View {
         if let upstream = branch.remoteUpstream {
             return "Force push “" + branch.name + "” to " + upstream.displayName + " with lease (⌘P)"
         }
-        if snapshot.remotes.count == 1 { return "Publish “" + branch.name + "” to " + snapshot.remotes[0] }
+        if let remote = automaticPublishRemote(for: branch) { return "Publish “" + branch.name + "” to " + remote }
         return "Choose a remote to publish “" + branch.name + "”"
+    }
+
+    private func automaticPublishRemote(for branch: RepositoryReference) -> String? {
+        guard branch.upstreamID == nil, snapshot.remotes.count == 1 else { return nil }
+        return snapshot.remotes.first
     }
 
     private func requestPush(_ branch: RepositoryReference) {
         guard canMoveBranches, branch.kind == .local else { return }
         if branch.remoteUpstream != nil {
             performBranchAction(.push(branch, expectedRemoteTip: snapshot.forcePushTarget(for: branch)?.commitID))
-        } else if branch.upstreamID == nil, snapshot.remotes.count == 1, let remote = snapshot.remotes.first {
+        } else if let remote = automaticPublishRemote(for: branch) {
             performBranchAction(.publish(branch, remote: remote))
         } else {
             publishBranch = branch
@@ -757,7 +773,8 @@ struct RepositoryWorkspace: View {
         if tab.selection == .changes {
             changesWorkspace
         } else {
-            HistoryView(snapshot: snapshot, pins: pinnedBranches, togglePin: toggleBranchPin,
+            HistoryView(snapshot: snapshot, resetSidebarWidth: { sidebarWidth = Self.defaultSidebarWidth },
+                        pins: pinnedBranches, togglePin: toggleBranchPin,
                         selectedReference: selectedReference, pendingCommitBatch: tab.pendingCommitBatch, resumeBatchReview: resumeBatchReview, selection: $tab.historySelection,
                         maximum: $tab.historyPageLimit, jump: $tab.commitJump, worktreeFileCommit: tab.worktreeFileCommit, onSelectReference: selectReference, onCheckout: checkout, onTrack: { nameBranch(.track($0)) }, onPush: requestPush, onDrop: proposeDrop, openBatch: { commitBatch = $0 }, openActions: { source, preferred in showActions(source, preferred: preferred) }, createTag: { tagTarget = $0 }, canAct: canMoveBranches, referenceMenu: referenceActions, deletionChoices: deletionChoices, requestDelete: { deleting = $0 },
                         selectStash: selectStash, stashMenuItems: stashMenuItems, revealStashBase: revealStashBase,
@@ -805,7 +822,7 @@ struct RepositoryWorkspace: View {
         WorktreePanel(repository: snapshot.repository, branchColor: snapshot.colors.currentBranchColor(using: theme),
                       draft: $tab.commitDraft, branch: current, remotes: snapshot.remotes,
                       canCombine: canMoveBranches && (current != nil || snapshot.repository.headID == nil),
-                      busy: !canChangeBranch, commitActivity: tab.commitActivity, pushing: tab.pushingTo != nil,
+                      busy: !canChangeBranch,
                       canPush: canMoveBranches && current != nil, pushHelp: pushHelp(for: current),
                       push: { if let current { requestPush(current) } }, openChange: openWorkingTreeDiff,
                       perform: { performBranchAction(.worktree($0)) }, activeDiff: tab.diff?.request)
@@ -858,7 +875,7 @@ struct RepositoryWorkspace: View {
         return VStack(spacing: 0) {
             referenceSearch(compact: compactNavigation)
             workspaceNavigation(compact: compactNavigation)
-                .padding(.horizontal, zoom(9)).padding(.bottom, zoom(10))
+                .padding(.horizontal, zoom(5)).padding(.bottom, zoom(10))
                 .frame(maxWidth: .infinity)
             theme.workspace.divider.frame(height: 1)
 
@@ -876,6 +893,7 @@ struct RepositoryWorkspace: View {
                             referenceGroup(kind, badges: branches, isFiltering: !query.isEmpty)
                         }
                     }
+                    theme.workspace.divider.frame(height: 1).padding(.vertical, zoom(10))
                     sidebarGroup("Worktrees", count: snapshot.worktrees.count, expanded: sectionExpansion("worktrees")) {
                         ForEach(snapshot.worktrees) { item in
                             let active = item.id == tab.root
@@ -924,7 +942,7 @@ struct RepositoryWorkspace: View {
                     }
                 }
                 .font(.system(size: zoom(12.5)))
-                .padding(.horizontal, zoom(9))
+                .padding(.horizontal, zoom(4))
                 .padding(.top, zoom(4))
                 .padding(.bottom, zoom(10))
             }
@@ -1010,17 +1028,19 @@ struct RepositoryWorkspace: View {
             withAnimation(WorkspaceMotion.panel(reduceMotion: reduceMotion)) { expanded.wrappedValue.toggle() }
         } label: {
             HStack(spacing: zoom(7)) {
-                Image(systemName: expanded.wrappedValue ? "chevron.down" : "chevron.right")
-                    .font(.system(size: zoom(8), weight: .semibold))
-                    .foregroundStyle(.tertiary).frame(width: zoom(9))
-                Text((compactTitle ?? title).uppercased()).tracking(0.8).lineLimit(1)
+                if !expanded.wrappedValue {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: zoom(8), weight: .semibold))
+                        .accessibilityHidden(true)
+                }
+                Text((compactTitle ?? title).uppercased()).tracking(zoom(0.8)).lineLimit(1)
                 Spacer(minLength: zoom(4))
                 Text(count, format: .number)
-                    .font(zoom.font(.caption2).monospacedDigit())
-                    .foregroundStyle(.tertiary)
+                    .font(.system(size: zoom(10.5), design: .monospaced))
             }
-            .font(.system(size: zoom(10.5), weight: .semibold)).foregroundStyle(.secondary)
-            .padding(.horizontal, zoom(8)).frame(height: zoom(25))
+            .font(.system(size: zoom(10.5), weight: .medium))
+            .foregroundStyle(Color.primary.opacity(0.5))
+            .padding(.horizontal, zoom(7)).frame(height: zoom(25))
             .modifier(WorkspaceRowSurface())
         }
         .buttonStyle(.plain).padding(.top, zoom(9))
@@ -1125,19 +1145,20 @@ struct RepositoryWorkspace: View {
                 }
                 .pickerStyle(.inline)
             } label: {
-                Text(branchOrder.label).font(zoom.font(.caption2).weight(.semibold))
+                Image(systemName: branchOrder == .ascending ? "arrow.up" : "arrow.down")
+                    .font(.system(size: zoom(11)))
+                    .foregroundStyle(.secondary)
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
             .fixedSize()
-            .frame(minWidth: zoom(33), minHeight: zoom(28))
-            .background(theme.workspace.panel, in: RoundedRectangle(cornerRadius: zoom(6)))
+            .frame(minWidth: zoom(23), minHeight: zoom(28))
             .modifier(WorkspaceRowSurface())
             .accessibilityLabel("Sort branches")
             .accessibilityValue(branchOrder.label)
             .help("Sort branches by name")
         }
-        .padding(.horizontal, zoom(9))
+        .padding(.horizontal, zoom(5))
         .padding(.top, zoom(11))
         .padding(.bottom, zoom(8))
     }
@@ -1242,7 +1263,7 @@ struct RepositoryWorkspace: View {
     }
 
     private func branchIndent(_ depth: Int) -> CGFloat {
-        CGFloat(min(depth, 5)) * 14
+        zoom(CGFloat(min(depth, 5)) * 12)
     }
 
     private func branchFolderLabel(_ folder: SidebarBranchRow.Folder, kind: RepositoryReference.Kind, isFiltering: Bool) -> some View {
@@ -1260,8 +1281,11 @@ struct RepositoryWorkspace: View {
                     .font(.system(size: zoom(8), weight: .semibold)).frame(width: zoom(9)).foregroundStyle(.tertiary)
                 Image(systemName: "folder").font(.system(size: zoom(12)))
                     .foregroundStyle(.secondary).frame(width: zoom(14))
-                Text(verbatim: folder.name).lineLimit(1).fontWeight(.medium)
+                Text(verbatim: folder.name + "/").lineLimit(1)
                 Spacer(minLength: zoom(2))
+                Text(folder.count.formatted())
+                    .font(.system(size: zoom(10.5), design: .monospaced))
+                    .foregroundStyle(.secondary)
                 if hiddenBehindCount > 0 { sidebarStatusIcon("arrow.down", color: .secondary) }
                 if containsHiddenCurrent {
                     sidebarStatusIcon("checkmark.circle.fill", color: theme.workspace.accent)
@@ -1269,7 +1293,7 @@ struct RepositoryWorkspace: View {
             }
             .foregroundStyle(containsHiddenCurrent ? theme.workspace.accent : Color.primary.opacity(0.9))
             .padding(.horizontal, zoom(7))
-            .frame(height: zoom(25))
+            .frame(height: zoom(29))
             .modifier(WorkspaceRowSurface())
         }
         .buttonStyle(.plain)
@@ -1305,7 +1329,7 @@ struct RepositoryWorkspace: View {
                                 isCurrent: Bool, selected: Bool, pinned: Bool) -> some View {
         let ref = badge.reference
         let location = isCurrent ? "checked-out local branch" : ref.locationLabel
-        let icon = pinned || ref.kind == .tag ? ref.kind.icon : "arrow.triangle.branch"
+        let icon = ref.kind.icon
         let status = [pinned ? "Pinned" : nil, badge.behindDetail].compactMap { $0 }.joined(separator: ", ")
         let hint = [ref.name, location, badge.behindDetail, String(ref.commitID.prefix(7))]
             .compactMap { $0 }.joined(separator: " · ")
@@ -1313,7 +1337,7 @@ struct RepositoryWorkspace: View {
             Image(systemName: icon)
                 .font(.system(size: zoom(11), weight: .medium))
                 .frame(width: zoom(14))
-                .foregroundStyle(isCurrent ? theme.workspace.accent : .secondary)
+                .foregroundStyle(selected ? theme.workspace.accent : .secondary)
             Text(verbatim: displayName ?? badge.name)
                 .lineLimit(1)
                 .truncationMode(pinned ? .middle : .tail)
@@ -1325,10 +1349,10 @@ struct RepositoryWorkspace: View {
                 sidebarStatusIcon("checkmark", color: theme.pull.mint)
             }
         }
-        .fontWeight(isCurrent ? .medium : .regular)
-        .foregroundStyle(.primary)
-        .padding(.leading, zoom(23))
-        .frame(maxWidth: .infinity, minHeight: zoom(25), alignment: .leading)
+        .fontWeight(selected ? .medium : .regular)
+        .foregroundStyle(selected || isCurrent ? Color.primary : Color.primary.opacity(0.76))
+        .padding(.leading, zoom(7))
+        .frame(maxWidth: .infinity, minHeight: zoom(30), alignment: .leading)
         .contentShape(Rectangle())
         .modifier(BranchDragControl(reference: ref, repository: tab.root, onSelect: selectReference, onCheckout: checkout, onDrop: proposeDrop))
         .contextMenu { referenceActions(ref) }
@@ -1563,6 +1587,7 @@ struct RepositoryWorkspace: View {
 }
 
 private struct IntegrationBar: View {
+    @Environment(\.repositoryActivity) private var activity
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let integration: GitIntegration
@@ -1585,16 +1610,16 @@ private struct IntegrationBar: View {
                 }
             }
             Spacer()
-            Button("Continue \(integration.title)") {
+            Button(zoomed: "Continue \(integration.title)", progress: activity == .continueIntegration ? "Continuing…" : nil) {
                 perform(.continueIntegration(integration))
             }
             .disabled(hasConflicts || isBusy)
             if integration != .merge {
-                Button("Skip commit…") { confirmingSkip = true }
+                Button(zoomed: "Skip commit…", progress: activity == .skipIntegration ? "Skipping…" : nil) { confirmingSkip = true }
                     .disabled(isBusy)
 
             }
-            Button("Abort…") { confirmingAbort = true }
+            Button(zoomed: "Abort…", progress: activity == .abortIntegration ? "Aborting…" : nil) { confirmingAbort = true }
                 .disabled(isBusy)
         }
         .padding(.horizontal, zoom(12))
@@ -1656,6 +1681,7 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
     }
 
     let snapshot: RepositorySnapshot
+    let resetSidebarWidth: () -> Void
     let pins: [RepositoryReference]
     let togglePin: (RepositoryReference) -> Void
     let selectedReference: RepositoryReference?
@@ -1712,7 +1738,8 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
                 GeometryReader { geometry in
                     let availableWidth = geometry.size.width / zoom.scale
                     let maximumWidth = max(190, availableWidth - 188)
-                    let preferred = savedInspectorWidth > 0 ? savedInspectorWidth : 316
+                    let automaticWidth = min(312, max(242, availableWidth * 0.25))
+                    let preferred = savedInspectorWidth > 0 ? savedInspectorWidth : automaticWidth
                     let width = min(max(190, dragWidth ?? preferred), maximumWidth)
                     HStack(spacing: 0) {
                         Group {
@@ -1871,6 +1898,16 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
                 }
                 alignedHistoryColumns(HistoryColumnHeader(columns: columns, resize: resizeHistoryColumn),
                                       columns: columns, viewportWidth: viewportWidth)
+                    .contextMenu {
+                        Button("Reset History Layout") {
+                            resetSidebarWidth()
+                            savedInspectorWidth = 0
+                            for column in HistoryColumn.allCases {
+                                resizeHistoryColumn(column, width: 0, finished: true)
+                            }
+                            graphOffset = 0
+                        }
+                    }
                 historyTable(graph, columns: columns, viewportWidth: viewportWidth)
                 if columns.graphScrollLimit > 0 {
                     alignedHistoryColumns(HistoryGraphFooter(columns: columns, graphOffset: scaledGraphOffset),
@@ -1986,10 +2023,10 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
         let focusedGhost = badge.isUpstreamGhost && selectedReference?.id == badge.reference.id
         let color = snapshot.colors.graphColor(for: badge.ghostOf ?? badge.reference, using: theme)
         let shape = RoundedRectangle(cornerRadius: zoom(5))
-        let background = current ? theme.workspace.accent.opacity(0.16) : Color.primary.opacity(0.055)
+        let background = current ? theme.workspace.commitButton : Color.primary.opacity(0.075)
         return locationLabel(badge)
             .font(.system(size: zoom(11), weight: current ? .medium : .regular, design: .monospaced))
-            .foregroundStyle(current ? theme.workspace.accent : Color.primary.opacity(0.76))
+            .foregroundStyle(current ? (theme == .trugit ? .white : theme.workspace.commitButtonLabel) : Color.primary.opacity(0.76))
             .padding(.horizontal, zoom(5))
             .padding(.vertical, zoom(2))
             .background(badge.isUpstreamGhost ? color.opacity(focusedGhost ? 0.15 : 0.04) : background, in: shape)
@@ -2046,6 +2083,7 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
 }
 
 private struct CommitInspector<BranchInfo: View>: View {
+    @Environment(AvatarPreferences.self) private var avatars
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2058,7 +2096,7 @@ private struct CommitInspector<BranchInfo: View>: View {
     @ViewBuilder let branchInfo: () -> BranchInfo
     let viewDiff: (CommitFile) -> Void
 
-    @AppStorage(PreferenceKey.historyTree) private var tree = true
+    @AppStorage(PreferenceKey.historyTree) private var tree = false
     @AppStorage(PreferenceKey.historyDescending) private var descending = false
     @State private var all = false
     @State private var files: [CommitFile] = []
@@ -2067,6 +2105,7 @@ private struct CommitInspector<BranchInfo: View>: View {
     @State private var error: String?
     @State private var section: Section = .commit
     @State private var parentsExpanded = false
+    @State private var lineCounts: GitHistory.LineCounts?
     @State private var preview: DiffRequest?
     @Namespace private var selectedSection
 
@@ -2091,11 +2130,14 @@ private struct CommitInspector<BranchInfo: View>: View {
         VStack(spacing: 0) {
             if activeDiffPath != nil { sectionPicker }
             WorkspaceScrollView {
-                LazyVStack(alignment: .leading, spacing: zoom(12)) {
+                LazyVStack(alignment: .leading, spacing: zoom(6)) {
                     if section == .commit || activeDiffPath == nil {
-                        overview
-                        branchInfo()
-                        parents
+                        VStack(alignment: .leading, spacing: zoom(10)) {
+                            overview
+                            branchInfo()
+                            parents
+                        }
+                        .padding(.vertical, zoom(10))
                     }
                     if section == .files || activeDiffPath == nil {
                         filesHeading
@@ -2108,7 +2150,8 @@ private struct CommitInspector<BranchInfo: View>: View {
                         .buttonStyle(.link)
                     }
                 }
-                .padding(zoom(13))
+                .padding(.horizontal, zoom(14))
+                .padding(.vertical, zoom(6))
                 .transition(.opacity)
             }
         }
@@ -2125,6 +2168,13 @@ private struct CommitInspector<BranchInfo: View>: View {
             DiffView(selection: DiffSelection(request: request, sources: [request.source]),
                      snapshotID: request.id, chooseSource: { _ in }, close: { preview = nil }, quickLook: true)
                 .frame(width: 768, height: 490)
+        }
+        .task(id: commit.id) {
+            // Avoid computing diffs for every row passed during keyboard navigation.
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled else { return }
+            let totals = try? await GitHistory.lineCounts(in: root, for: commit)
+            if !Task.isCancelled { lineCounts = totals }
         }
         .task(id: all) {
             do {
@@ -2189,32 +2239,62 @@ private struct CommitInspector<BranchInfo: View>: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private func caption(_ title: String) -> some View {
+        Text(verbatim: title.uppercased())
+            .font(.system(size: zoom(10.5), weight: .medium))
+            .tracking(zoom(0.7))
+            .foregroundStyle(Color.primary.opacity(0.52))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: title))
+    }
+
     private var filesHeading: some View {
-        HStack {
-            Text(all ? "Files at this commit" : "Changed files")
-                .font(zoom.font(.callout).weight(.semibold))
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 0)
-            if !files.isEmpty {
-                Text(files.count.formatted())
-                    .font(zoom.font(.caption).monospacedDigit())
-                    .foregroundStyle(.secondary)
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: zoom(6)) {
+                filesTitle
+                Spacer(minLength: 0)
+                layoutControls
+            }
+            VStack(alignment: .leading, spacing: zoom(6)) {
+                filesTitle
+                layoutControls
             }
         }
+        .padding(.vertical, zoom(10))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { theme.workspace.divider.frame(height: 1).padding(.horizontal, -zoom(14)) }
+        .overlay(alignment: .bottom) { theme.workspace.divider.frame(height: 1).padding(.horizontal, -zoom(14)) }
+    }
+
+    private var filesTitle: some View {
+        HStack(spacing: zoom(6)) {
+            caption(all ? "Files at this commit" : "Changed files").accessibilityAddTraits(.isHeader)
+            if let lineCounts, !all, lineCounts.additions + lineCounts.deletions > 0 {
+                if lineCounts.additions > 0 {
+                    Text("+\(lineCounts.additions)").foregroundStyle(theme.patch.addition)
+                        .accessibilityLabel(lineCounts.additions == 1 ? "1 addition" : "\(lineCounts.additions) additions")
+                }
+                if lineCounts.deletions > 0 {
+                    Text("−\(lineCounts.deletions)").foregroundStyle(theme.patch.deletion)
+                        .accessibilityLabel(lineCounts.deletions == 1 ? "1 deletion" : "\(lineCounts.deletions) deletions")
+                }
+            } else if let displayed {
+                Text(displayed.files.count.formatted()).foregroundStyle(.secondary)
+            }
+        }
+        .font(.system(size: zoom(10.5), design: .monospaced))
+        .help("\(files.count) changed files")
     }
 
     private var overview: some View {
         VStack(alignment: .leading, spacing: zoom(8)) {
             HStack(spacing: zoom(7)) {
-                Text(commitKind)
-                    .font(zoom.font(.caption2).weight(.semibold))
-                    .textCase(.uppercase).tracking(0.7)
-                    .foregroundStyle(.secondary)
+                caption(commitKind)
                 Spacer(minLength: 0)
                 copySHA
             }
             Text(commit.subject)
-                .font(.system(size: zoom(15), weight: .semibold))
+                .font(.system(size: zoom(14), weight: .semibold))
                 .lineSpacing(zoom(2))
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
@@ -2241,7 +2321,7 @@ private struct CommitInspector<BranchInfo: View>: View {
 
     private var commitKind: String {
         if unpublished { return "Unpushed commit" }
-        return commit.parents.count > 1 ? "Merge commit" : "Commit"
+        return commit.parents.count > 1 ? "Merge commit" : "Selected commit"
     }
 
     private var copySHA: some View {
@@ -2260,17 +2340,17 @@ private struct CommitInspector<BranchInfo: View>: View {
             .accessibilityLabel("Copy full SHA")
             .help("Copy full SHA · " + commit.id)
         }
-        .font(zoom.font(.caption))
-        .padding(.leading, zoom(6)).padding(.trailing, zoom(2))
-        .background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: zoom(5)))
+        .font(.system(size: zoom(11), design: .monospaced))
+        .foregroundStyle(.secondary)
         .fixedSize()
     }
 
     private var metadata: some View {
         HStack(spacing: zoom(5)) {
-            AuthorAvatar(name: commit.author, size: 20, identity: commit.avatarIdentity)
-                .accessibilityHidden(true)
-            Text(commit.author).fontWeight(.medium).help(commit.author)
+            if avatars.appearance.preset(for: commit.avatarIdentity) != nil || AuthorBrand.isDevin(commit.author) {
+                AuthorAvatar(name: commit.author, size: 16, identity: commit.avatarIdentity)
+            }
+            Text(commit.author).help(commit.author)
             if let date = commit.date {
                 metadataSeparator
                 Text(date, format: .dateTime.month(.abbreviated).day().hour().minute())
@@ -2278,7 +2358,7 @@ private struct CommitInspector<BranchInfo: View>: View {
                     .layoutPriority(1)
             }
         }
-        .font(zoom.font(.caption))
+        .font(.system(size: zoom(11.5)))
         .foregroundStyle(.secondary)
         .lineLimit(1)
     }
@@ -2291,70 +2371,53 @@ private struct CommitInspector<BranchInfo: View>: View {
     @ViewBuilder
     private var parents: some View {
         if let first = commit.parents.first {
-            VStack(alignment: .leading, spacing: zoom(5)) {
+            VStack(spacing: zoom(3)) {
+                parentRow(first, title: commit.parents.count == 1 ? "Parent" : "First parent")
                 if commit.parents.count > 1 {
                     Button {
                         withAnimation(WorkspaceMotion.selection(reduceMotion: reduceMotion)) {
                             parentsExpanded.toggle()
                         }
                     } label: {
-                        HStack(spacing: zoom(5)) {
-                            Text("Parents").fontWeight(.semibold)
+                        HStack {
+                            caption("Merged in")
                             Spacer(minLength: 0)
-                            Text("\(commit.parents.count) commits").monospacedDigit()
+                            Text("\(commit.parents.count - 1)")
                             Image(systemName: "chevron.down")
-                                .font(.system(size: zoom(8), weight: .semibold))
                                 .rotationEffect(.degrees(parentsExpanded ? 180 : 0))
-                                .accessibilityHidden(true)
                         }
                         .foregroundStyle(.secondary)
-                        .padding(.horizontal, zoom(2))
-                        .frame(minHeight: zoom(21))
+                        .frame(minHeight: zoom(20))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityValue(parentsExpanded ? "Expanded" : "Collapsed")
-                }
-                VStack(spacing: 0) {
-                    parentRow(first, first: true)
                     if parentsExpanded {
                         ForEach(Array(commit.parents.dropFirst().enumerated()), id: \.offset) { _, parent in
-                            theme.workspace.divider.frame(height: 1)
-                            parentRow(parent, first: false)
+                            parentRow(parent, title: "Merged parent")
                         }
-                        .transition(.opacity)
                     }
-                }
-                .background(theme.workspace.panel, in: RoundedRectangle(cornerRadius: zoom(9)))
-                .overlay {
-                    RoundedRectangle(cornerRadius: zoom(9))
-                        .strokeBorder(theme.workspace.divider)
-                        .allowsHitTesting(false)
                 }
             }
             .font(zoom.font(.caption))
         }
     }
 
-    private func parentRow(_ parent: String, first: Bool) -> some View {
+    private func parentRow(_ parent: String, title: String) -> some View {
         let names = references.filter { $0.commitID == parent }.map(\.name).joined(separator: ", ")
-        let relationship = first ? (commit.parents.count == 1 ? "Parent" : "First parent") : "Merged in"
         return Button { onRevealParent(parent) } label: {
             HStack(spacing: zoom(6)) {
-                Text(parent.prefix(7)).monospaced().foregroundStyle(theme.workspace.accent)
+                caption(title)
                 Spacer(minLength: 0)
-                Text(names.isEmpty ? relationship : names)
-                    .foregroundStyle(.secondary).lineLimit(1)
-                Image(systemName: "arrow.up.right").foregroundStyle(.secondary)
-                    .accessibilityHidden(true)
+                Text(parent.prefix(7)).font(.system(size: zoom(11.5), design: .monospaced))
+                    .foregroundStyle(Color.primary.opacity(0.7))
             }
-            .padding(.horizontal, zoom(8))
-            .frame(minHeight: zoom(25))
+            .frame(minHeight: zoom(20))
             .contentShape(Rectangle())
         }
         .buttonStyle(InspectorFileRowStyle())
-        .accessibilityLabel(relationship + ", " + parent.prefix(7))
-        .help("Reveal " + parent + " in history")
+        .accessibilityLabel(title + ", " + parent.prefix(7))
+        .help("Reveal " + parent + " in history" + (names.isEmpty ? "" : " · " + names))
         .contextMenu {
             Button("Copy Commit SHA") { copyGitText(parent) }
         }
@@ -2363,20 +2426,20 @@ private struct CommitInspector<BranchInfo: View>: View {
     @ViewBuilder
     private var changedFiles: some View {
         if let displayed {
-            let counts = Dictionary(grouping: files, by: \.status)
-            HStack(spacing: zoom(8)) {
-                ForEach(counts.keys.sorted { $0.rawValue < $1.rawValue }, id: \.self) { status in
-                    Label("\(counts[status]?.count ?? 0) \(status.rawValue.lowercased())", systemImage: status.icon)
-                        .foregroundStyle(statusColor(status, using: theme))
+            HStack(spacing: zoom(6)) {
+                Button { descending.toggle() } label: {
+                    Image(systemName: descending ? "arrow.up" : "arrow.down")
+                        .frame(width: zoom(18), height: zoom(20))
+                        .contentShape(Rectangle())
                 }
-                if files.isEmpty { Text("No changed files").foregroundStyle(.secondary) }
+                .buttonStyle(.plain).accessibilityLabel("Reverse file order")
+                .help("Reverse file order")
+                if files.isEmpty && !all { Text("No changed files") }
+                Spacer(minLength: 0)
+                Toggle("View all files", isOn: $all).toggleStyle(.checkbox).controlSize(.small)
             }
             .font(zoom.font(.caption))
-
-            ViewThatFits(in: .horizontal) {
-                HStack { layoutControls; Spacer(minLength: zoom(2)); allToggle }
-                VStack(alignment: .leading, spacing: zoom(5)) { layoutControls; allToggle }
-            }
+            .foregroundStyle(.secondary)
             if tree && !displayed.folders.isEmpty {
                 let folders = Set(displayed.folders.keys)
                 let allExpanded = folders.isSubset(of: expanded)
@@ -2393,18 +2456,29 @@ private struct CommitInspector<BranchInfo: View>: View {
         }
     }
 
-    private var allToggle: some View { Toggle("View all files", isOn: $all).toggleStyle(.checkbox).font(zoom.font(.caption)).fixedSize() }
     private var layoutControls: some View {
-        HStack {
-            Button { descending.toggle() } label: {
-                Image(systemName: descending ? "arrow.up" : "arrow.down")
-            }.buttonStyle(.plain).accessibilityLabel("Reverse file order")
-            Picker("File layout", selection: $tree) {
-                Label("Path", systemImage: "list.bullet").tag(false)
-                Label("Tree", systemImage: "list.bullet.indent").tag(true)
-            }.pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
-                .tint(theme == .trugit ? .gray : theme.workspace.accent)
+        HStack(spacing: 0) {
+            layoutButton("Path", isTree: false)
+            layoutButton("Tree", isTree: true)
         }
+        .padding(zoom(2))
+        .background(theme.workspace.history, in: RoundedRectangle(cornerRadius: zoom(6)))
+        .overlay { RoundedRectangle(cornerRadius: zoom(6)).strokeBorder(theme.workspace.divider).allowsHitTesting(false) }
+        .fixedSize()
+    }
+
+    private func layoutButton(_ title: String, isTree: Bool) -> some View {
+        let selected = tree == isTree
+        return Button { tree = isTree } label: {
+            Text(title)
+                .font(.system(size: zoom(10.5), weight: .medium))
+                .foregroundStyle(selected ? .primary : .secondary)
+                .frame(width: zoom(40), height: zoom(21))
+                .background(Color.primary.opacity(selected ? 0.12 : 0), in: RoundedRectangle(cornerRadius: zoom(4)))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func fileRow(_ row: FileHierarchy<CommitFile>.Row) -> some View {
@@ -2438,6 +2512,20 @@ private struct CommitInspector<BranchInfo: View>: View {
                               source: file.unchanged ? .unchanged(commit) : .commit(commit))
     }
 
+    private func fileIcon(_ name: String) -> some View {
+        let icon: (String, Color) = switch (name as NSString).pathExtension.lowercased() {
+        case "md", "txt", "rtf": ("doc.text", theme.pull.mint)
+        case "json", "jsonc": ("curlybraces", theme.pull.amber)
+        case "yml", "yaml", "swift", "ts", "tsx", "js", "jsx", "html", "css": ("chevron.left.forwardslash.chevron.right", theme.pull.blue)
+        case "jpg", "jpeg", "png", "webp", "svg", "gif": ("photo", theme.pull.violet)
+        default: ("doc", .secondary)
+        }
+        return Image(systemName: icon.0)
+            .foregroundStyle(icon.1)
+            .frame(width: zoom(14))
+            .accessibilityHidden(true)
+    }
+
     private func fileButton(_ row: FileHierarchy<CommitFile>.Row) -> some View {
         let selected = row.file?.path == activeDiffPath && activeDiffPath != nil
         let isExpanded = expanded.contains(row.path)
@@ -2458,14 +2546,14 @@ private struct CommitInspector<BranchInfo: View>: View {
                     Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
                     Image(systemName: isExpanded ? "folder.fill" : "folder")
                 } else {
-                    Image(systemName: "doc.text")
+                    fileIcon(name)
                 }
                 VStack(alignment: .leading, spacing: zoom(2)) {
                     Text(!tree && row.file?.originalPath != nil ? path : name)
-                        .fontWeight(selected ? .semibold : .medium)
+                        .font(.system(size: zoom(11.5), weight: selected ? .semibold : .regular, design: .monospaced))
                         .lineLimit(1).truncationMode(.middle)
                     if !tree && !folder.isEmpty {
-                        Text(folder).font(zoom.font(.caption2))
+                        Text(folder + "/").font(.system(size: zoom(10), design: .monospaced))
                             .foregroundStyle(.secondary)
                             .lineLimit(1).truncationMode(.middle)
                     }
@@ -2473,13 +2561,21 @@ private struct CommitInspector<BranchInfo: View>: View {
                 Spacer(minLength: 0)
                 let counts = Dictionary(grouping: row.files.filter { !$0.unchanged }, by: \.status)
                 ForEach(counts.keys.sorted { $0.rawValue < $1.rawValue }, id: \.self) { status in
-                    Label(row.file == nil ? "\(counts[status]?.count ?? 0)" : status.rawValue, systemImage: status.icon)
-                        .font(zoom.font(.caption2)).foregroundStyle(statusColor(status, using: theme))
+                    let color = statusColor(status, using: theme)
+                    let count = counts[status]?.count ?? 0
+                    Text(row.file == nil ? "\(count)" : String(status.rawValue.prefix(1)))
+                        .font(.system(size: zoom(10), weight: .medium, design: .monospaced))
+                        .foregroundStyle(color)
+                        .padding(.horizontal, zoom(4))
+                        .frame(minWidth: zoom(16), minHeight: zoom(16))
+                        .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: zoom(4)))
+                        .accessibilityLabel(row.file == nil ? "\(count) " + status.rawValue : status.rawValue)
+                        .help(status.rawValue)
                 }
             }
             .padding(.horizontal, zoom(6))
-            .padding(.leading, tree ? zoom(CGFloat(max(0, components.count - 1)) * 10) : 0)
-            .frame(minHeight: zoom(24))
+            .padding(.leading, tree ? zoom(CGFloat(min(6, max(0, components.count - 1))) * 10) : 0)
+            .frame(minHeight: zoom(tree ? 26 : 40))
             .contentShape(Rectangle())
         }
         .buttonStyle(InspectorFileRowStyle(selected: selected))
@@ -2499,8 +2595,8 @@ private struct WorkspaceRowSurface: ViewModifier {
     var current = false
 
     private var fill: Color {
-        if selected { return theme.workspace.selection }
-        if current { return .white.opacity(hovered && isEnabled ? 0.11 : 0.07) }
+        if selected { return theme == .trugit ? .white.opacity(0.095) : theme.workspace.selection }
+        if current && hovered && isEnabled { return .white.opacity(0.085) }
         if hovered && isEnabled { return .white.opacity(0.055) }
         return .clear
     }
@@ -2516,13 +2612,60 @@ private struct WorkspaceRowSurface: ViewModifier {
     }
 }
 
+private struct ToolbarOutline: View {
+    @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.appTheme) private var theme
+    var selected = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: zoom(8))
+        return shape.fill(selected ? theme.workspace.accent.opacity(0.18) : .white.opacity(0.045))
+            .overlay {
+                shape.strokeBorder(selected ? theme.workspace.accent.opacity(0.45) : .white.opacity(0.09))
+            }
+    }
+}
+
+struct WorkspaceActionsButton: View {
+    @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let title: String
+    let showing: Bool
+    var working = false
+    let toggle: () -> Void
+
+    var body: some View {
+        Button(action: toggle) {
+            HStack(spacing: zoom(6)) {
+                Text(title).font(.system(size: zoom(13), weight: .regular)).actionGlimmer(working)
+                Image(systemName: working ? "hourglass" : "chevron.down")
+                    .font(.system(size: zoom(10), weight: .medium))
+                    .rotationEffect(.degrees(showing ? 180 : 0))
+                    .foregroundStyle(showing ? .primary : .secondary)
+                    .accessibilityHidden(true)
+            }
+            .padding(.horizontal, zoom(13))
+            .frame(height: zoom(31))
+            .background { ToolbarOutline(selected: showing) }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(WorkspaceToolbarButtonStyle())
+        .fixedSize()
+        .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: showing)
+        .accessibilityLabel(title)
+        .accessibilityValue(working ? "Working…" : showing ? "Expanded" : "Collapsed")
+        .workspaceDropdownAnchor(.actions)
+    }
+}
+
 private struct WorkspaceToolbarButtonStyle: ButtonStyle {
+    var working = false
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .modifier(WorkspaceRowSurface(selected: configuration.isPressed))
-            .opacity(isEnabled ? 1 : 0.4)
+            .modifier(WorkspaceRowSurface(selected: configuration.isPressed || working))
+            .opacity(isEnabled || working ? 1 : 0.4)
     }
 }
 
@@ -2533,13 +2676,15 @@ struct WidthDivider: NSViewRepresentable {
     let width: CGFloat
     let limits: ClosedRange<CGFloat>
     var growsLeft = false
+    var showsGripOnHoverOnly = false
     var collapse: (() -> Void)? = nil
     let resize: (CGFloat, Bool) -> Void
 
     func makeNSView(context: Context) -> Handle { Handle() }
 
     func updateNSView(_ handle: Handle, context: Context) {
-        if handle.theme != theme {
+        if handle.theme != theme || handle.showsGripOnHoverOnly != showsGripOnHoverOnly {
+            handle.showsGripOnHoverOnly = showsGripOnHoverOnly
             handle.theme = theme
             handle.needsDisplay = true
         }
@@ -2560,6 +2705,7 @@ struct WidthDivider: NSViewRepresentable {
         var width: CGFloat = 294
         var limits: ClosedRange<CGFloat> = 0...294
         var growsLeft = false
+        var showsGripOnHoverOnly = false
         var resize: ((CGFloat, Bool) -> Void)?
         var collapse: (() -> Void)?
         private static let collapseDistance: CGFloat = 44
@@ -2577,6 +2723,7 @@ struct WidthDivider: NSViewRepresentable {
         required init?(coder: NSCoder) { nil }
 
         override func draw(_ dirtyRect: NSRect) {
+            if showsGripOnHoverOnly && !hovered { return }
             NSColor(theme.workspace.sidebar).setFill()
             bounds.fill()
             NSColor(theme.workspace.divider).setFill()

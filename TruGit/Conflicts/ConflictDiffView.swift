@@ -11,6 +11,7 @@ struct ConflictResolutionWorkspace: View {
     let branch: String
     let snapshotID: UUID
     let changes: [FileChange]
+    @Environment(\.repositoryActivity) private var activity
     let busy: Bool
     var initialPath: String? = nil
     let leave: () -> Void
@@ -236,7 +237,9 @@ struct ConflictResolutionWorkspace: View {
                 guard unresolved.isEmpty, !busy else { return }
                 continueIntegration()
             } label: {
-                Text("Continue \(integration.title)")
+                let continuing = activity == .continueIntegration
+                Text(continuing ? "Continuing…" : "Continue \(integration.title)")
+                    .actionGlimmer(continuing)
                     .font(.system(size: zoom(12), weight: .semibold))
                     .frame(maxWidth: .infinity, minHeight: zoom(24))
             }
@@ -244,10 +247,10 @@ struct ConflictResolutionWorkspace: View {
             .tint(theme.workspace.commitButton)
             .disabled(!unresolved.isEmpty || busy)
             HStack {
-                Button(zoomed: "Abort…") { confirmation = .abort }
+                Button(zoomed: "Abort…", progress: activity == .abortIntegration ? "Aborting…" : nil) { confirmation = .abort }
                 Spacer(minLength: 0)
                 if integration != .merge {
-                    Button(zoomed: "Skip commit…") { confirmation = .skip }
+                    Button(zoomed: "Skip commit…", progress: activity == .skipIntegration ? "Skipping…" : nil) { confirmation = .skip }
                 }
             }
             .buttonStyle(.borderless)
@@ -334,6 +337,7 @@ struct ConflictDiffView: View {
     let integration: GitIntegration
     let branch: String
     let snapshotID: UUID
+    @Environment(\.repositoryActivity) private var activity
     let busy: Bool
     let save: (GitConflict, ConflictResolution) -> Void
     let close: () -> Void
@@ -511,7 +515,8 @@ struct ConflictDiffView: View {
     }
 
     private var stageButton: some View {
-        Button(zoomed: "Save and Stage") { stage() }
+        let staging = activity == .resolve(request.path, workingCopy: false)
+        return Button(zoomed: "Save and Stage", progress: staging ? "Staging…" : nil) { stage() }
             .buttonStyle(.borderedProminent)
             .tint(theme.workspace.commitButton)
             .controlSize(.small)
@@ -794,7 +799,8 @@ struct ConflictDiffView: View {
                 fileOption(.right, label: document.right == nil ? "Right · Delete file" : "Right · " + oldTitle)
             }
             .disabled(busy || state.stale)
-            Button("Stage Current Working Copy") { save(document, .workingCopy) }
+            let staging = activity == .resolve(request.path, workingCopy: true)
+            Button(zoomed: "Stage Current Working Copy", progress: staging ? "Staging…" : nil) { save(document, .workingCopy) }
                 .disabled(busy || state.stale)
             WholeFileResult(document: document, choice: state.fileChoice, root: request.root,
                             loadText: { if state.draft == nil { state.draft = MergeDraft(file: $0) } })

@@ -4,7 +4,7 @@ import SwiftUI
 private enum HistoryGraphStroke {
     static let laneInset: CGFloat = 16
     static let trailingLaneInset: CGFloat = 12
-    static let laneSpacing: CGFloat = 20
+    static let laneSpacing: CGFloat = 16
     static let width: CGFloat = 1.75
     static let dash: [CGFloat] = [2, 3]
 
@@ -48,7 +48,7 @@ private struct HistoryGraphGeometry {
         switch segment.style {
         case .commit:
             color = BranchColors.graph(colorIndex ?? segment.color, using: theme)
-                .withAlphaComponent(emphasized ? 0.96 : 0.60)
+                .withAlphaComponent(emphasized ? 0.9 : 0.45)
         case .workingTree:
             color = theme.branches.workingTree.withAlphaComponent(emphasized ? 1 : 0.76)
         }
@@ -85,7 +85,14 @@ enum HistoryColumn: CaseIterable {
         }
     }
 
-    var heading: String { self == .date ? "Date" : title }
+    func heading(width: CGFloat) -> String {
+        switch self {
+        case .refs where width < 102: "Refs"
+        case .message where width < 125: "Message"
+        case .date: "Date"
+        default: title
+        }
+    }
 
     func width(_ proposed: CGFloat) -> CGFloat {
         min(limits.upperBound, max(limits.lowerBound, proposed))
@@ -105,25 +112,26 @@ struct HistoryColumns: Equatable {
             + HistoryGraphStroke.trailingLaneInset
         self.lanesWidth = zoom(lanesWidth)
         self.zoom = zoom
-        let refs = min(188, max(104, width * 0.21))
-        let graph = HistoryColumn.graph.width(min(width * 0.22, max(70, min(156, lanesWidth))))
-        let author = HistoryColumn.author.width(min(140, width * 0.17))
-        let date = HistoryColumn.date.width(min(124, width * 0.17))
-        let automatic: [HistoryColumn: CGFloat] = [
-            .refs: refs, .graph: graph, .message: width - refs - graph - author - date,
-            .author: author, .date: date
-        ]
-        let widths: [HistoryColumn: CGFloat] = HistoryColumn.allCases.reduce(into: [:]) { widths, column in
-            let savedWidth = preferred[column] ?? 0
-            widths[column] = zoom(column.width(savedWidth > 0 ? savedWidth : automatic[column, default: 0]))
+        func resolved(_ column: HistoryColumn, fallback: CGFloat) -> CGFloat {
+            let saved = preferred[column, default: 0]
+            return column.width(saved > 0 ? saved : fallback)
         }
-        self.widths = widths
-        totalWidth = HistoryColumn.allCases.reduce(0) { $0 + widths[$1, default: 0] }
+
+        // Resolve the other columns first so a saved width never steals space from the date.
+        let refs = resolved(.refs, fallback: min(200, max(94, width * 0.21)))
+        let graph = resolved(.graph, fallback: min(76, width * 0.14))
+        let author = resolved(.author, fallback: min(116, width * 0.15))
+        let date = resolved(.date, fallback: 96)
+        let message = resolved(.message, fallback: width - refs - graph - author - date)
+        widths = [.refs: zoom(refs), .graph: zoom(graph), .message: zoom(message),
+                  .author: zoom(author), .date: zoom(date)]
+        totalWidth = zoom(refs + graph + message + author + date)
     }
 
     subscript(_ column: HistoryColumn) -> CGFloat { widths[column] ?? zoom(column.limits.lowerBound) }
     var refs: CGFloat { self[.refs] }
-    var referenceLabelWidth: CGFloat { max(0, refs - zoom(10)) }
+    var referenceInset: CGFloat { zoom(refs >= zoom(160) ? 12 : 5) }
+    var referenceLabelWidth: CGFloat { max(0, refs - referenceInset - zoom(4)) }
     var graph: CGFloat { self[.graph] }
     var graphRange: Range<CGFloat> { refs..<(refs + graph) }
     var message: CGFloat { self[.message] }
@@ -149,24 +157,24 @@ struct HistoryColumnHeader: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: zoom(31))
-        .background(theme.workspace.sidebar)
+        .frame(height: zoom(29))
+        .background(theme.workspace.history.overlay(Color.primary.opacity(0.022)))
         .overlay(alignment: .bottom) { theme.workspace.divider.opacity(0.65).frame(height: 1) }
     }
 
     private func heading(_ column: HistoryColumn) -> some View {
-        Text(column.heading.uppercased())
+        Text(column.heading(width: columns[column] / zoom.scale).uppercased())
             .font(.system(size: zoom(10.5), weight: .semibold))
             .tracking(zoom(0.6))
             .lineLimit(1)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(Color.primary.opacity(0.48))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: column == .date ? .trailing : .leading)
-            .padding(.leading, zoom(column == .graph ? 12 : 6))
-            .padding(.trailing, zoom(column == .date ? 13 : 8))
+            .padding(.leading, column == .refs ? columns.referenceInset : zoom(6))
+            .padding(.trailing, zoom(column == .date ? 16 : 6))
             .frame(width: columns[column])
             .clipped()
             .overlay(alignment: .trailing) {
-                WidthDivider(label: column.title + " column width", width: columns[column] / zoom.scale, limits: column.limits) {
+                WidthDivider(label: column.title + " column width", width: columns[column] / zoom.scale, limits: column.limits, showsGripOnHoverOnly: true) {
                     resize(column, $0, $1)
                 }.frame(width: zoom(8))
             }
@@ -502,7 +510,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             let identifier = NSUserInterfaceItemIdentifier("historyRow")
             let view = tableView.makeView(withIdentifier: identifier, owner: self) as? HistoryRowView ?? HistoryRowView()
             view.identifier = identifier
-            view.updateAppearance(theme: parent.theme, zoom: parent.zoom)
+            view.accent = NSColor(parent.theme.workspace.accent)
             view.pointerOver = (tableView as? HistoryTableView)?.hoveredRow == row
             return view
         }
@@ -843,16 +851,9 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
 }
 
 private final class HistoryRowView: NSTableRowView {
-    private var accent = NSColor.controlAccentColor
-    private var zoom = AppZoom.percent100
+    var accent = NSColor.controlAccentColor
     var pointerOver = false {
         didSet { if pointerOver != oldValue { needsDisplay = true } }
-    }
-
-    func updateAppearance(theme: AppTheme, zoom: AppZoom) {
-        accent = NSColor(theme.workspace.accent)
-        self.zoom = zoom
-        needsDisplay = true
     }
 
     override func drawBackground(in dirtyRect: NSRect) {
@@ -867,12 +868,8 @@ private final class HistoryRowView: NSTableRowView {
     }
 
     override func drawSelection(in dirtyRect: NSRect) {
-        NSColor.labelColor.withAlphaComponent(isEmphasized ? 0.09 : 0.065).setFill()
+        accent.withAlphaComponent(isEmphasized ? 0.15 : 0.10).setFill()
         bounds.fill()
-        let stripe = NSRect(x: bounds.minX, y: bounds.minY + zoom(6), width: zoom(2.5),
-                            height: max(0, bounds.height - zoom(12)))
-        accent.withAlphaComponent(isEmphasized ? 1 : 0.72).setFill()
-        NSBezierPath(roundedRect: stripe, xRadius: zoom(1.25), yRadius: zoom(1.25)).fill()
     }
 }
 
@@ -1082,7 +1079,7 @@ private final class CommitCell: NSTableCellView {
     private var row: CommitGraph.Row?
     private var head = false
     private var unpublished = false
-    private var initials = ""
+    private var hasAvatar: Bool { customAvatar != nil || authorGlyph != nil }
     private var authorGlyph: NSImage?
     private var customAvatar: NSImage?
     private var theme = AppTheme.trugit
@@ -1100,6 +1097,8 @@ private final class CommitCell: NSTableCellView {
         subject.textColor = NSColor.labelColor.withAlphaComponent(0.88)
         addSubview(subject)
         publication.toolTip = "This commit appears only in local history among the fetched branches."
+        publication.alignment = .center
+        publication.wantsLayer = true
         addSubview(publication)
         for field in [author, date] {
             field.textColor = .secondaryLabelColor
@@ -1120,23 +1119,16 @@ private final class CommitCell: NSTableCellView {
         self.head = head
         self.theme = theme
         self.unpublished = unpublished
-        initials = row.commit.authorInitials
         customAvatar = preset.flatMap { NSImage(named: $0.assetName) }
         authorGlyph = AuthorBrand.isDevin(row.commit.author) ? Self.devinGlyph : nil
-        let subjectFont = NSFont.systemFont(ofSize: zoom(12.5), weight: .regular)
-        subject.font = subjectFont
+        subject.font = .systemFont(ofSize: zoom(12.5), weight: .regular)
         publication.font = .monospacedSystemFont(ofSize: zoom(10.5), weight: .regular)
-        publication.textColor = NSColor(theme.workspace.accent)
+        publication.textColor = NSColor(theme.pull.amber)
+        publication.layer?.backgroundColor = NSColor(theme.pull.amber).withAlphaComponent(0.14).cgColor
+        publication.layer?.cornerRadius = zoom(4)
         author.font = .systemFont(ofSize: zoom(11.5), weight: .regular)
         date.font = .monospacedSystemFont(ofSize: zoom(11), weight: .regular)
-        if row.commit.parents.count > 1 {
-            let label = NSMutableAttributedString(string: "⑂ Merge  ", attributes: [.foregroundColor: NSColor.systemMint])
-            label.append(NSAttributedString(string: row.commit.mergeRoute ?? row.commit.subject))
-            label.addAttribute(.font, value: subjectFont, range: NSRange(location: 0, length: label.length))
-            subject.attributedStringValue = label
-        } else {
-            subject.stringValue = row.commit.subject
-        }
+        subject.stringValue = row.commit.mergeRoute ?? row.commit.subject
         author.stringValue = row.commit.author
         date.stringValue = row.commit.date?.formatted(date: .numeric, time: .omitted) ?? ""
         date.toolTip = row.commit.date?.formatted(date: .complete, time: .shortened)
@@ -1198,18 +1190,19 @@ private final class CommitCell: NSTableCellView {
         let textHeight = zoom(18)
         let y = (bounds.height - textHeight) / 2
         let messageX = c.graphRange.upperBound
-        host?.frame = CGRect(x: zoom(5), y: zoom(3), width: c.referenceLabelWidth, height: bounds.height - zoom(6))
+        host?.frame = CGRect(x: c.referenceInset, y: zoom(3), width: c.referenceLabelWidth, height: bounds.height - zoom(6))
         layoutMessage(from: messageX + zoom(5), to: messageX + c.message - zoom(5), y: y, height: textHeight)
-        let authorX = messageX + c.message + zoom(25)
-        author.frame = CGRect(x: authorX, y: y, width: max(0, c.author - zoom(31)), height: textHeight)
+        let authorInset = zoom(hasAvatar ? 25 : 5)
+        let authorX = messageX + c.message + authorInset
+        author.frame = CGRect(x: authorX, y: y, width: max(0, c.author - authorInset - zoom(6)), height: textHeight)
         date.frame = CGRect(x: messageX + c.message + c.author + zoom(4), y: y,
-                            width: max(0, c.date - zoom(17)), height: textHeight)
+                            width: max(0, c.date - zoom(19)), height: textHeight)
     }
 
     private func layoutMessage(from start: CGFloat, to end: CGFloat, y: CGFloat, height: CGFloat) {
         let spacing = zoom(6)
         let stashWidth = stashBadge.map { $0.width(for: zoom) + spacing } ?? 0
-        let publicationWidth = publication.intrinsicContentSize.width
+        let publicationWidth = publication.intrinsicContentSize.width + zoom(10)
         let showsPublication = unpublished && end - start - stashWidth >= zoom(66) + publicationWidth + spacing
         let reserved = stashWidth + (showsPublication ? publicationWidth + spacing : 0)
         let subjectWidth = max(0, end - start - reserved)
@@ -1218,7 +1211,8 @@ private final class CommitCell: NSTableCellView {
         let badgeX = start + min(subject.intrinsicContentSize.width, subjectWidth) + spacing
         publication.isHidden = !showsPublication
         if showsPublication {
-            publication.frame = CGRect(x: badgeX, y: y, width: publicationWidth, height: height)
+            let badgeHeight = publication.intrinsicContentSize.height
+            publication.frame = CGRect(x: badgeX, y: bounds.midY - badgeHeight / 2, width: publicationWidth, height: badgeHeight)
         }
         if let stashBadge {
             let stashX = badgeX + (showsPublication ? publicationWidth + spacing : 0)
@@ -1256,7 +1250,9 @@ private final class CommitCell: NSTableCellView {
         super.draw(dirtyRect)
         guard let row, let cg = NSGraphicsContext.current?.cgContext else { return }
         drawGraph(of: row, in: cg)
-        drawAuthorAvatar(at: CGPoint(x: author.frame.minX - zoom(11), y: bounds.midY), in: cg)
+        if hasAvatar {
+            drawAuthorAvatar(at: CGPoint(x: author.frame.minX - zoom(11), y: bounds.midY), in: cg)
+        }
     }
 
     private func drawGraph(of row: CommitGraph.Row, in cg: CGContext) {
@@ -1297,12 +1293,12 @@ private final class CommitCell: NSTableCellView {
     }
 
     private func drawNode(at center: CGPoint, tint: NSColor, isMerge: Bool, in cg: CGContext) {
-        let radius = zoom(head || isMerge ? 4.5 : 3.75)
+        let radius = zoom(isMerge ? 4.25 : 5.25)
         let dot = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
         let surface = NSColor(theme.workspace.history)
         cg.setLineDash(phase: 0, lengths: [])
         if head || graphSelected {
-            let ring = dot.insetBy(dx: -zoom(3.75), dy: -zoom(3.75))
+            let ring = dot.insetBy(dx: -zoom(3), dy: -zoom(3))
             let ringColor = head ? NSColor(theme.workspace.accent) : tint
             cg.setFillColor(surface.cgColor)
             cg.fillEllipse(in: ring)
@@ -1314,9 +1310,11 @@ private final class CommitCell: NSTableCellView {
         }
         cg.setFillColor((isMerge ? surface : tint).cgColor)
         cg.fillEllipse(in: dot)
-        cg.setStrokeColor((isMerge ? tint : surface).cgColor)
-        cg.setLineWidth(zoom(isMerge ? 1.6 : 1))
-        cg.strokeEllipse(in: dot)
+        if isMerge {
+            cg.setStrokeColor(tint.cgColor)
+            cg.setLineWidth(zoom(2))
+            cg.strokeEllipse(in: dot)
+        }
     }
 
     private func drawAuthorAvatar(at center: CGPoint, in cg: CGContext) {
@@ -1328,8 +1326,6 @@ private final class CommitCell: NSTableCellView {
             drawCustomAvatar(customAvatar, at: center, radius: radius, in: cg)
         } else if let authorGlyph {
             drawAuthorGlyph(authorGlyph, at: center, size: zoom(10))
-        } else if !initials.isEmpty {
-            drawInitials(at: center, radius: radius)
         }
     }
 
@@ -1348,22 +1344,6 @@ private final class CommitCell: NSTableCellView {
         let height = glyph.size.height * scale
         let rect = NSRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
         glyph.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-    }
-
-    private func drawInitials(at center: CGPoint, radius: CGFloat) {
-        let label = initials as NSString
-        let pointSize = min(zoom(10.5), radius)
-        var attributes: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: pointSize, weight: .bold),
-            .foregroundColor: NSColor.labelColor.withAlphaComponent(0.92)
-        ]
-        let availableWidth = radius * 2 - zoom(3)
-        let labelWidth = label.size(withAttributes: attributes).width
-        if labelWidth > availableWidth {
-            attributes[.font] = NSFont.systemFont(ofSize: pointSize * availableWidth / labelWidth, weight: .bold)
-        }
-        let size = label.size(withAttributes: attributes)
-        label.draw(at: CGPoint(x: center.x - size.width / 2, y: center.y - size.height / 2), withAttributes: attributes)
     }
 }
 

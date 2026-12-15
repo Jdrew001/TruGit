@@ -40,6 +40,35 @@ enum WorkspaceMotion {
     }
 }
 
+extension View {
+    /// Apply to the label so the highlight follows the glyphs and leaves the button hit area intact.
+    func actionGlimmer(_ active: Bool = true) -> some View {
+        modifier(ActionGlimmer(active: active))
+    }
+}
+
+private struct ActionGlimmer: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        if active && !reduceMotion {
+            content.mask {
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
+                    let cycle = 1.5
+                    let phase = tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: cycle) / cycle
+                    let center = phase * 1.7 - 0.35
+                    LinearGradient(colors: [.white.opacity(0.58), .white, .white.opacity(0.58)],
+                                   startPoint: UnitPoint(x: center - 0.4, y: 0.5),
+                                   endPoint: UnitPoint(x: center + 0.4, y: 0.5))
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
+
 struct ThemePalette {
     struct Workspace {
         let history: Color

@@ -73,8 +73,6 @@ struct GitCommit: Identifiable, Hashable, Sendable {
 
     var avatarIdentity: AvatarIdentity { .commit(name: author, email: authorEmail) }
 
-    var authorInitials: String { author.split(whereSeparator: \.isWhitespace).compactMap(\.first).prefix(2).map { String($0).uppercased() }.joined() }
-
     var shortID: String { String(id.prefix(7)) }
 }
 
@@ -298,6 +296,25 @@ enum GitHistory {
             let path = String(decoding: record, as: UTF8.self)
             return changed[path] ?? CommitFile(path: path, originalPath: nil, unchanged: true, status: .changed)
         }
+    }
+
+    struct LineCounts {
+        let additions: Int
+        let deletions: Int
+    }
+
+    static func lineCounts(in root: URL, for commit: GitCommit) async throws -> LineCounts {
+        let trees = TreeComparison(base: commit.parents.first, tip: commit.id)
+        let options = ["--shortstat", "-M", "--no-ext-diff", "--no-textconv", "--no-color"]
+        let data = try await GitRepository.git(trees.arguments(options: options), in: root, environment: ["LC_ALL": "C"])
+        // Shortstat omits zero counts and includes binary files only in the file count.
+        let fields = String(decoding: data, as: UTF8.self).split(separator: ",")
+        func count(_ suffix: String) -> Int {
+            guard let field = fields.first(where: { $0.contains(suffix) }),
+                  let number = field.split(separator: " ").first else { return 0 }
+            return Int(number) ?? 0
+        }
+        return LineCounts(additions: count("(+)"), deletions: count("(-)"))
     }
 
     static func files(in root: URL, for commit: GitCommit) async throws -> [CommitFile] {

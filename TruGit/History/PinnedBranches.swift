@@ -22,7 +22,7 @@ struct PinnedBranchesBar: View {
                 Spacer(minLength: 0)
             } else {
                 ScrollView(.horizontal) {
-                    HStack(spacing: zoom(6)) {
+                    HStack(spacing: zoom(8)) {
                         ForEach(pins) { branch in chip(branch) }
                     }
                 }
@@ -32,8 +32,8 @@ struct PinnedBranchesBar: View {
             }
         }
         .padding(.horizontal, zoom(10))
-        .frame(height: zoom(34))
-        .background(.primary.opacity(0.015))
+        .frame(height: zoom(39))
+        .background(theme.workspace.sidebar.opacity(0.72))
         .overlay(alignment: .bottom) { theme.workspace.divider.opacity(0.55).frame(height: 1) }
     }
 
@@ -42,7 +42,7 @@ struct PinnedBranchesBar: View {
             HStack(spacing: zoom(5)) {
                 Image(systemName: pins.isEmpty ? "pin" : "pin.fill")
                 if pins.isEmpty || !compact {
-                    Text(pins.isEmpty ? "Pin branches" : "Pinned:")
+                    Text(pins.isEmpty ? "Pin branches" : "Pinned")
                 }
                 if !pins.isEmpty {
                     Image(systemName: "chevron.down").font(.system(size: zoom(8), weight: .semibold))
@@ -68,7 +68,7 @@ struct PinnedBranchesBar: View {
     }
 
     private func chip(_ branch: RepositoryReference) -> some View {
-        let selected = selectedID == branch.id
+        let selected = selectedID == branch.id || (selectedID == nil && snapshot.isCheckedOut(branch))
         let tint = theme.workspace.accent
         let behind = branch.upstreamBehindCount
         return Button { select(branch) } label: {
@@ -84,12 +84,15 @@ struct PinnedBranchesBar: View {
                 if behind > 0 { BranchBehindCount(count: behind).foregroundStyle(.secondary) }
             }
             .font(.system(size: zoom(11), weight: selected ? .medium : .regular, design: .monospaced))
-            .foregroundStyle(selected ? tint : .secondary)
+            .foregroundStyle(selected ? tint : .primary.opacity(0.74))
             .frame(maxWidth: zoom(210))
-            .padding(.horizontal, zoom(8))
-            .frame(height: zoom(25))
-            .background(selected ? tint.opacity(0.16) : .primary.opacity(hoveredPin == branch.id ? 0.09 : 0.045),
-                        in: RoundedRectangle(cornerRadius: zoom(6)))
+            .padding(.horizontal, zoom(10))
+            .frame(height: zoom(23))
+            .background(.primary.opacity(hoveredPin == branch.id ? 0.10 : selected ? 0 : 0.055), in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(selected ? tint.opacity(0.45) : .primary.opacity(0.08))
+                    .allowsHitTesting(false)
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

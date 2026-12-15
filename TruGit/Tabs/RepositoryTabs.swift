@@ -1,5 +1,36 @@
 import SwiftUI
 
+/// The visible control for a running Git operation, scoped to its repository tab.
+enum RepositoryActivity: Equatable {
+    case pull, push, actions
+    case commit(amending: Bool, andPush: Bool), discard
+    case stage(Set<String>?), unstage(Set<String>?)
+    case resolve(String, workingCopy: Bool)
+    case continueIntegration, skipIntegration, abortIntegration
+
+    init(_ action: GitBranchAction) {
+        switch action {
+        case .pull: self = .pull
+        case .push, .publish: self = .push
+        case .worktree(.commit(let draft, _, let destination)):
+            self = .commit(amending: draft.amendment != nil, andPush: destination != nil)
+        case .worktree(.stage(let paths)): self = .stage(paths.map(Set.init))
+        case .worktree(.unstage(let paths)): self = .unstage(paths.map(Set.init))
+        case .worktree(.discardUnstaged): self = .discard
+        case .resolve(let file, .workingCopy): self = .resolve(file.path, workingCopy: true)
+        case .resolve(let file, _): self = .resolve(file.path, workingCopy: false)
+        case .continueIntegration: self = .continueIntegration
+        case .skipIntegration: self = .skipIntegration
+        case .abortIntegration: self = .abortIntegration
+        default: self = .actions
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var repositoryActivity: RepositoryActivity?
+}
+
 struct CommitJump: Equatable {
     let id = UUID()
     let commitID: String
@@ -34,7 +65,7 @@ final class RepositoryTab: Identifiable {
     }
     var selection: RepositorySelection? = .history
     var pushingTo: String?
-    var commitActivity: CommitActivity?
+    var activity: RepositoryActivity?
     var switchUndo: SwitchStep?
     var switchRedo: SwitchStep?
     var referenceFilter = ""

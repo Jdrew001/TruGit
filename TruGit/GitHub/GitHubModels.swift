@@ -50,6 +50,27 @@ struct GitHubRepository: Hashable, Identifiable, Sendable {
 
 struct GitHubUser: Decodable, Sendable { let login: String }
 
+struct PullRequestLink {
+    let id = UUID()
+    let repository: GitHubRepository
+    let number: Int
+
+    init(repository: GitHubRepository, number: Int) {
+        self.repository = repository
+        self.number = number
+    }
+
+    init?(_ text: String) {
+        guard let url = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              url.scheme?.lowercased() == "https", url.host?.lowercased() == "github.com",
+              url.user == nil, url.password == nil, url.port == nil else { return nil }
+        let path = url.path.split(separator: "/")
+        guard path.count >= 4, path[2] == "pull", let number = Int(path[3]), number > 0,
+              let repository = GitHubRepository(remoteURL: "https://github.com/\(path[0])/\(path[1])") else { return nil }
+        self.init(repository: repository, number: number)
+    }
+}
+
 enum PullRequestStatus: String {
     case open = "Open", draft = "Draft", closed = "Closed", merged = "Merged"
 
@@ -158,6 +179,8 @@ struct GitHubPull: Decodable, Identifiable, Sendable {
     let user: GitHubUser?
     let head: Branch
     let base: Branch
+    let mergeable: Bool?
+    let rebaseable: Bool?
     let state: String
     let draft: Bool?
     let mergedAt: String?
@@ -175,6 +198,24 @@ struct GitHubPull: Decodable, Identifiable, Sendable {
     }
 }
 
+enum PullMergeMethod: String, Sendable {
+    case merge, squash, rebase
+
+    var title: String {
+        switch self {
+        case .merge: "Create a merge commit"
+        case .squash: "Squash and merge"
+        case .rebase: "Rebase and merge"
+        }
+    }
+}
+
+struct PullMergeTarget: Identifiable, Sendable {
+    let pull: GitHubPull
+    let access: PullActionPermissions
+    var id: Int { pull.number }
+}
+
 struct PullActionPermissions: Sendable {
     enum Role: String, Decodable, Sendable {
         case admin = "ADMIN", maintain = "MAINTAIN", write = "WRITE", triage = "TRIAGE", read = "READ"
@@ -183,6 +224,26 @@ struct PullActionPermissions: Sendable {
     let role: Role?
     let canClose: Bool
     let isAuthor: Bool
+    let mergeMethods: [PullMergeMethod]
+    let mergeState: String?
+
+    func methods(for pull: GitHubPull) -> [PullMergeMethod] {
+        guard pull.state == "open", pull.status == .open,
+              role == .write || role == .maintain || role == .admin else { return [] }
+        return mergeMethods.filter { $0 != .rebase || pull.rebaseable != false }
+    }
+
+    func mergeBlocker(for pull: GitHubPull) -> String? {
+        if pull.mergeable == false || mergeState == "DIRTY" {
+            return "Resolve the merge conflicts before merging."
+        }
+        switch mergeState {
+        case "CLEAN", "HAS_HOOKS", "UNSTABLE", "BEHIND": return nil
+        case "BLOCKED": return "GitHub is blocking this merge. Check required reviews, checks and branch rules."
+        case "DRAFT": return "Mark this pull request ready for review before merging."
+        default: return "GitHub hasn’t confirmed merge readiness yet. Refresh the pull request and try again."
+        }
+    }
 
     func reviewDecisions(for pull: GitHubPull) -> [ReviewDecision] {
         guard pull.state == "open", role != nil else { return [] }
@@ -275,6 +336,15 @@ struct PullFile: Decodable, Identifiable, Sendable {
 
 enum ReviewDecision: String, CaseIterable {
     case comment = "COMMENT", approve = "APPROVE", changes = "REQUEST_CHANGES"
+
+    var icon: String {
+        switch self {
+        case .comment: "bubble.left"
+        case .approve: "checkmark.circle"
+        case .changes: "exclamationmark.bubble"
+        }
+    }
+
     var title: String {
         switch self {
         case .comment: "Comment"

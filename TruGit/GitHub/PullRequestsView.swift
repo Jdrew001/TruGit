@@ -7,6 +7,8 @@ struct PullRequestsView: View {
     let root: URL
     let remotes: [String]
     let branch: String
+    let didMerge: (String) -> Void
+    @Binding var linkedPull: PullRequestLink?
     let back: () -> Void
     @AppStorage("pullRequestSidebarExpanded") private var showsInbox = true
     @Environment(\.openSettings) private var openSettings
@@ -17,7 +19,6 @@ struct PullRequestsView: View {
     @State private var discovering = true
     @State private var discoveryError: String?
     @State private var discoveryAttempt = 0
-    @State private var linkedPull: PullRequestLink?
     @State private var enteringLink = false
 
     private var activeRepo: GitHubRepository? { linkedPull?.repository ?? selectedRepo }
@@ -45,7 +46,7 @@ struct PullRequestsView: View {
                         let session = BrowserSession(apiHost: GitHubAPI.baseURL, repo: activeRepo,
                                                      account: account.generation, link: linkedPull?.id)
                         PullBrowser(api: api, login: account.login, session: session, remotes: repos, branch: branch,
-                                    root: root, showsInbox: $showsInbox, linkedNumber: linkedPull?.number)
+                                    root: root, showsInbox: $showsInbox, linkedNumber: linkedPull?.number, didMerge: didMerge)
                             .id(session)
                     } else if discovering { ProgressView() }
                     else {
@@ -153,27 +154,6 @@ private struct BrowserSession: Hashable {
     let link: UUID?
 }
 
-private struct PullRequestLink {
-    let id = UUID()
-    let repository: GitHubRepository
-    let number: Int
-
-    init(repository: GitHubRepository, number: Int) {
-        self.repository = repository
-        self.number = number
-    }
-
-    init?(_ text: String) {
-        guard let url = URLComponents(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
-              url.scheme?.lowercased() == "https", url.host?.lowercased() == "github.com",
-              url.user == nil, url.password == nil, url.port == nil else { return nil }
-        let path = url.path.split(separator: "/")
-        guard path.count >= 4, path[2] == "pull", let number = Int(path[3]), number > 0,
-              let repository = GitHubRepository(remoteURL: "https://github.com/\(path[0])/\(path[1])") else { return nil }
-        self.init(repository: repository, number: number)
-    }
-}
-
 private struct OpenPullRequestLinkSheet: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.dismiss) private var dismiss
@@ -223,6 +203,7 @@ private struct PullBrowser: View {
     let remotes: [GitHubRepository]
     let branch: String
     let root: URL
+    let didMerge: (String) -> Void
     @Binding var showsInbox: Bool
     @State private var filter = "open"
     @State private var order = PullRequestOrder.updated
@@ -248,13 +229,14 @@ private struct PullBrowser: View {
     @State private var closeError: String?
 
     init(api: GitHubAPI, login: String, session: BrowserSession, remotes: [GitHubRepository], branch: String, root: URL,
-         showsInbox: Binding<Bool>, linkedNumber: Int?) {
+         showsInbox: Binding<Bool>, linkedNumber: Int?, didMerge: @escaping (String) -> Void) {
         self.api = api
         self.login = login
         self.session = session
         self.remotes = remotes
         self.branch = branch
         self.root = root
+        self.didMerge = didMerge
         _showsInbox = showsInbox
         _selections = State(initialValue: linkedNumber.map { ["open": .linked($0)] } ?? [:])
     }
@@ -414,7 +396,13 @@ private struct PullBrowser: View {
         if let selected = selection.number {
             PullDetailView(api: api, repo: repo, number: selected, login: login, refresh: detailRevision,
                            closing: closingNumber == selected, didSubmitReview: refreshInbox,
-                           requestClose: { requestClosing(selected) })
+                           requestClose: { requestClosing(selected) },
+                           didMerge: { pull in
+                               guard session.account == account.generation else { return }
+                               didMerge("Merged #\(pull.number) into \(repo.id):\(pull.base.refName)")
+                               detailRevision += 1
+                               refreshInbox()
+                           })
                 .id(selected)
         } else if case .excluded(let number) = selection {
             ContentUnavailableView("Pull request #\(number) is no longer in these results", systemImage: "line.3.horizontal.decrease",
@@ -970,7 +958,7 @@ private struct PullInboxRow: View {
     @ViewBuilder
     private var reviewLabels: some View {
         if pull.status != .open { PullStatus(status: pull.status) }
-        if closing { ProgressView().controlSize(.small).accessibilityHidden(true) }
+        if closing { Text("Closing…").font(zoom.font(.caption)).actionGlimmer() }
         if let review {
             if let outcome = review.outcome {
                 let (icon, color): (String, Color) = switch outcome {

@@ -37,7 +37,7 @@ struct GitErrorDetails: View {
                 Spacer(minLength: zoom(4))
                 if let retry {
                     Button(action: retry) {
-                        Label(retrying ? "Retrying…" : "Retry", systemImage: "arrow.clockwise")
+                        Label(retrying ? "Retrying…" : "Retry", systemImage: "arrow.clockwise").actionGlimmer(retrying)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)

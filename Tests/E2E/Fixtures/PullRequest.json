@@ -82,6 +82,7 @@
     ]
   },
   "writes": {
+    "/repos/example/review/pulls/42/merge": { "merged": true, "sha": "fed321" },
     "/repos/example/review/issues/42/comments": {},
     "/repos/example/review/pulls/42/reviews": {},
     "/repos/example/review/pulls/42/comments/3/replies": {},

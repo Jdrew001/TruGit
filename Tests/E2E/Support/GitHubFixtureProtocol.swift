@@ -50,9 +50,12 @@ final class GitHubFixtureProtocol: URLProtocol {
                         let current = (pages?[path]?["body"] ?? pull) as? [String: Any]
                         let author = (current?["user"] as? [String: String])?["login"]
                         let login = ProcessInfo.processInfo.environment["TRUGIT_FIXTURE_LOGIN"]
-                        payload = ["data": ["repository": ["viewerPermission": "WRITE", "pullRequest": [
-                            "viewerCanClose": current?["state"] as? String == "open", "viewerDidAuthor": author == login
-                        ]]]]
+                        payload = ["data": ["repository": [
+                            "viewerPermission": "WRITE", "mergeCommitAllowed": true,
+                            "squashMergeAllowed": true, "rebaseMergeAllowed": true,
+                            "pullRequest": ["viewerCanClose": current?["state"] as? String == "open",
+                                            "viewerDidAuthor": author == login, "mergeStateStatus": "CLEAN"]
+                        ]]]
                     }
                 } else if let response = pages?[pageKey], let body = response["body"] {
                     status = response["status"] as? Int ?? 200
@@ -60,7 +63,7 @@ final class GitHubFixtureProtocol: URLProtocol {
                 } else {
                     payload = try emptyPersonalReviews(fields)
                 }
-            } else if let method = request.httpMethod, method == "POST" || method == "PATCH" {
+            } else if let method = request.httpMethod, method == "POST" || method == "PATCH" || method == "PUT" {
                 guard let ledger = ProcessInfo.processInfo.environment["TRUGIT_REQUEST_LOG"],
                       let writes = responses["writes"] as? [String: Any], let result = writes[route] else {
                     throw URLError(.unsupportedURL)
@@ -68,9 +71,18 @@ final class GitHubFixtureProtocol: URLProtocol {
                 let fields = try JSONSerialization.jsonObject(with: try bodyData())
                 let receipt: [String: Any] = ["method": method, "path": route, "fields": fields]
                 try JSONSerialization.data(withJSONObject: receipt).write(to: URL(fileURLWithPath: ledger), options: .atomic)
-                if method == "PATCH" {
+                status = (responses["writeStatus"] as? [String: Int])?[route] ?? 200
+                let merged = method == "PUT" && route.hasSuffix("/merge") && status == 200
+                    && (result as? [String: Any])?["merged"] as? Bool == true
+                if (method == "PATCH" && status == 200) || merged {
                     var updated = responses
-                    updated["pull"] = result
+                    if merged, var closed = pull as? [String: Any] {
+                        closed["state"] = "closed"
+                        closed["merged_at"] = "2026-12-14T12:00:00Z"
+                        updated["pull"] = closed
+                    } else {
+                        updated["pull"] = result
+                    }
                     try JSONSerialization.data(withJSONObject: updated)
                         .write(to: URL(fileURLWithPath: fixture), options: .atomic)
                 }

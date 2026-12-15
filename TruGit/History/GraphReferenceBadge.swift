@@ -87,20 +87,24 @@ struct GraphReferenceBadge: Identifiable, Sendable {
         }
     }
 
+    // Keep the overflow calculation in sync with both stacks in BranchLocationLabel.
+    static let iconSpacing: CGFloat = 6
+
     func width(checkedOut: Bool) -> CGFloat {
         let checkedOut = checkedOut && !isUpstreamGhost
         let font = NSFont.monospacedSystemFont(ofSize: 11, weight: checkedOut ? .medium : .regular)
         let nameWidth = (name as NSString).size(withAttributes: [.font: font]).width
-        let leadingWidth: CGFloat = checkedOut ? 13 : reference.kind == .tag ? 17 : 0
+        let gap = Self.iconSpacing
+        let leadingWidth: CGFloat = checkedOut ? 10 + gap : reference.kind == .tag ? 14 + gap : 0
         let trailingWidth: CGFloat
         if behindCount > 0 {
-            trailingWidth = CGFloat(16 + String(behindCount).count * 6)
+            trailingWidth = gap + CGFloat(13 + String(behindCount).count * 6)
         } else {
-            trailingWidth = showsLocationGlyph(checkedOut: checkedOut) ? 17 : 0
+            trailingWidth = showsLocationGlyph(checkedOut: checkedOut) ? 14 + gap : 0
         }
         let pairedWidth: CGFloat
-        if remotes.count > 1 { pairedWidth = 19 }
-        else { pairedWidth = reference.kind != .remote && !remotes.isEmpty ? 14 : 0 }
+        if remotes.count > 1 { pairedWidth = 19 + gap }
+        else { pairedWidth = reference.kind != .remote && !remotes.isEmpty ? 14 + gap : 0 }
         return ceil(nameWidth) + 10 + leadingWidth + trailingWidth + pairedWidth
     }
 
@@ -152,9 +156,10 @@ struct BranchLocationLabel<MenuItems: View>: View {
     @ViewBuilder let menu: (RepositoryReference) -> MenuItems
 
     var body: some View {
-        HStack(spacing: 0) {
+        let gap = zoom(GraphReferenceBadge.iconSpacing)
+        HStack(spacing: gap) {
             target(badge.reference) {
-                HStack(spacing: zoom(3)) {
+                HStack(spacing: gap) {
                     if checkedOut {
                         Image(systemName: "checkmark").fontWeight(.bold).frame(width: zoom(10))
                     }
