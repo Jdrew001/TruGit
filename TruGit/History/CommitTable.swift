@@ -522,7 +522,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             let identifier = NSUserInterfaceItemIdentifier("historyRow")
             let view = tableView.makeView(withIdentifier: identifier, owner: self) as? HistoryRowView ?? HistoryRowView()
             view.identifier = identifier
-            view.accent = NSColor(parent.theme.workspace.accent)
+            view.theme = parent.theme
             view.pointerOver = (tableView as? HistoryTableView)?.hoveredRow == row
             return view
         }
@@ -863,7 +863,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
 }
 
 private final class HistoryRowView: NSTableRowView {
-    var accent = NSColor.controlAccentColor
+    var theme = AppTheme.defaultTheme
     var pointerOver = false {
         didSet { if pointerOver != oldValue { needsDisplay = true } }
     }
@@ -874,13 +874,13 @@ private final class HistoryRowView: NSTableRowView {
             NSColor.labelColor.withAlphaComponent(0.035).setFill()
             bounds.fill()
         }
-        NSColor.labelColor.withAlphaComponent(0.045).setFill()
+        NSColor(theme.workspace.subtle).setFill()
         let pixel = 1 / (window?.backingScaleFactor ?? 1)
         NSRect(x: bounds.minX, y: bounds.maxY - pixel, width: bounds.width, height: pixel).fill()
     }
 
     override func drawSelection(in dirtyRect: NSRect) {
-        accent.withAlphaComponent(isEmphasized ? 0.15 : 0.10).setFill()
+        NSColor(theme.workspace.selection).setFill()
         bounds.fill()
     }
 }
@@ -913,7 +913,7 @@ private final class HistoryCommitScrollView: NSScrollView {
 }
 
 final class HistoryTableView: NSTableView {
-    private(set) var theme = AppTheme.trugit
+    private(set) var theme = AppTheme.defaultTheme
     var zoom = AppZoom.percent100
 
     func applyTheme(_ theme: AppTheme) {
@@ -1094,7 +1094,7 @@ private final class CommitCell: NSTableCellView {
     private var hasAvatar: Bool { customAvatar != nil || authorGlyph != nil }
     private var authorGlyph: NSImage?
     private var customAvatar: NSImage?
-    private var theme = AppTheme.trugit
+    private var theme = AppTheme.defaultTheme
     var graphSelected = false {
         didSet {
             if oldValue != graphSelected { needsDisplay = true }
@@ -1106,20 +1106,17 @@ private final class CommitCell: NSTableCellView {
         super.init(frame: frame)
         subject.lineBreakMode = .byTruncatingTail
         subject.maximumNumberOfLines = 1
-        subject.textColor = NSColor.labelColor.withAlphaComponent(0.88)
         addSubview(subject)
         publication.toolTip = "This commit appears only in local history among the fetched branches."
         publication.alignment = .center
         publication.wantsLayer = true
         addSubview(publication)
         for field in [author, date] {
-            field.textColor = .secondaryLabelColor
             field.lineBreakMode = .byTruncatingTail
             field.maximumNumberOfLines = 1
             addSubview(field)
         }
         date.alignment = .right
-        date.textColor = NSColor.labelColor.withAlphaComponent(0.55)
     }
 
     required init?(coder: NSCoder) { nil }
@@ -1135,8 +1132,11 @@ private final class CommitCell: NSTableCellView {
         authorGlyph = AuthorBrand.isDevin(row.commit.author) ? Self.devinGlyph : nil
         subject.font = .systemFont(ofSize: zoom(12.5), weight: .regular)
         publication.font = .monospacedSystemFont(ofSize: zoom(10.5), weight: .regular)
+        subject.textColor = NSColor(theme.workspace.primary)
+        author.textColor = NSColor(theme.workspace.secondary)
+        date.textColor = NSColor(theme.workspace.muted)
         publication.textColor = NSColor(theme.pull.amber)
-        publication.layer?.backgroundColor = NSColor(theme.pull.amber).withAlphaComponent(0.14).cgColor
+        publication.layer?.backgroundColor = NSColor(theme.patch.warning).cgColor
         publication.layer?.cornerRadius = zoom(4)
         author.font = .systemFont(ofSize: zoom(11.5), weight: .regular)
         date.font = .monospacedSystemFont(ofSize: zoom(11), weight: .regular)
@@ -1518,12 +1518,12 @@ private struct WorkingChangeCounts {
             }
         }
 
-        var tint: Color {
+        func tint(in theme: AppTheme) -> Color {
             switch self {
-            case .modified: .orange
-            case .added: .green
-            case .deleted, .conflicted: .red
-            case .renamed: .cyan
+            case .modified: theme.pull.amber
+            case .added: theme.patch.addition
+            case .deleted, .conflicted: theme.patch.deletion
+            case .renamed: theme.workspace.accentText
             }
         }
     }
@@ -1581,12 +1581,12 @@ private struct WorkingTreeRow: View {
                 .foregroundStyle(rowAccent)
                 .padding(.horizontal, zoom(7))
                 .padding(.vertical, zoom(3))
-                .background(rowAccent.opacity(0.11), in: RoundedRectangle(cornerRadius: zoom(5)))
+                .background(theme.patch.added, in: RoundedRectangle(cornerRadius: zoom(5)))
                 .padding(.horizontal, zoom(5))
             ForEach(WorkingChangeCounts.Kind.allCases, id: \.self) { kind in
                 if let count = counts.values[kind] {
                     HStack(spacing: zoom(3)) {
-                        Image(systemName: kind.symbol).foregroundStyle(kind.tint)
+                        Image(systemName: kind.symbol).foregroundStyle(kind.tint(in: theme))
                         Text(count, format: .number)
                     }
                     .fixedSize()

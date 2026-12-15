@@ -195,7 +195,7 @@ struct GitHubAccountView: View {
             }
         }
         .padding(zoom(22)).frame(width: zoom(440)).background(theme.pull.rail, in: RoundedRectangle(cornerRadius: zoom(10)))
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(theme.colorScheme)
         .task { account.restore() }
     }
 

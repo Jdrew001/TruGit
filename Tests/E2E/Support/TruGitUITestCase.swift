@@ -29,6 +29,37 @@ class TruGitUITestCase: XCTestCase {
         XCTAssertEqual(zoom.value as? String, "\(percent) percent")
     }
 
+    let themeNames = [
+        "Sequoia Obsidian", "Sonoma Daylight", "Xcode Midnight", "Notes Warm Paper", "Linear Graphite",
+        "Monterey Deep Frost", "Cupertino OLED Pitch", "Sage Botanical", "Rose Quartz Dusk", "High-Contrast Accessibility"
+    ]
+
+    func openAppearance() -> XCUIElement {
+        app.typeKey(",", modifierFlags: .command)
+        if !app.popUpButtons["color-theme-picker"].exists { clickVisible(app.buttons["Appearance"]) }
+        let picker = app.popUpButtons["color-theme-picker"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 5))
+        return picker
+    }
+
+    func switchTheme(to name: String, captureSettings: Bool = false) {
+        let picker = openAppearance()
+        clickVisible(picker)
+        app.menuItems[name].click()
+        XCTAssertEqual(picker.value as? String, name)
+        let settings = app.windows.containing(.popUpButton, identifier: "color-theme-picker").firstMatch
+        if captureSettings { captureTheme("Settings " + name, window: settings) }
+        settings.buttons[XCUIIdentifierCloseWindow].click()
+        XCTAssertFalse(picker.exists)
+    }
+
+    func captureTheme(_ name: String, window: XCUIElement? = nil) {
+        let image = XCTAttachment(screenshot: (window ?? app.windows.firstMatch).screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
     func openPullRequestsWithList() {
         clickVisible(app.buttons["Pull Requests"])
         let showList = app.buttons["Show PR List"]

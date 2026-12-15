@@ -35,12 +35,13 @@ private struct WorkspaceModalSurface: ViewModifier {
         return content
             .font(.system(size: zoom(12.5)))
             .tint(theme.workspace.accent)
+            .preferredColorScheme(theme.colorScheme)
             .background {
-                shape.fill(theme.workspace.panel.opacity(reduceTransparency ? 1 : 0.95))
+                shape.fill(reduceTransparency ? theme.workspace.panel : theme.workspace.elevated)
                     .background(.regularMaterial, in: shape)
             }
             .clipShape(shape)
-            .overlay { shape.strokeBorder(.white.opacity(0.14)).allowsHitTesting(false) }
+            .overlay { shape.strokeBorder(theme.workspace.divider).allowsHitTesting(false) }
             .presentationBackground(.clear)
             .presentationCornerRadius(zoom(14))
     }
@@ -99,9 +100,9 @@ struct WorkspaceModalHeading: View {
             if let icon {
                 Image(systemName: icon)
                     .font(.system(size: zoom(17), weight: .medium))
-                    .foregroundStyle(destructive ? Color.red : theme.workspace.accent)
+                    .foregroundStyle(destructive ? theme.patch.deletion : theme.workspace.accent)
                     .frame(width: zoom(34), height: zoom(34))
-                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: zoom(8)))
+                    .background(theme.workspace.input, in: RoundedRectangle(cornerRadius: zoom(8)))
                     .accessibilityHidden(true)
             }
             Text(title).font(.system(size: zoom(15), weight: .semibold))
@@ -140,7 +141,7 @@ private struct WorkspaceDecisionCard: View {
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .padding(.horizontal, zoom(15)).padding(.vertical, zoom(11))
-            .background(.white.opacity(0.025))
+            .background(theme.workspace.card)
         }
         .frame(width: zoom(414))
     }
@@ -151,7 +152,7 @@ private struct WorkspaceDecisionCard: View {
         ForEach(decision.actions) { action in
             Button(action.title, role: action.destructive ? .destructive : nil) { choose(action) }
                 .buttonStyle(.borderedProminent)
-                .tint(action.destructive ? Color.red.opacity(0.82) : theme.workspace.accent)
+                .tint(action.destructive ? theme.patch.deletion.opacity(0.82) : theme.workspace.accent)
                 .disabled(!action.enabled)
                 .keyboardShortcut(decision.actions.count == 1 && !action.destructive ? .defaultAction : nil)
         }
@@ -195,7 +196,7 @@ struct WorkspaceNameDialog: View {
                 .disabled(!canSubmit)
             }
             .padding(.horizontal, zoom(15)).padding(.vertical, zoom(11))
-            .background(.white.opacity(0.025))
+            .background(theme.workspace.card)
         }
         .frame(width: zoom(414))
         .defaultFocus($editing, true)

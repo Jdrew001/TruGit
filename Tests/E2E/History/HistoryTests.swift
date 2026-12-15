@@ -488,7 +488,7 @@ final class HistoryTests: TruGitUITestCase {
         try repository.git("commit", "--allow-empty", "-m", "Update main")
         try repository.git("merge", "--no-ff", "-m", "Merge staging checklist", "feature/staging-checklist")
 
-        app.launchArguments += ["-appTheme", "cyberpunk2077", "-historyInspectorWidth", "246"]
+        app.launchArguments += ["-appTheme", "notes-warm-paper", "-historyInspectorWidth", "246"]
         launch()
         let graphTitle = app.tables["Commit history"].staticTexts[subject].firstMatch
         clickVisible(graphTitle)

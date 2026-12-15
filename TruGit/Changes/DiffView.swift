@@ -18,7 +18,7 @@ struct DiffView: View {
 
     private var request: DiffRequest { selection.request }
     private var layout: Binding<DiffLayout> { quickLook ? $previewLayout : $savedLayout }
-    private var syntax: CodeHighlighting { CodeHighlighting(path: request.path) }
+    private var syntax: CodeHighlighting { CodeHighlighting(path: request.path, theme: theme) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -136,7 +136,7 @@ struct DiffView: View {
         HStack(spacing: zoom(5)) {
             comparisonPicker
             layoutPicker.pickerStyle(.segmented).labelsHidden().controlSize(.small)
-                .tint(theme == .trugit ? .gray : theme.workspace.accent)
+                .tint(theme.workspace.accent)
             DiffToolbarButton(symbol: "text.alignleft", title: wrapsLines ? "Disable line wrap" : "Wrap lines",
                               selected: wrapsLines) { wrapsLines.toggle() }
             DiffToolbarButton(symbol: "document.on.document", title: "Copy file path", label: quickLook ? "Copy Path" : nil) {
@@ -156,7 +156,7 @@ struct DiffView: View {
                 ForEach(selection.sources, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented).labelsHidden().controlSize(.small)
-            .tint(theme == .trugit ? .gray : theme.workspace.accent)
+            .tint(theme.workspace.accent)
         }
     }
 

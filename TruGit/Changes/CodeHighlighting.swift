@@ -5,14 +5,14 @@ struct CodeHighlighting {
     private enum Token: String, CaseIterable {
         case comment, string, keyword, number, type, function, key, tag
 
-        var color: Color {
+        func color(in theme: AppTheme) -> Color {
             switch self {
-            case .comment: Color(red: 0.59, green: 0.66, blue: 0.73)
-            case .string: Color(red: 0.48, green: 0.83, blue: 0.44)
-            case .keyword: Color(red: 0.74, green: 0.58, blue: 0.98)
-            case .number: Color(red: 0.99, green: 0.67, blue: 0.35)
-            case .type, .tag: Color(red: 0.32, green: 0.83, blue: 0.75)
-            case .function, .key: Color(red: 0.37, green: 0.69, blue: 0.98)
+            case .comment: theme.workspace.secondary
+            case .string: theme.syntax.string
+            case .keyword: theme.syntax.keyword
+            case .number: theme.pull.amber
+            case .type, .tag: theme.syntax.type
+            case .function, .key: theme.workspace.accentText
             }
         }
     }
@@ -106,9 +106,11 @@ struct CodeHighlighting {
         }
     }
 
+    var theme: AppTheme
     private let expression: NSRegularExpression?
 
-    init(path: String) {
+    init(path: String, theme: AppTheme) {
+        self.theme = theme
         let rules = Language(path: path).rules
         let pattern = rules.map { token, expression in
             "(?<\(token.rawValue)>\(expression))"
@@ -129,7 +131,7 @@ struct CodeHighlighting {
 
             result.append(AttributedString(text[cursor..<range.lowerBound]))
             var colored = AttributedString(text[range])
-            colored.foregroundColor = token.color
+            colored.foregroundColor = token.color(in: theme)
             result.append(colored)
             cursor = range.upperBound
         }

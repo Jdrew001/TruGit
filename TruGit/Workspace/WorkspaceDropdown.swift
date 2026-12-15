@@ -55,12 +55,12 @@ struct WorkspaceDropdownHost<Content: View>: View {
                         .background {
                             ZStack {
                                 if !reduceTransparency { shape.fill(.regularMaterial) }
-                                shape.fill(theme.workspace.panel.opacity(reduceTransparency ? 1 : 0.95))
+                                shape.fill(reduceTransparency ? theme.workspace.panel : theme.workspace.elevated)
                             }
                             .shadow(color: .black.opacity(0.6), radius: zoom(24), y: zoom(12))
                         }
                         .overlay {
-                            shape.strokeBorder(.white.opacity(0.14)).allowsHitTesting(false)
+                            shape.strokeBorder(theme.workspace.divider).allowsHitTesting(false)
                         }
                         .padding(.leading, x).padding(.top, trigger.maxY + zoom(active == .repositories ? 7.5 : 6))
                         .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))

@@ -55,7 +55,7 @@ struct PullDetailView: View {
             }
             if let error = summaryError ?? error {
                 HStack {
-                    Text(error).font(zoom.font(.callout)).foregroundStyle(.orange).textSelection(.enabled)
+                    Text(error).font(zoom.font(.callout)).foregroundStyle(theme.pull.amber).textSelection(.enabled)
                     Spacer()
                     Button("Reload") { revision += 1 }
                 }.padding(zoom(8))
@@ -474,7 +474,7 @@ struct PullDetailView: View {
             }
             if pull.state == "open", access?.canClose == true {
                 ActionsDropdownDivider()
-                ActionsDropdownRow(title: "Close pull request…", icon: "xmark.circle", tint: .pink) {
+                ActionsDropdownRow(title: "Close pull request…", icon: "xmark.circle", tint: theme.patch.deletion) {
                     setActions(false)
                     requestClose()
                 }

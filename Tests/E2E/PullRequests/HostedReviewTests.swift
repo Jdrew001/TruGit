@@ -494,7 +494,7 @@ final class HostedReviewTests: TruGitUITestCase {
             ]
         }
 
-        app.launchArguments += ["-appTheme", "cyberpunk2077"]
+        app.launchArguments += ["-appTheme", "high-contrast-aaa"]
         openPR()
         let requested = app.buttons["pull-request-42"]
         let approved = app.buttons["pull-request-88"]

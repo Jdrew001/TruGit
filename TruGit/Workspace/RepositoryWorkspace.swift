@@ -284,7 +284,7 @@ struct RepositoryWorkspace: View {
         }
         .padding(.leading, 82).padding(.trailing, zoom(10)).frame(height: zoom(48))
         .background {
-            chromeBackground
+            chromeBackground(theme.workspace.titlebar)
         }
         .overlay(alignment: .bottom) { theme.workspace.divider.frame(height: 1).allowsHitTesting(false) }
     }
@@ -372,7 +372,7 @@ struct RepositoryWorkspace: View {
 
     private var conflictButton: some View {
         let count = snapshot.repository.changes.count { $0.staged == .conflict }
-        let tint = Color(red: 1, green: 0.80, blue: 0.22)
+        let tint = theme.pull.amber
         return Button { openConflicts() } label: {
             HStack(spacing: zoom(6)) {
                 Image(systemName: "exclamationmark.triangle").accessibilityHidden(true)
@@ -381,7 +381,7 @@ struct RepositoryWorkspace: View {
                     Text(count, format: .number)
                         .font(.system(size: zoom(10), weight: .medium, design: .monospaced))
                         .padding(.horizontal, zoom(6)).frame(height: zoom(16))
-                        .background(tint.opacity(0.20), in: Capsule())
+                        .background(theme.patch.warning, in: Capsule())
                 }
             }
             .font(.system(size: zoom(12), weight: .medium))
@@ -413,10 +413,10 @@ struct RepositoryWorkspace: View {
                                     abortIntegration: { performBranchAction(.abortIntegration(integration)) })
     }
 
-    private var chromeBackground: some View {
+    private func chromeBackground(_ color: Color) -> some View {
         ZStack {
-            if !reduceTransparency && theme == .trugit { Rectangle().fill(.bar) }
-            theme.workspace.sidebar.opacity(!reduceTransparency && theme == .trugit ? 0.78 : 1)
+            if reduceTransparency { theme.workspace.window } else { Rectangle().fill(.bar) }
+            color
         }
     }
 
@@ -961,7 +961,7 @@ struct RepositoryWorkspace: View {
 
             sidebarFooter
         }
-        .background { chromeBackground }
+        .background { chromeBackground(theme.workspace.sidebar) }
     }
 
     private var sidebarFooter: some View {
@@ -1090,7 +1090,7 @@ struct RepositoryWorkspace: View {
                 .keyboardShortcut("3")
         }
         .padding(zoom(2))
-        .background(theme.workspace.history.opacity(0.8), in: RoundedRectangle(cornerRadius: zoom(7)))
+        .background(theme.workspace.input, in: RoundedRectangle(cornerRadius: zoom(7)))
         .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: workspaceMode)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Workspace")
@@ -1138,7 +1138,7 @@ struct RepositoryWorkspace: View {
             .background {
                 if selected {
                     RoundedRectangle(cornerRadius: zoom(5))
-                        .fill(.white.opacity(0.12))
+                        .fill(theme.workspace.segmentActive)
                         .matchedGeometryEffect(id: "workspaceSelection", in: workspaceSelection)
                 }
             }
@@ -1236,7 +1236,7 @@ struct RepositoryWorkspace: View {
         .font(.system(size: zoom(12)))
         .padding(.horizontal, zoom(8))
         .frame(height: zoom(28))
-        .background(theme.workspace.history.opacity(0.65), in: RoundedRectangle(cornerRadius: zoom(6)))
+        .background(theme.workspace.input, in: RoundedRectangle(cornerRadius: zoom(6)))
         .overlay {
             RoundedRectangle(cornerRadius: zoom(6))
                 .strokeBorder(theme.workspace.divider.opacity(0.75))
@@ -2080,7 +2080,7 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
         let background = current ? theme.workspace.commitButton : Color.primary.opacity(0.075)
         return locationLabel(badge)
             .font(.system(size: zoom(11), weight: current ? .medium : .regular, design: .monospaced))
-            .foregroundStyle(current ? (theme == .trugit ? .white : theme.workspace.commitButtonLabel) : Color.primary.opacity(0.76))
+            .foregroundStyle(current ? theme.workspace.commitButtonLabel : Color.primary.opacity(0.76))
             .padding(.horizontal, zoom(5))
             .padding(.vertical, zoom(2))
             .background(badge.isUpstreamGhost ? color.opacity(focusedGhost ? 0.15 : 0.04) : background, in: shape)
@@ -2649,9 +2649,9 @@ private struct WorkspaceRowSurface: ViewModifier {
     var current = false
 
     private var fill: Color {
-        if selected { return theme == .trugit ? .white.opacity(0.095) : theme.workspace.selection }
-        if current && hovered && isEnabled { return .white.opacity(0.085) }
-        if hovered && isEnabled { return .white.opacity(0.055) }
+        if selected { return theme.workspace.selection }
+        if current && hovered && isEnabled { return theme.workspace.primary.opacity(0.085) }
+        if hovered && isEnabled { return theme.workspace.primary.opacity(0.055) }
         return .clear
     }
 
@@ -2673,9 +2673,9 @@ private struct ToolbarOutline: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: zoom(8))
-        return shape.fill(selected ? theme.workspace.accent.opacity(0.18) : .white.opacity(0.045))
+        return shape.fill(selected ? theme.workspace.selection : theme.workspace.card)
             .overlay {
-                shape.strokeBorder(selected ? theme.workspace.accent.opacity(0.45) : .white.opacity(0.09))
+                shape.strokeBorder(selected ? theme.workspace.focus : theme.workspace.divider)
             }
     }
 }
@@ -2754,7 +2754,7 @@ struct WidthDivider: NSViewRepresentable {
     }
 
     final class Handle: NSView {
-        var theme = AppTheme.trugit
+        var theme = AppTheme.defaultTheme
         var zoomScale: CGFloat = 1
         var width: CGFloat = 294
         var limits: ClosedRange<CGFloat> = 0...294
@@ -2828,9 +2828,9 @@ struct WidthDivider: NSViewRepresentable {
 
 func statusColor(_ status: FileChange.Status, using theme: AppTheme) -> Color {
     switch status {
-    case .added, .untracked: Color(red: 0.48, green: 0.83, blue: 0.65)
-    case .deleted, .conflict: Color(red: 1, green: 0.55, blue: 0.59)
-    case .modified, .typeChanged: Color(red: 0.98, green: 0.74, blue: 0.43)
+    case .added, .untracked: theme.patch.addition
+    case .deleted, .conflict: theme.patch.deletion
+    case .modified, .typeChanged: theme.pull.amber
     case .renamed, .copied, .changed: theme.workspace.accent
     }
 }

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct CreateTagSheet: View {
+    @Environment(\.appTheme) private var theme
     @Environment(\.appZoomLevel) private var zoom
     let point: RevisionPoint
     let tags: Set<String>
@@ -28,7 +29,7 @@ struct CreateTagSheet: View {
                 Text("Tag name").font(zoom.font(.headline))
                 TextField("e.g. v1.0.0", text: $name).focused($editingName)
                 if tags.contains(tagName) {
-                    Text("This tag already exists in this repository.").font(zoom.font(.caption)).foregroundStyle(.orange)
+                    Text("This tag already exists in this repository.").font(zoom.font(.caption)).foregroundStyle(theme.pull.amber)
                 } else if let next = Self.nextPatch(after: tags), name.isEmpty {
                     Button("Use " + next) { name = next }.buttonStyle(.link).font(zoom.font(.caption))
                 }

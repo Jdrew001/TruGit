@@ -55,7 +55,7 @@ struct TruGitSettings: View {
                         }
                         .frame(width: zoom(86), height: zoom(45))
                         .foregroundStyle(selected ? .primary : .secondary)
-                        .background(.white.opacity(selected ? 0.11 : 0), in: RoundedRectangle(cornerRadius: zoom(9)))
+                        .background(selected ? theme.workspace.segmentActive : Color.clear, in: RoundedRectangle(cornerRadius: zoom(9)))
                         .contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
                 }
@@ -84,7 +84,7 @@ struct TruGitSettings: View {
         .frame(width: zoom(680), height: zoom(500))
         .background(theme.pull.canvas)
         .tint(theme.workspace.accent)
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(theme.colorScheme)
     }
 }
 

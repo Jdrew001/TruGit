@@ -209,7 +209,7 @@ struct WorkspaceBreadcrumb: View {
                     .font(.system(size: zoom(11), weight: .medium))
                     .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, zoom(6)).frame(height: zoom(21))
-                    .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: zoom(6)))
+                    .background(theme.workspace.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: zoom(6)))
                 }
                 Text(repository).font(.system(size: zoom(13), weight: .semibold))
                     .lineLimit(1).truncationMode(.middle).frame(maxWidth: zoom(160))
@@ -223,7 +223,7 @@ struct WorkspaceBreadcrumb: View {
                     .foregroundStyle(.secondary).rotationEffect(.degrees(expanded ? 180 : 0))
             }
             .padding(.horizontal, zoom(10)).frame(height: zoom(33))
-            .background(.white.opacity(expanded ? 0.11 : hovered ? 0.06 : 0),
+            .background(theme.workspace.primary.opacity(expanded ? 0.11 : hovered ? 0.06 : 0),
                         in: RoundedRectangle(cornerRadius: zoom(8)))
             .contentShape(Rectangle())
         }
@@ -376,7 +376,7 @@ struct RepositoryTabs: View {
         .fixedSize(horizontal: true, vertical: false)
         .font(.system(size: zoom(13), weight: isSelected ? .semibold : .medium))
         .foregroundStyle(isSelected ? .primary : .secondary)
-        .background(isSelected ? Color.white.opacity(0.09) : .clear, in: RoundedRectangle(cornerRadius: zoom(7)))
+        .background(isSelected ? theme.workspace.selection : .clear, in: RoundedRectangle(cornerRadius: zoom(7)))
         .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: isSelected)
         .contextMenu {
             RepositoryTabMenu(tab: tab, model: model, editGroup: editGroup, editAlias: editAlias)
@@ -502,7 +502,7 @@ struct RepositorySwitcher: View {
             }
             .font(.system(size: zoom(11), weight: .medium))
             .padding(.horizontal, zoom(12)).frame(height: zoom(33))
-            .background(.white.opacity(0.02))
+            .background(theme.workspace.card)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("repository-switcher")
@@ -536,7 +536,7 @@ struct RepositorySwitcher: View {
         }
         .font(.system(size: zoom(12.5)))
         .padding(.horizontal, zoom(15)).frame(height: zoom(39))
-        .background(.white.opacity(0.02))
+        .background(theme.workspace.card)
     }
 
     private func groupsRail(_ groups: [Section], selected: UUID?) -> some View {
@@ -551,7 +551,7 @@ struct RepositorySwitcher: View {
                 }
             }.padding(.horizontal, zoom(8)).padding(.vertical, zoom(12))
         }
-        .background(.black.opacity(0.20))
+        .background(theme.workspace.input)
     }
 
     private func groupRows(_ heading: String, groups: [Section], selected: UUID?) -> some View {
@@ -657,7 +657,7 @@ struct RepositorySwitcher: View {
                 if let groupName {
                     Text(groupName).font(.system(size: zoom(11))).lineLimit(1)
                         .padding(.horizontal, zoom(6)).padding(.vertical, zoom(2))
-                        .background(.white.opacity(active ? 0.18 : 0.06), in: RoundedRectangle(cornerRadius: zoom(4)))
+                        .background(theme.workspace.primary.opacity(active ? 0.18 : 0.06), in: RoundedRectangle(cornerRadius: zoom(4)))
                 }
                 if active { Image(systemName: "checkmark").accessibilityHidden(true) }
             }
@@ -694,7 +694,7 @@ private struct SwitcherRowStyle: ButtonStyle {
 
     private var fill: Color {
         if active && repository { return theme.workspace.commitButton }
-        return .white.opacity(active ? 0.11 : hovering ? 0.06 : 0)
+        return theme.workspace.primary.opacity(active ? 0.11 : hovering ? 0.06 : 0)
     }
 
     func makeBody(configuration: Configuration) -> some View {
@@ -710,8 +710,8 @@ private struct SwitcherRowStyle: ButtonStyle {
     }
 
     private var foreground: Color {
-        if active && repository { return theme == .trugit ? .white : theme.workspace.commitButtonLabel }
-        return .white.opacity(active || hovering ? 1 : repository ? 0.80 : 0.70)
+        if active && repository { return theme.workspace.commitButtonLabel }
+        return theme.workspace.primary.opacity(active || hovering ? 1 : repository ? 0.80 : 0.70)
     }
 }
 

@@ -9,14 +9,14 @@ struct PullPrimaryButton: ButtonStyle {
     var working = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let accent = tint ?? theme.pull.blue
+        let accent = tint ?? theme.workspace.accent
         let highlighted = enabled || working
         configuration.label
             .actionGlimmer(working)
             .font(.system(size: zoom(11.5), weight: .semibold))
             .lineLimit(1)
             .padding(.horizontal, zoom(12)).padding(.vertical, zoom(5))
-            .foregroundStyle(highlighted ? theme.pull.canvas : Color.secondary)
+            .foregroundStyle(highlighted ? accent.contrastingLabel : Color.secondary)
             .background {
                 Capsule().fill(highlighted ? accent.opacity(configuration.isPressed ? 0.76 : 1) : theme.pull.surface)
             }
@@ -58,6 +58,6 @@ private struct PullCardStyle: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: zoom(10))
         content.background(theme.pull.surface, in: shape)
-            .overlay { shape.strokeBorder(theme.pull.stroke.opacity(0.72)).allowsHitTesting(false) }
+            .overlay { shape.strokeBorder(theme.pull.stroke).allowsHitTesting(false) }
     }
 }

@@ -14,7 +14,7 @@ struct GitErrorDetails: View {
     @State private var expanded = false
     @State private var copied = false
     @State private var outputHeight: CGFloat = 24
-    private let accent = Color(red: 1, green: 0.57, blue: 0.48)
+    private var accent: Color { theme.patch.deletion }
 
     private var summary: String {
         let lines = message.split(whereSeparator: \.isNewline)

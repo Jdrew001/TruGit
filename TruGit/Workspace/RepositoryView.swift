@@ -33,7 +33,7 @@ struct RepositoryView: View {
                 Label {
                     Text(success.message).lineLimit(2)
                 } icon: {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.patch.addition)
                 }
                 .font(zoom.font(.callout).weight(.medium))
                 .padding(.horizontal, zoom(14))

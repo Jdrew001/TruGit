@@ -9,6 +9,19 @@ final class PersonalReviewTests: TruGitUITestCase {
         app.launchEnvironment["TRUGIT_FIXTURE_LOGIN"] = repository.root.lastPathComponent
     }
 
+    func testThemeChangesPreserveReviewProgressAndPatch() {
+        openReview(at: 100)
+        clickVisible(app.buttons["Next unreviewed"])
+        expectText("1 of 3 reviewed")
+        for name in themeNames.dropFirst() + ["Sequoia Obsidian"] {
+            switchTheme(to: name)
+            expectText("1 of 3 reviewed")
+            expectText("Sources/Bravo.swift")
+            expectText("struct Bravo {}")
+            captureTheme("Review " + name)
+        }
+    }
+
     func testNextUnreviewedAt125PercentSavesCurrentFileAndPreviousPreservesMarks() throws {
         openReview()
         expectText("0 of 3 reviewed")
@@ -88,7 +101,7 @@ final class PersonalReviewTests: TruGitUITestCase {
         let fixture = repository.root.appendingPathComponent(".git/pull.json")
         try JSONSerialization.data(withJSONObject: response).write(to: fixture)
         app.launchEnvironment["TRUGIT_PULL_FIXTURE"] = fixture.path
-        app.launchArguments += ["-appTheme", "cyberpunk2077"]
+        app.launchArguments += ["-appTheme", "sonoma-daylight"]
 
         openReview(at: 100)
         let generatedFolder = app.buttons["Generated"]
@@ -102,7 +115,7 @@ final class PersonalReviewTests: TruGitUITestCase {
         XCTAssertFalse(generatedFile.exists)
 
         let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
-        screenshot.name = "Cyberpunk changed-file review"
+        screenshot.name = "Sonoma Daylight changed-file review"
         screenshot.lifetime = .keepAlways
         add(screenshot)
 
@@ -112,7 +125,7 @@ final class PersonalReviewTests: TruGitUITestCase {
         expectText("From Legacy/Invoice.swift")
         expectText("New line 1")
         clickVisible(app.buttons["Next unreviewed"])
-        clickVisible(app.radioButtons["Unreviewed"])
+        clickVisible(app.radioButtons["Remaining"])
         enter("Legacy/Invoice.swift", in: search)
         expectText("No matching files")
         expectText("1 of 29 reviewed")

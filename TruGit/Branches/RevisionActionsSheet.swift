@@ -185,7 +185,7 @@ struct RevisionActionsSheet: View {
             }
             if choices.contains(operation) {
                 Text(operation == .checkout && destinationWorktree != nil ? "Switch this tab to the worktree where the branch is checked out." : operation.explanation(points.revision, points.branch)).font(zoom.font(.callout))
-                    .foregroundStyle(operation == .forcePush ? Color.orange : .secondary)
+                    .foregroundStyle(operation == .forcePush ? theme.pull.amber : .secondary)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
                 Text("Choose a local target branch for this revision.").foregroundStyle(.secondary)
@@ -221,7 +221,7 @@ struct RevisionActionsSheet: View {
                 Picker("Reset mode", selection: $resetMode) {
                     ForEach(BranchResetMode.allCases) { Text($0.rawValue.capitalized).tag($0) }
                 }.pickerStyle(.segmented)
-                Text(resetMode.detail).font(zoom.font(.callout)).foregroundStyle(resetMode == .hard ? Color.orange : .secondary)
+                Text(resetMode.detail).font(zoom.font(.callout)).foregroundStyle(resetMode == .hard ? theme.pull.amber : .secondary)
                 if resetMode == .hard {
                     Toggle("Discard changes on “" + points.branch.name + "”", isOn: $discardConfirmed).toggleStyle(.checkbox)
                     if let upstream = points.branch.reference?.upstreamTarget, upstream.remote != "." {
@@ -250,7 +250,7 @@ struct RevisionActionsSheet: View {
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
-                .tint(operation == .forcePush || (operation == .reset && resetMode == .hard) ? .red : theme.workspace.accent)
+                .tint(operation == .forcePush || (operation == .reset && resetMode == .hard) ? theme.patch.deletion : theme.workspace.accent)
                 .disabled((operation == .publish && remoteName.isEmpty) || (operation.namesRef && refName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) || !choices.contains(operation) || (operation.usesMainline && parents == nil) || (operation == .reset && resetMode == .hard && !discardConfirmed))
             }
         }

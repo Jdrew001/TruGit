@@ -33,9 +33,8 @@ private struct MarkdownMessage: View {
                 Color.clear.frame(height: zoom(17)).accessibilityHidden(true)
             }
         }
-        .task {
-            guard pages == nil else { return }
-            let rendered = await MarkdownBlock.render(source)
+        .task(id: theme) {
+            let rendered = await MarkdownBlock.render(source, theme: theme)
             if !Task.isCancelled { pages = rendered }
         }
     }
@@ -161,12 +160,12 @@ private struct MarkdownBlock: Sendable {
         }
     }
 
-    nonisolated static func render(_ source: String) async -> [[Self]] {
+    nonisolated static func render(_ source: String, theme: AppTheme) async -> [[Self]] {
         let options = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible
         )
         let text = (try? AttributedString(markdown: source, options: options)) ?? AttributedString(source)
-        var parser = MarkdownBlocks(text: text)
+        var parser = MarkdownBlocks(text: text, theme: theme)
         return pages(parser.parse())
     }
 
@@ -190,11 +189,14 @@ private struct MarkdownBlock: Sendable {
 }
 
 private struct MarkdownBlocks {
-    @Environment(\.appTheme) private var theme
     let text: AttributedString
+    let theme: AppTheme
     private var seenItems: Set<Int> = []
 
-    init(text: AttributedString) { self.text = text }
+    init(text: AttributedString, theme: AppTheme) {
+        self.text = text
+        self.theme = theme
+    }
 
     mutating func parse() -> [MarkdownBlock] {
         let runs = Array(text.runs[\.presentationIntent])
@@ -229,7 +231,7 @@ private struct MarkdownBlocks {
         if kind == .thematicBreak { return [block] }
         if case .codeBlock(let hint) = kind {
             let language = hint?.split(whereSeparator: \.isWhitespace).first.map(String.init)
-            let syntax = CodeHighlighting(path: "snippet." + Self.extensionForLanguage(language))
+            let syntax = CodeHighlighting(path: "snippet." + Self.extensionForLanguage(language), theme: theme)
             return Self.chunks(AttributedString(text[range])).map { part in
                 let code = String(part.characters)
                 let display = code.last?.isNewline == true ? String(code.dropLast()) : code

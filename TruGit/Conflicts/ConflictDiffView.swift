@@ -857,7 +857,7 @@ private struct ConflictLines: View {
 
     var body: some View {
         let lines = Self.lines(content)
-        let highlighting = CodeHighlighting(path: path)
+        let highlighting = CodeHighlighting(path: path, theme: theme)
         LazyVStack(alignment: .leading, spacing: 0) {
             Text(title).font(.system(size: zoom(11), weight: .semibold))
                 .foregroundStyle(tint).lineLimit(1)

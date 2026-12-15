@@ -139,7 +139,6 @@ struct MergeEditor: NSViewRepresentable {
         view.isAutomaticLinkDetectionEnabled = false
         view.usesFindBar = true
         view.applyZoom(zoom)
-        view.textColor = .labelColor
         view.setAccessibilityLabel("Merged result code editor")
         view.delegate = context.coordinator
         view.textStorage?.delegate = context.coordinator
@@ -166,9 +165,18 @@ struct MergeEditor: NSViewRepresentable {
                 view.window?.makeFirstResponder(view)
             }
         }
-        guard draft.revision != coordinator.revision else { return }
+        let themeChanged = coordinator.syntax.theme != theme
+        let draftChanged = draft.revision != coordinator.revision
+        guard draftChanged || themeChanged else { return }
         coordinator.updating = true
         defer { coordinator.updating = false }
+        coordinator.syntax.theme = theme
+        view.textColor = NSColor(theme.patch.code)
+        guard draftChanged else {
+            // Repaint in place without moving the caret or replacing the undoable draft.
+            coordinator.color(NSRange(location: 0, length: view.string.utf16.count))
+            return
+        }
         coordinator.revision = draft.revision
         if !(view.string as NSString).isEqual(to: draft.string) {
             view.string = draft.string
@@ -185,7 +193,7 @@ struct MergeEditor: NSViewRepresentable {
 
     @MainActor final class Coordinator: NSObject, NSTextViewDelegate, @preconcurrency NSTextStorageDelegate {
         var parent: MergeEditor
-        let syntax: CodeHighlighting
+        var syntax: CodeHighlighting
         let undo = UndoManager()
         fileprivate weak var view: NumberedCodeView?
         var updating = false
@@ -195,7 +203,7 @@ struct MergeEditor: NSViewRepresentable {
 
         init(_ parent: MergeEditor) {
             self.parent = parent
-            syntax = CodeHighlighting(path: parent.path)
+            syntax = CodeHighlighting(path: parent.path, theme: parent.theme)
         }
 
         func undoManager(for view: NSTextView) -> UndoManager? { undo }
@@ -254,8 +262,8 @@ struct MergeEditor: NSViewRepresentable {
             for (i, region) in parent.draft.ranges.enumerated() {
                 let overlap = NSIntersectionRange(range, region)
                 if overlap.length > 0 {
-                    let color: NSColor = parent.draft.choices[i] == nil ? .systemOrange : .systemMint
-                    layout.addTemporaryAttribute(.backgroundColor, value: color.withAlphaComponent(0.12),
+                    let color = parent.draft.choices[i] == nil ? syntax.theme.patch.warning : syntax.theme.patch.added
+                    layout.addTemporaryAttribute(.backgroundColor, value: NSColor(color),
                                                  forCharacterRange: overlap)
                 }
             }

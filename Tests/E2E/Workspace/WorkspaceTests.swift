@@ -163,21 +163,43 @@ final class WorkspaceTests: TruGitUITestCase {
 
     func testColorThemePersistsAndCanBeReverted() {
         launch()
-        let picker = app.popUpButtons["color-theme-picker"]
-        clickVisible(app.buttons["Settings"])
-        clickVisible(app.buttons["Appearance"])
+        let picker = openAppearance()
         clickVisible(picker)
-        app.menuItems["Cyberpunk 2077"].click()
-        XCTAssertEqual(picker.value as? String, "Cyberpunk 2077")
+        let themes = app.menus.containing(.menuItem, identifier: "Sequoia Obsidian").firstMatch
+        XCTAssertEqual(themes.menuItems.allElementsBoundByIndex.map(\.title), themeNames)
+        app.menuItems["Sonoma Daylight"].click()
+        XCTAssertEqual(picker.value as? String, "Sonoma Daylight")
         app.terminate()
 
         launch()
-        clickVisible(app.buttons["Settings"])
-        clickVisible(app.buttons["Appearance"])
-        XCTAssertEqual(picker.value as? String, "Cyberpunk 2077")
+        XCTAssertEqual(openAppearance().value as? String, "Sonoma Daylight")
         clickVisible(picker)
-        app.menuItems["TruGit Dark"].click()
-        XCTAssertEqual(picker.value as? String, "TruGit Dark")
+        app.menuItems["Sequoia Obsidian"].click()
+        XCTAssertEqual(picker.value as? String, "Sequoia Obsidian")
+    }
+
+    func testRetiredAndInvalidThemesFallBackToSequoia() {
+        let arguments = app.launchArguments
+        for id in ["trugit", "cyberpunk2077", "unknown-theme"] {
+            app.launchArguments = arguments + ["-appTheme", id]
+            launch()
+            XCTAssertEqual(openAppearance().value as? String, "Sequoia Obsidian")
+            app.terminate()
+        }
+    }
+
+    func testEveryThemeKeepsSelectedCommit() throws {
+        try repository.git("commit", "--allow-empty", "-m", "Second commit")
+        launch()
+        clickVisible(app.tables["Commit history"].staticTexts["Baseline"].firstMatch)
+        let sha = String(try repository.git("rev-parse", "HEAD^").prefix(7))
+        let hash = app.staticTexts["commit:  " + sha].firstMatch
+        XCTAssertTrue(hash.waitForExistence(timeout: 5))
+        for name in themeNames.dropFirst() + ["Sequoia Obsidian"] {
+            switchTheme(to: name, captureSettings: true)
+            XCTAssertTrue(hash.exists)
+            captureTheme("History " + name)
+        }
     }
 
     func testFeedbackCreatesIssuesInTruGitWithVersion() throws {

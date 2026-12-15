@@ -79,7 +79,7 @@ struct NewPullRequestView: View {
                               (repo == source && head == base) || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.padding(zoom(14)).background(theme.pull.rail)
         }
-        .frame(width: zoom(480)).background(theme.pull.canvas).preferredColorScheme(.dark)
+        .frame(width: zoom(480)).background(theme.pull.canvas).preferredColorScheme(theme.colorScheme)
         .disabled(busy).interactiveDismissDisabled(busy)
         .task(id: BranchQuery(repo: source, attempt: attempt)) {
             loading = true; error = nil; heads = []; bases = []

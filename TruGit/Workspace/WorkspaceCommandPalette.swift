@@ -135,7 +135,7 @@ struct WorkspaceCommandPalette: View {
                 Button(action: dismiss) {
                     Text("ESC").font(.system(size: zoom(10), design: .monospaced))
                         .foregroundStyle(.secondary).padding(.horizontal, zoom(5)).padding(.vertical, zoom(3))
-                        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: zoom(4)))
+                        .background(theme.workspace.segmentActive, in: RoundedRectangle(cornerRadius: zoom(4)))
                 }
                 .buttonStyle(.plain).keyboardShortcut(.cancelAction).accessibilityLabel("Close Command Palette")
             }
@@ -161,11 +161,11 @@ struct WorkspaceCommandPalette: View {
         }
         .frame(width: zoom(512))
         .background {
-            shape.fill(theme.workspace.panel.opacity(reduceTransparency ? 1 : 0.95))
+            shape.fill(reduceTransparency ? theme.workspace.panel : theme.workspace.elevated)
                 .background(.regularMaterial, in: shape)
                 .shadow(color: .black.opacity(0.7), radius: zoom(30), y: zoom(22))
         }
-        .overlay { shape.strokeBorder(.white.opacity(0.15)).allowsHitTesting(false) }
+        .overlay { shape.strokeBorder(theme.workspace.divider).allowsHitTesting(false) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Command Palette")
         .defaultFocus($searchFocused, true)
@@ -338,11 +338,11 @@ struct RepositoryActionsDropdown: View {
         .background {
             ZStack {
                 if !reduceTransparency { shape.fill(.regularMaterial) }
-                shape.fill(theme.workspace.panel.opacity(reduceTransparency ? 1 : 0.94))
+                shape.fill(reduceTransparency ? theme.workspace.panel : theme.workspace.elevated)
             }
             .shadow(color: .black.opacity(0.58), radius: zoom(19), y: zoom(13))
         }
-        .overlay { shape.strokeBorder(.white.opacity(0.14)).allowsHitTesting(false) }
+        .overlay { shape.strokeBorder(theme.workspace.divider).allowsHitTesting(false) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(group.title)
     }
@@ -350,7 +350,7 @@ struct RepositoryActionsDropdown: View {
     private func action(_ command: WorkspaceCommand, sensitive: Bool = false, isNested: Bool = false) -> some View {
         let title = command.id == "Branch Actions…" ? "More Branch Actions…" : command.title
         return ActionsDropdownRow(title: title, icon: command.icon, accessory: shortcut(for: command),
-                                  tint: sensitive ? (command.id == "Force Push with Lease…" ? .orange : .pink) : nil) {
+                                  tint: sensitive ? (command.id == "Force Push with Lease…" ? theme.pull.amber : theme.patch.deletion) : nil) {
             select(command)
         }
         .disabled(!command.enabled)
@@ -370,10 +370,11 @@ struct RepositoryActionsDropdown: View {
 }
 
 struct ActionsDropdownDivider: View {
+    @Environment(\.appTheme) private var theme
     @Environment(\.appZoomLevel) private var zoom
     var body: some View {
         Rectangle()
-            .fill(.white.opacity(0.085))
+            .fill(theme.workspace.subtle)
             .frame(height: 1)
             .padding(.horizontal, zoom(5))
             .padding(.vertical, zoom(3))
@@ -405,7 +406,7 @@ struct ActionsDropdownRow: View {
     var body: some View {
         let active = enabled && (selected || hovering)
         let foreground = active && tint == nil
-            ? (theme == .trugit ? Color.white : theme.workspace.commitButtonLabel)
+            ? theme.workspace.commitButtonLabel
             : tint ?? Color.primary.opacity(0.88)
         return Button(action: perform) {
             HStack(spacing: zoom(9)) {

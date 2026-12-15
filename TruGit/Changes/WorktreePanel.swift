@@ -214,7 +214,6 @@ struct WorktreePanel: View {
             let accent = theme.workspace.commitButton
             RoundedRectangle(cornerRadius: zoom(7))
                 .fill(accent.opacity(highlighted ? 0.85 : 0.45))
-                .shadow(color: accent.opacity(actionEnabled ? theme.neonGlowOpacity : 0), radius: 5)
         }
     }
 
@@ -296,7 +295,7 @@ struct WorktreePanel: View {
                     Label("Tree", systemImage: "list.bullet.indent").tag(true)
                 }
                 .pickerStyle(.segmented).labelsHidden().fixedSize().controlSize(.small)
-                .tint(theme == .trugit ? .gray : theme.workspace.accent)
+                .tint(theme.workspace.accent)
             }
             .font(zoom.font(.caption))
         }
@@ -348,7 +347,7 @@ struct WorktreePanel: View {
                     .focused($commitFocus, equals: .summary)
                 Text("\(72 - draft.active.summary.count)")
                     .font(zoom.font(.caption).monospacedDigit())
-                    .foregroundStyle(draft.active.summary.count > 72 ? Color.orange : .secondary)
+                    .foregroundStyle(draft.active.summary.count > 72 ? theme.pull.amber : .secondary)
                     .help("Characters remaining in the suggested 72-character summary")
             }
             .padding(zoom(7))
@@ -362,7 +361,7 @@ struct WorktreePanel: View {
         .background(theme.workspace.history, in: RoundedRectangle(cornerRadius: zoom(8)))
         .overlay {
             RoundedRectangle(cornerRadius: zoom(8))
-                .strokeBorder(editorFocused ? theme.workspace.accent.opacity(0.7) : theme.workspace.divider)
+                .strokeBorder(editorFocused ? theme.workspace.focus : theme.workspace.divider)
                 .allowsHitTesting(false)
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: editorFocused)

@@ -23,7 +23,7 @@ struct BranchColors: Sendable {
 
     private let currentBranchIndex: Int?
     private static let currentBranchAccent = 4
-    private static let paletteSize = AppTheme.trugit.branches.labels.count
+    private static let paletteSize = currentBranchAccent + 1
 
     func currentBranchColor(using theme: AppTheme) -> Color {
         currentBranchIndex.map { Color(nsColor: Self.native($0, using: theme)) } ?? .secondary
@@ -53,30 +53,31 @@ struct BranchColors: Sendable {
     }
 
     static func graph(_ index: Int, using theme: AppTheme) -> NSColor {
-        let strokes = theme.branches.strokes
-        if index < strokes.count { return strokes[index] }
-        let color = native(index, using: theme)
-        return color.blended(withFraction: 0.20, of: .black) ?? color
+        if index == currentBranchAccent { return NSColor(theme.workspace.accent) }
+        return native(index, using: theme)
     }
 
     func graphColor(for reference: RepositoryReference, using theme: AppTheme) -> Color {
-        byReference[reference.id].map { Color(nsColor: Self.graph($0, using: theme)) } ?? .orange
+        byReference[reference.id].map { Color(nsColor: Self.graph($0, using: theme)) } ?? theme.pull.amber
     }
 
     private static func native(_ index: Int, using theme: AppTheme) -> NSColor {
-        let labels = theme.branches.labels
-        if index < labels.count { return labels[index] }
-        // Additional refs use intermediate tones within the same teal-to-pink range.
-        let offset = CGFloat(index - paletteSize + 1)
-        let degrees = 168 + 153 * (offset * 0.61803398875).truncatingRemainder(dividingBy: 1)
-        let saturation = 0.46 + 0.28 * (offset * 0.41421356237).truncatingRemainder(dividingBy: 1)
-        // Blue and violet need more light for small branch labels on the sidebar.
-        let blueWeight = max(0, 1 - abs(degrees - 247) / 60)
-        return NSColor(hue: degrees / 360, saturation: saturation * (1 - 0.49 * blueWeight), brightness: 1, alpha: 1)
+        let lanes = theme.branches.lanes
+        if index < lanes.count { return lanes[index] }
+        if index == currentBranchAccent { return NSColor(theme.workspace.accentText) }
+
+        // Rotate the theme's lane hues on crowded graphs, keeping their light/dark contrast.
+        let extra = index - paletteSize
+        let base = lanes[extra % lanes.count]
+        guard let rgb = base.usingColorSpace(.sRGB) else { return base }
+        let rotation = CGFloat(extra / lanes.count + 1) * 0.381966
+        let hue = (rgb.hueComponent + rotation).truncatingRemainder(dividingBy: 1)
+        let brightness = theme.colorScheme == .light ? min(rgb.brightnessComponent, 0.62) : max(rgb.brightnessComponent, 0.85)
+        return NSColor(hue: hue, saturation: rgb.saturationComponent, brightness: brightness, alpha: 1)
     }
 
     func color(for reference: RepositoryReference, using theme: AppTheme) -> Color {
-        byReference[reference.id].map { Color(nsColor: Self.native($0, using: theme)) } ?? .orange
+        byReference[reference.id].map { Color(nsColor: Self.native($0, using: theme)) } ?? theme.pull.amber
     }
 }
 

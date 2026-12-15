@@ -1,6 +1,21 @@
 import XCTest
 
 final class WorktreeTests: TruGitUITestCase {
+    func testThemeChangesKeepOpenDiff() throws {
+        try repository.write("Sample.swift", "let title = \"before\"\n")
+        try repository.git("add", "Sample.swift")
+        try repository.git("commit", "-m", "Sample")
+        try repository.write("Sample.swift", "let title = \"after\"\n")
+        launch()
+        clickVisible(app.buttons["Sample.swift, Modified"])
+        for name in themeNames.dropFirst() + ["Sequoia Obsidian"] {
+            switchTheme(to: name)
+            expectText("let title = \"after\"")
+            captureTheme("Diff " + name)
+        }
+        XCTAssertEqual(try repository.git("status", "--porcelain"), "M Sample.swift")
+    }
+
     func testClickingMiddleFileOpensItsDiffAndStagesOnlyThatFileAt125Percent() throws {
         for name in ["Alpha.txt", "Bravo.txt", "Charlie.txt"] { try repository.write(name, name) }
         for name in ["Amber.txt", "Delta.txt"] { try repository.write(name, name) }

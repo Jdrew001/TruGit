@@ -14,7 +14,7 @@ struct GraphReferenceRowBackground: View {
 
     var body: some View {
         let highlighted = badge.references.contains { $0.id == hover.referenceID }
-        tint.overlay(Color.white.opacity(highlighted ? 0.08 : 0))
+        tint.overlay(Color.primary.opacity(highlighted ? 0.08 : 0))
             .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: highlighted)
     }
 }
@@ -99,12 +99,14 @@ final class GraphReferencePreview {
         let view = NSHostingView(rootView: Group {
             if scrolls { ScrollView { rows } } else { rows }
         }.frame(width: width, height: height, alignment: .topLeading)
-         .background(theme.workspace.sidebar)
+         .environment(\.appTheme, theme)
+         .background(theme.workspace.elevated)
+         .background(.regularMaterial)
          .clipShape(shape)
          .overlay { shape.strokeBorder(theme.workspace.divider).allowsHitTesting(false) }
          .accessibilityElement(children: .contain)
          .accessibilityLabel("Commit references")
-         .preferredColorScheme(.dark))
+         .preferredColorScheme(theme.colorScheme))
         view.sizingOptions = []
         view.identifier = .init("expandedGraphReferences")
         let x = min(rect.minX, available.maxX - width)

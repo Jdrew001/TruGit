@@ -28,6 +28,11 @@ private struct PatchEditor: View {
     @State private var page: PatchPage?
     @State private var editorWidth: CGFloat = 0
 
+    private struct RenderRequest: Equatable {
+        let cursor: PatchPage.Cursor?
+        let theme: AppTheme
+    }
+
     private var sideBySide: Bool { split && !compact }
 
     var body: some View {
@@ -51,8 +56,8 @@ private struct PatchEditor: View {
             }
         }
         .background(theme.patch.editor)
-        .task(id: cursor) {
-            let result = await PatchPage.render(text, path: path, from: cursor ?? .init(startOf: text))
+        .task(id: RenderRequest(cursor: cursor, theme: theme)) {
+            let result = await PatchPage.render(text, path: path, from: cursor ?? .init(startOf: text), theme: theme)
             if !Task.isCancelled { page = result }
         }
     }
@@ -495,8 +500,8 @@ struct PatchPage: Sendable {
     let lines: [Line]
 
     // Preserve both line counters if a generated line spans more than one page.
-    nonisolated static func render(_ text: String, path: String, from start: Cursor) async -> Self {
-        let syntax = CodeHighlighting(path: path)
+    nonisolated static func render(_ text: String, path: String, from start: Cursor, theme: AppTheme) async -> Self {
+        let syntax = CodeHighlighting(path: path, theme: theme)
         var cursor = start
         var lines: [Line] = []
         var bytesRemaining = 32_768
