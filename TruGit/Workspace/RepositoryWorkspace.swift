@@ -1678,6 +1678,7 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
         let snapshot: UUID
         let maximum: Int
         let pinnedTips: [String]
+        let retry: Int
     }
 
     let snapshot: RepositorySnapshot
@@ -1731,6 +1732,7 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
     @State private var unpublishedCommits: Set<String> = []
     @State private var scrollRequest: CommitJump?
     @State private var error: String?
+    @State private var retry = 0
 
     var body: some View {
         Group {
@@ -1781,7 +1783,7 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
         .safeAreaInset(edge: .top, spacing: 0) {
             if let draft = pendingCommitBatch { batchSelectionBar(draft) }
         }
-        .task(id: LoadRequest(snapshot: snapshot.id, maximum: maximum, pinnedTips: pins.map(\.commitID))) {
+        .task(id: LoadRequest(snapshot: snapshot.id, maximum: maximum, pinnedTips: pins.map(\.commitID), retry: retry)) {
             await loadHistory(maximum: maximum, pinnedTips: pins.map(\.commitID))
         }
         .onChange(of: jump) {
@@ -1867,9 +1869,15 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
             focusBranchTip()
         } catch {
             guard !Task.isCancelled else { return }
-            graph = nil
+            if loadedSnapshot != snapshot.id || loadedMaximum >= maximum { graph = nil }
             self.error = error.localizedDescription
         }
+    }
+
+    private func loadOlderCommits() {
+        guard jump == nil, loadedSnapshot == snapshot.id, loadedMaximum == maximum,
+              graph?.rows.count == maximum else { return }
+        maximum += GitHistory.pageSize
     }
 
     private func focusBranchTip() {
@@ -1913,14 +1921,21 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
                     alignedHistoryColumns(HistoryGraphFooter(columns: columns, graphOffset: scaledGraphOffset),
                                           columns: columns, viewportWidth: viewportWidth)
                 }
-                if graph.rows.count == loadedMaximum {
-                    Button(loadedMaximum == maximum ? "Load Older Commits" : "Loading Older Commits…") {
-                        maximum += GitHistory.pageSize
+                if loadedMaximum < maximum {
+                    if let error {
+                        HStack {
+                            Text("Couldn’t load older commits").help(error)
+                            Button("Retry") {
+                                self.error = nil
+                                retry += 1
+                            }
+                        }
+                        .padding(zoom(6))
+                    } else {
+                        ProgressView("Loading older commits…")
+                            .controlSize(.small)
+                            .padding(zoom(6))
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(theme.workspace.accent)
-                    .disabled(loadedMaximum != maximum)
-                    .padding(zoom(6))
                 }
             }
             .onChange(of: columns.graphScrollLimit) {
@@ -1943,7 +1958,8 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
     private func historyTable(_ graph: CommitGraph, columns: HistoryColumns, viewportWidth: CGFloat) -> some View {
         CommitTable(graph: graph, columns: columns, viewportWidth: viewportWidth, graphOffset: scaledGraphOffset,
                     avatarAppearance: avatars.appearance, assignAvatar: { avatars.editing = avatars.target(for: $0) },
-                    historyScrolled: { historyOffset = $0 }, snapshot: snapshot, unpublishedCommits: unpublishedCommits,
+                    historyScrolled: { historyOffset = $0 }, loadOlderCommits: loadOlderCommits,
+                    snapshot: snapshot, unpublishedCommits: unpublishedCommits,
                     selection: $selection, jump: scrollRequest,
                     focusedReferenceID: selectedReference?.id,
                     deletionChoices: deletionChoices, requestDelete: requestDelete, checkout: onCheckout,

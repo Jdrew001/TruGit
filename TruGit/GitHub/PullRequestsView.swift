@@ -437,8 +437,12 @@ private struct PullBrowser: View {
                 }
                 .scrollPosition(id: $scrollAnchor, anchor: .top)
                 .accessibilityIdentifier("pull-request-inbox")
-                .onChange(of: restoration) { _, target in
-                    guard let target, target.revision == revision, visibleResults?.contains(target.number) == true else { return }
+                .task(id: restoration) {
+                    guard let target = restoration else { return }
+                    // Let the retry footer leave the lazy stack before restoring its position.
+                    await Task.yield()
+                    guard !Task.isCancelled, target.revision == revision,
+                          visibleResults?.contains(target.number) == true else { return }
                     proxy.scrollTo(target.number, anchor: .top)
                 }
             }
@@ -681,10 +685,18 @@ private struct PullBrowser: View {
                 .padding(zoom(12))
             }
             if let next = visibleResults?.nextPage {
-                Button(visibleRows.isEmpty && scope.hasCriteria ? "Search more pull requests" : "Load more") {
-                    requestPage(next)
+                if visibleRows.isEmpty && scope.hasCriteria {
+                    // Keep filtered searches bounded when there's nothing to scroll.
+                    Button("Search more pull requests") { requestPage(next) }
+                        .padding(zoom(12))
+                } else {
+                    Color.clear.frame(height: 1)
+                        .task(id: next) {
+                            guard !Task.isCancelled, !loading, pageFailure == nil,
+                                  visibleResults?.nextPage == next else { return }
+                            requestPage(next)
+                        }
                 }
-                .padding(zoom(12))
             } else if visibleRows.isEmpty && visibleResults?.unavailableReviews.isEmpty == true {
                 Label(scope.hasCriteria ? "No matching pull requests" : "No \(filter) pull requests",
                       systemImage: scope.hasCriteria ? "magnifyingglass" : "tray")
@@ -818,10 +830,14 @@ private struct PullBrowser: View {
 
     private func restoreScroll(in updated: InboxResults, revision: Int) {
         guard let refreshAnchor else { return }
-        if updated.contains(refreshAnchor) {
-            scrollAnchor = refreshAnchor
-            restoration = ScrollRestoration(revision: revision, number: refreshAnchor)
+        if let index = updated.rows.firstIndex(where: { $0.number == refreshAnchor }) {
             self.refreshAnchor = nil
+            // Re-aligning a row already at the top hides a partially visible row above it.
+            guard scrollAnchor != refreshAnchor else { return }
+            // After scrolling down to Retry, include the selection if it borders the anchor.
+            let includeSelection = index > 0 && updated.rows[index - 1].number == selection.number
+            let target = includeSelection ? updated.rows[index - 1].number : refreshAnchor
+            restoration = ScrollRestoration(revision: revision, number: target)
         } else if updated.nextPage == nil && !updated.unavailableReviews.contains(refreshAnchor) {
             self.refreshAnchor = nil
         }

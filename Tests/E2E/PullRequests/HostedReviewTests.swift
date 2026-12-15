@@ -439,7 +439,7 @@ final class HostedReviewTests: TruGitUITestCase {
         let requested = app.buttons["pull-request-42"]
         let approved = app.buttons["pull-request-88"]
         XCTAssertEqual(requested.value as? String, "Review requested from me")
-        XCTAssertFalse(approved.exists)
+        XCTAssertTrue(approved.waitForExistence(timeout: 5))
 
         chooseReviewFilter("Approved by me")
         XCTAssertTrue(approved.waitForExistence(timeout: 10))
@@ -806,6 +806,31 @@ final class HostedReviewTests: TruGitUITestCase {
         expectText("0 of 3 reviewed")
     }
 
+    func testScrollingLoadsTheNextPageOfPullRequests() throws {
+        let route = "/repos/example/review/pulls|open|"
+        try writePages { data in
+            let first = try XCTUnwrap(data["pull"] as? [String: Any])
+            func pull(_ number: Int) -> [String: Any] {
+                var row = first
+                row["number"] = number
+                row["title"] = "Queued review \(number)"
+                return row
+            }
+            return [
+                route + "1": ["body": [first] + (43...71).map(pull), "headers": morePages],
+                route + "2": ["body": [pull(72)], "markStarted": true]
+            ]
+        }
+        openPR()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: requestStarted.path))
+        let inbox = app.scrollViews["pull-request-inbox"]
+        inbox.scroll(byDeltaX: 0, deltaY: -5_000)
+        waitForInboxRequest()
+        inbox.scroll(byDeltaX: 0, deltaY: -500)
+        XCTAssertTrue(app.buttons["pull-request-72"].waitForExistence(timeout: 5))
+        expectText("0 of 3 reviewed")
+    }
+
     func testRefreshKeepsSecondPageSelectionAndRetriesTheFailedPage() throws {
         let route = "/repos/example/review/pulls|open|"
         func updatePageTwo(title: String, options: [String: Any] = [:], firstPageFails: Bool = false) throws {
@@ -835,7 +860,6 @@ final class HostedReviewTests: TruGitUITestCase {
         try updatePageTwo(title: "Second page review")
         openPR()
         chooseReviewFilter("No review from me")
-        clickVisible(app.buttons["Load more"])
         let selected = app.buttons["pull-request-88"]
         clickVisible(selected)
         expectText("Second page review")

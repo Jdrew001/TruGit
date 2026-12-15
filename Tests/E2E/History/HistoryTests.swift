@@ -1,6 +1,25 @@
 import XCTest
 
 final class HistoryTests: TruGitUITestCase {
+    func testScrollingLoadsOlderCommitsAndKeepsSelection() throws {
+        for number in 1...205 {
+            try repository.git("commit", "--allow-empty", "-qm", "Revision \(number)")
+        }
+        let head = try repository.git("rev-parse", "HEAD")
+        launch()
+        let table = app.tables["Commit history"]
+        XCTAssertTrue(table.staticTexts["Revision 205"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(table.tableRows.count, 200)
+        table.scroll(byDeltaX: 0, deltaY: -10_000)
+        let loaded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            table.tableRows.count == 206
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [loaded], timeout: 8), .completed)
+        table.scroll(byDeltaX: 0, deltaY: -500)
+        XCTAssertTrue(table.staticTexts["Baseline"].firstMatch.waitForExistence(timeout: 5))
+        expectText("commit:  " + String(head.prefix(7)))
+    }
+
     func testResetHistoryLayoutRestoresPaneWidths() throws {
         try repository.git("branch", "release")
         try repository.git("branch", "development")

@@ -272,6 +272,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
     let avatarAppearance: AvatarAppearance
     let assignAvatar: (AvatarIdentity) -> Void
     let historyScrolled: (CGFloat) -> Void
+    let loadOlderCommits: () -> Void
     let snapshot: RepositorySnapshot
     let unpublishedCommits: Set<String>
     @Binding var selection: HistorySelection?
@@ -505,6 +506,17 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         }
 
         func numberOfRows(in tableView: NSTableView) -> Int { parent.graph.rows.count + commitOffset }
+
+        func tableView(_ tableView: NSTableView, didAdd rowView: NSTableRowView, forRow row: Int) {
+            let threshold = tableView.numberOfRows - 12
+            guard row >= threshold else { return }
+            // AppKit can prepare rows offscreen or during a SwiftUI update.
+            DispatchQueue.main.async { [weak self, weak tableView, graphID] in
+                guard let self, self.graphID == graphID, let tableView,
+                      NSMaxRange(tableView.rows(in: tableView.visibleRect)) > threshold else { return }
+                parent.loadOlderCommits()
+            }
+        }
 
         func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
             let identifier = NSUserInterfaceItemIdentifier("historyRow")
