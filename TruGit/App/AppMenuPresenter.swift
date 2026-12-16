@@ -144,6 +144,11 @@ final class AppMenuPresenter: NSObject {
                 if event.type == .scrollWheel { removePanels(after: hovered) }
                 return false
             }
+            // A secondary click can be followed by scroll or momentum events
+            // targeting the original view. Keep it stationary until the menu closes.
+            if event.type == .scrollWheel, !fromButton, event.window === owner || event.window == nil {
+                return true
+            }
             let anchorHit = source.map { event.window === $0.window && $0.visibleRect.contains($0.convert(event.locationInWindow, from: nil)) } ?? false
             dismiss()
             return fromButton && anchorHit && event.type == .leftMouseDown && !event.modifierFlags.contains(.control)

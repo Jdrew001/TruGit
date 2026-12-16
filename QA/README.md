@@ -14,6 +14,7 @@ Check the last activity, main-thread CPU usage and repeated stack frames togethe
 
 | ID | Trigger | Status |
 | --- | --- | --- |
+| [008](Issues/008-branch-menu-dismisses-on-scroll.md) | A small scroll over a branch label closes its context menu | Fixed and verified |
 | [006](Issues/006-replacing-merge-result-terminates-app.md) | Typing over selected merge-result text terminates TruGit | Fixed and verified |
 | [004](Issues/004-commit-search-hides-matching-results.md) | Commit search returns an invisible results list | Fixed and verified |
 | [005](Issues/005-conflict-choice-misses-at-125-percent.md) | Clicking Both leaves a merge hunk unresolved at 125% | Fixed and verified |

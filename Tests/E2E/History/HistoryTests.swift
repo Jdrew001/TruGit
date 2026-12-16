@@ -2,6 +2,46 @@ import AppKit
 import XCTest
 
 final class HistoryTests: TruGitUITestCase {
+    func testBranchMenuSurvivesScrollAtSource() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        app.launchEnvironment["TRUGIT_TEST_PASTEBOARD"] = board.name.rawValue
+        try repository.git("branch", "topic")
+        try repository.git("commit", "--allow-empty", "-m", "Main tip")
+        let hidden = "release-branch-behind-the-overflow"
+        try repository.git("branch", hidden)
+        app.launchArguments += ["-historyBranchTagWidth", "150"]
+        launch(at: 125)
+        let table = app.tables["Commit history"]
+        func checkMenu(_ branch: XCUIElement, name: String) {
+            let copy = appMenuItems["Copy Branch Name"]
+            XCTAssertTrue(branch.waitForExistence(timeout: 5))
+            // Send the scroll to the original label, just left of the new panel.
+            branch.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).rightClick()
+            XCTAssertTrue(copy.waitForExistence(timeout: 3))
+            branch.scroll(byDeltaX: 0, deltaY: 1)
+            XCTAssertTrue(copy.exists)
+            clickVisible(copy)
+            XCTAssertEqual(board.string(forType: .string), name)
+            XCTAssertTrue(copy.waitForNonExistence(timeout: 3))
+            board.clearContents()
+        }
+        checkMenu(table.buttons["topic, Local"], name: "topic")
+        checkMenu(app.buttons["topic, Local"].firstMatch, name: "topic")
+
+        let node = table.buttons["main, checked-out local branch"]
+        let divider = app.splitters["Branch / Tag column width"]
+        table.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+            dx: divider.frame.maxX + 20 - table.frame.minX, dy: node.frame.midY - table.frame.minY
+        )).hover()
+        let matches = app.buttons.matching(identifier: hidden + ", Local")
+        let expanded = matches.element(boundBy: 1)
+        XCTAssertTrue(expanded.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(expanded.frame.minX, divider.frame.maxX)
+        checkMenu(expanded, name: hidden)
+        expectGit("main", ["branch", "--show-current"])
+    }
+
     func testGraphCopiesBranchAndTagNames() throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
