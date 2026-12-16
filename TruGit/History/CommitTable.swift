@@ -711,9 +711,12 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             let point = RevisionPoint(commit: revision.oid)
             let branches = clicked.map { [$0] } ?? refs[point.oid] ?? []
             let destination = parent.snapshot.checkedOutBranch ?? parent.snapshot.references.first { $0.kind == .local }
-            if let clicked, clicked.kind != .tag {
-                pinMenuItem(clicked, includeName: false)
-                branchShortcuts(clicked)
+            if let clicked {
+                clicked.copyNameItem
+                if clicked.kind != .tag {
+                    pinMenuItem(clicked, includeName: false)
+                    branchShortcuts(clicked)
+                }
                 AppMenuItem.divider
             }
             if case .commits(let ids) = parent.selection, ids.contains(point.oid) {
@@ -738,6 +741,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                 revisionAction("Reset “" + destination.name + "” to this commit…", revision, .reset)
             }
             if !branches.isEmpty { AppMenuItem.divider }
+            if clicked == nil { RepositoryReference.copyNameItems(for: branches) }
             for ref in branches {
                 let branch = RevisionPoint(ref)
                 if clicked == nil {

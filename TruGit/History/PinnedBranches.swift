@@ -108,6 +108,7 @@ struct PinnedBranchesBar: View {
         .help("Jump to " + branch.name + " · " + branch.locationLabel)
         .appContextMenu {
             AppMenuItem("Show in Graph", systemImage: "scope") { select(branch) }
+            branch.copyNameItem
             AppMenuItem("Unpin Branch", systemImage: "pin.slash") { toggle(branch) }
         }
     }

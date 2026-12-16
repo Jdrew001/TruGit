@@ -740,8 +740,15 @@ extension FileChange.Status {
 }
 
 func copyGitText(_ value: String) {
-    NSPasteboard.general.clearContents()
-    NSPasteboard.general.setString(value, forType: .string)
+    #if TRUGIT_E2E
+    // UI tests can exercise Copy without replacing the user's clipboard.
+    let board = ProcessInfo.processInfo.environment["TRUGIT_TEST_PASTEBOARD"]
+        .map { NSPasteboard(name: .init($0)) } ?? .general
+    #else
+    let board = NSPasteboard.general
+    #endif
+    board.clearContents()
+    board.setString(value, forType: .string)
 }
 
 @MainActor @AppMenuBuilder

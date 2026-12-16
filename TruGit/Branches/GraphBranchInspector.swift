@@ -99,6 +99,7 @@ struct GraphBranchInspector: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .help(reference.name)
+                .appContextMenu { reference.copyNameItem }
             actionControl(branchActions(local))
         }
     }
@@ -134,6 +135,7 @@ struct GraphBranchInspector: View {
         .accessibilityAddTraits(ref.id == reference.id ? .isSelected : [])
         .accessibilityLabel(ref.kind.label + " · " + ref.name + (current || synced ? ", " + status : ""))
         .help(ref.name)
+        .appContextMenu { ref.copyNameItem }
     }
 
     private func branchStatus(local: RepositoryReference?, remote: RepositoryReference?) -> some View {

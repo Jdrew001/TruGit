@@ -1,6 +1,42 @@
+import AppKit
 import XCTest
 
 final class HistoryTests: TruGitUITestCase {
+    func testGraphCopiesBranchAndTagNames() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        app.launchEnvironment["TRUGIT_TEST_PASTEBOARD"] = board.name.rawValue
+        app.launchArguments += ["-historyBranchTagWidth", "320"]
+        let remote = repository.root.appendingPathComponent(".git/release-fixture.git")
+        try repository.git("init", "--bare", remote.path)
+        try repository.git("remote", "add", "origin", remote.path)
+        try repository.git("tag", "-a", "v1.2.3", "-m", "Release")
+        try repository.git("push", "origin", "HEAD:refs/heads/shipstack/releases/v1.2.3")
+        try repository.git("commit", "--allow-empty", "-m", "Shared tip")
+        try repository.git("branch", "feature/nested")
+        launch()
+
+        let table = app.tables["Commit history"]
+        func copy(_ label: String, _ command: String, expected: String) {
+            let badge = table.buttons[label]
+            XCTAssertTrue(badge.waitForExistence(timeout: 5))
+            badge.rightClick()
+            clickVisible(appMenuItems[command])
+            XCTAssertEqual(board.string(forType: .string), expected)
+        }
+        copy("main, checked-out local branch", "Copy Branch Name", expected: "main")
+        copy("v1.2.3, Tag", "Copy Tag Name", expected: "v1.2.3")
+        let remoteName = "origin/shipstack/releases/v1.2.3"
+        copy(remoteName + ", Remote", "Copy Branch Name", expected: remoteName)
+
+        let row = table.tableRows.containing(.staticText, identifier: "Shared tip").firstMatch
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5)).rightClick()
+        clickVisible(appMenuItems["Copy Branch Name"])
+        clickVisible(appMenuItems["feature/nested"])
+        XCTAssertEqual(board.string(forType: .string), "feature/nested")
+        expectGit("main", ["branch", "--show-current"])
+    }
+
     func testGraphMenuHoverKeepsRowsStationary() throws {
         for index in 1...16 { try repository.git("branch", "topic-\(index)") }
         launch(at: 125)

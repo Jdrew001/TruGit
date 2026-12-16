@@ -306,6 +306,7 @@ struct RepositoryWorkspace: View {
                                    expanded: activeDropdown == .repositories) { showDropdown(.repositories) }
             .appContextMenu {
                 AppMenuItem.submenu("Switch Branch", systemImage: "arrow.triangle.branch") { branchMenuItems }
+                if let current { current.copyNameItem }
                 AppMenuItem("Clone Repository…", systemImage: "arrow.down.doc", isEnabled: !model.isLoading,
                             action: model.showCloneSheet)
                 repositoryTabMenu(tab: tab, model: model, editGroup: editGroup, editAlias: editAlias, includesClose: true)
@@ -932,6 +933,7 @@ struct RepositoryWorkspace: View {
                             .help(item.isPrunable ? "Unavailable worktree: " + item.id.path : item.id.path)
                             .appContextMenu {
                                 if let ref = snapshot.references.first(where: { $0.kind == .local && $0.name == item.branch }) {
+                                    ref.copyNameItem
                                     deletionMenu(ref)
                                 }
                             }
@@ -1505,6 +1507,7 @@ struct RepositoryWorkspace: View {
 
     @AppMenuBuilder
     private func referenceActions(_ reference: RepositoryReference) -> [AppMenuItem] {
+        reference.copyNameItem
         if let upstream = snapshot.incomingUpstream(for: reference) {
             AppMenuItem("Show Upstream in Graph", systemImage: "arrow.down.to.line") { selectReference(upstream) }
         }
@@ -1584,11 +1587,8 @@ struct RepositoryWorkspace: View {
             tab.diff = nil
             tab.commitJump = CommitJump(commitID: reference.commitID)
         }
-        AppMenuItem(reference.kind == .tag ? "Copy Tag Name" : "Copy Branch Name", systemImage: "doc.on.doc") {
-            copy(reference.name)
-        }
         AppMenuItem("Copy Commit Hash", systemImage: "number") {
-            copy(reference.commitID)
+            copyGitText(reference.commitID)
         }
         AppMenuItem.divider
         if reference.kind == .tag {
@@ -1616,14 +1616,6 @@ struct RepositoryWorkspace: View {
             }
         }
     }
-
-    private func copy(_ value: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(value, forType: .string)
-    }
-
-
-
 }
 
 private struct IntegrationBar: View {
@@ -2372,6 +2364,7 @@ private struct CommitInspector<BranchInfo: View>: View {
         .appContextMenu {
             AppMenuItem("Copy Commit SHA", systemImage: "number") { copyGitText(commit.id) }
             AppMenuItem("Copy Commit Summary", systemImage: "doc.on.doc") { copyGitText(commit.subject) }
+            RepositoryReference.copyNameItems(for: references.filter { $0.commitID == commit.id })
         }
     }
 
@@ -2458,7 +2451,8 @@ private struct CommitInspector<BranchInfo: View>: View {
     }
 
     private func parentRow(_ parent: String, title: String) -> some View {
-        let names = references.filter { $0.commitID == parent }.map(\.name).joined(separator: ", ")
+        let parentRefs = references.filter { $0.commitID == parent }
+        let names = parentRefs.map(\.name).joined(separator: ", ")
         return Button { onRevealParent(parent) } label: {
             HStack(spacing: zoom(6)) {
                 caption(title)
@@ -2474,6 +2468,7 @@ private struct CommitInspector<BranchInfo: View>: View {
         .help("Reveal " + parent + " in history" + (names.isEmpty ? "" : " · " + names))
         .appContextMenu {
             AppMenuItem("Copy Commit SHA", systemImage: "number") { copyGitText(parent) }
+            RepositoryReference.copyNameItems(for: parentRefs)
         }
     }
 

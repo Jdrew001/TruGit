@@ -1,6 +1,32 @@
 import Observation
 import SwiftUI
 
+extension RepositoryReference {
+    private var copyNameTitle: String { kind == .tag ? "Copy Tag Name" : "Copy Branch Name" }
+
+    var copyNameItem: AppMenuItem {
+        AppMenuItem(copyNameTitle, systemImage: "doc.on.doc") { copyGitText(name) }
+    }
+
+    /// A commit can carry several names. Only ask for a choice when needed.
+    @AppMenuBuilder
+    static func copyNameItems(for references: [Self]) -> [AppMenuItem] {
+        for group in [references.filter { $0.kind != .tag }, references.filter { $0.kind == .tag }] {
+            if let first = group.first {
+                if group.count == 1 {
+                    first.copyNameItem
+                } else {
+                    AppMenuItem.submenu(first.copyNameTitle, systemImage: "doc.on.doc") {
+                        for ref in group {
+                            AppMenuItem(ref.name, systemImage: ref.kind.icon) { copyGitText(ref.name) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// One displayed name can point to several independently actionable Git refs.
 struct GraphReferenceBadge: Identifiable, Sendable {
     let name: String
