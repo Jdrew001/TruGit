@@ -44,6 +44,8 @@ private struct AppZoomKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
+    @Entry var workspaceViewport = CGSize(width: 860, height: 480)
+
     var appZoom: Binding<AppZoom> {
         get { self[AppZoomKey.self] }
         set { self[AppZoomKey.self] = newValue }
@@ -68,6 +70,7 @@ struct AppZoomViewport<Content: View>: View {
             let height = max(zoom(minimumSize.height), available.height)
             ScrollView(overflow(in: available)) {
                 content()
+                    .environment(\.workspaceViewport, available)
                     .appZoomTypography()
                     .frame(width: width, height: height)
             }

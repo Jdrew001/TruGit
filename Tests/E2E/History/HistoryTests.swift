@@ -617,6 +617,99 @@ final class HistoryTests: TruGitUITestCase {
         expectText("Staging checklist")
     }
 
+    func testQuickLookReviewsFilesAndHunksAt125Percent() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        app.launchEnvironment["TRUGIT_TEST_PASTEBOARD"] = board.name.rawValue
+        app.launchArguments += ["-commitInspectorTree", "NO", "-commitInspectorDescending", "NO"]
+        let original = (1...80).map { "let value\($0) = \($0)\n" }
+        try repository.write("Numbers.swift", original.joined())
+        try repository.git("add", ".")
+        try repository.git("commit", "-m", "Original numbers")
+        var edited = original
+        for number in 1...34 { edited[number - 1] = "let value\(number) = \(number * 2)\n" }
+        edited[79] = "let lastValue = 160\n"
+        try repository.write("Numbers.swift", edited.joined())
+        try repository.write("Summary.md", "Updated totals\n")
+        try repository.git("add", ".")
+        try repository.git("commit", "-m", "Double the numbers")
+        launch(at: 125)
+        let window = app.windows.firstMatch
+        let width = window.frame.width
+        clickVisible(app.buttons["Quick Look Numbers.swift"])
+        let close = app.buttons["Close Quick Look"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5))
+        let previous = app.buttons["Previous file"]
+        XCTAssertFalse(previous.isEnabled)
+        let span = close.frame.maxX - previous.frame.minX
+        XCTAssertGreaterThan(span, width * 0.8)
+        expectText("Hunk 1 of 2")
+        captureTheme("Quick Look at 125 percent")
+        clickVisible(app.buttons["Next hunk"])
+        expectText("Hunk 2 of 2")
+        let last = app.staticTexts["let lastValue = 160"].firstMatch
+        XCTAssertTrue(last.waitForExistence(timeout: 5))
+        XCTAssertTrue(last.isHittable)
+        clickVisible(app.buttons["Expand Quick Look"])
+        XCTAssertTrue(app.buttons["Restore Quick Look size"].waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(close.frame.maxX - previous.frame.minX, span)
+        expectText("Hunk 2 of 2")
+        clickVisible(app.buttons["Next file"])
+        expectText("Updated totals")
+        XCTAssertFalse(app.buttons["Next file"].isEnabled)
+        XCTAssertFalse(app.buttons["Next hunk"].exists)
+        clickVisible(app.buttons["Copy file path"])
+        XCTAssertEqual(board.string(forType: .string), "Summary.md")
+        app.typeKey(.leftArrow, modifierFlags: .option)
+        expectText("Hunk 1 of 2")
+        app.typeKey(.rightArrow, modifierFlags: .option)
+        expectText("Updated totals")
+        clickVisible(app.buttons["Open in main view"])
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        expectText("Updated totals")
+        XCTAssertTrue(app.buttons["Back to changed files"].exists)
+        clickVisible(app.buttons["Quick Look Numbers.swift"])
+        expectText("Hunk 1 of 2")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+        expectText("Updated totals")
+        expectGit("", ["status", "--porcelain"])
+    }
+
+    func testQuickLookKeepsSplitViewAcrossReversedFilesAt150Percent() throws {
+        let folder = "Sources/Application/History/CommitInspector/Presentation/Toolbar"
+        let path = folder + "/LongNameForToolbarLayout.swift"
+        try FileManager.default.createDirectory(at: repository.root.appendingPathComponent(folder),
+                                                withIntermediateDirectories: true)
+        try repository.write("Guide.md", "Reference at commit\n")
+        try repository.write(path, "let original = 1\n")
+        try repository.git("add", ".")
+        try repository.git("commit", "-m", "First snapshot")
+        try repository.write(path, "let edited = 2\n")
+        try repository.git("add", ".")
+        try repository.git("commit", "-m", "Second snapshot")
+        let head = try repository.git("rev-parse", "HEAD")
+        app.launchArguments += ["-commitInspectorTree", "NO", "-commitInspectorDescending", "YES"]
+        launch(at: 150)
+        clickVisible(app.checkBoxes["View all files"])
+        XCTAssertTrue(app.buttons["Quick Look Guide.md"].waitForExistence(timeout: 5))
+        clickVisible(app.buttons["Quick Look " + path])
+        expectText("File 1 of 2")
+        clickVisible(app.descendants(matching: .any).matching(identifier: "Split").firstMatch)
+        expectText("Commit " + head.prefix(7))
+        expectText("let original = 1")
+        expectText("let edited = 2")
+        XCTAssertTrue(app.buttons["Close Quick Look"].isHittable)
+        captureTheme("Quick Look split with a long path at 150 percent")
+        clickVisible(app.buttons["Next file"])
+        expectText("File 2 of 2")
+        expectText("Reference at commit")
+        expectText("Commit " + head.prefix(7))
+        app.typeKey(.return, modifierFlags: .command)
+        XCTAssertTrue(app.buttons["Close Quick Look"].waitForNonExistence(timeout: 5))
+        expectText("Reference at commit")
+    }
+
     func testViewAllFilesLoadsUnchangedContentFromSelectedCommit() throws {
         try repository.write("guide.txt", "Published instructions")
         try repository.git("add", ".")

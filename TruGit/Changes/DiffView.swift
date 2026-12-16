@@ -1,39 +1,83 @@
 import AppKit
 import SwiftUI
 
+// Freeze the inspector's visible order for the lifetime of the sheet.
+struct QuickLookFiles: Identifiable {
+    let files: [CommitFile]
+    var index: Int
+    var current: CommitFile { files[index] }
+    var id: String { current.id }
+
+    init(_ files: [CommitFile], selected: CommitFile) {
+        if let index = files.firstIndex(where: { $0.id == selected.id }) {
+            self.files = files
+            self.index = index
+        } else {
+            self.files = [selected]
+            self.index = 0
+        }
+    }
+}
+
+struct QuickLookDiff: View {
+    @Environment(\.workspaceViewport) private var viewport
+    @Environment(\.dismiss) private var dismiss
+    let root: URL
+    let commit: GitCommit
+    @State var selection: QuickLookFiles
+    let open: (CommitFile) -> Void
+    @State private var expanded = false
+    @State private var layout: DiffLayout = .unified
+
+    var body: some View {
+        let file = selection.current
+        let source: DiffRequest.Source = file.unchanged ? .unchanged(commit) : .commit(commit)
+        let request = DiffRequest(root: root, path: file.path, originalPath: file.originalPath, source: source)
+        let controls = QuickLookControls(index: $selection.index, count: selection.files.count,
+                                        expanded: $expanded, layout: $layout) {
+            dismiss()
+            open(file)
+        }
+        // A committed file is immutable. Only changing files should restart the load.
+        DiffView(selection: DiffSelection(request: request, sources: [source]),
+                 snapshotID: nil, chooseSource: { _ in }, close: { dismiss() }, preview: controls)
+            .id(file.id)
+            .frame(width: viewport.width - (expanded ? 24 : min(180, viewport.width * 0.12)),
+                   height: viewport.height - (expanded ? 32 : min(160, viewport.height * 0.16)))
+    }
+}
+
+struct QuickLookControls {
+    @Binding var index: Int
+    let count: Int
+    @Binding var expanded: Bool
+    @Binding var layout: DiffLayout
+    let open: () -> Void
+}
+
 struct DiffView: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let selection: DiffSelection
-    let snapshotID: UUID
+    let snapshotID: UUID?
     let chooseSource: (DiffRequest.Source) -> Void
     let close: () -> Void
-    var quickLook = false
+    var preview: QuickLookControls?
 
     @AppStorage(PreferenceKey.diffLayout) private var savedLayout: DiffLayout = .split
     @AppStorage(PreferenceKey.diffWrapLines) private var wrapsLines = true
-    @State private var previewLayout: DiffLayout = .unified
     @State private var presentation: DiffPresentation?
     @State private var error: String?
+    @State private var selectedHunk = 0
 
     private var request: DiffRequest { selection.request }
-    private var layout: Binding<DiffLayout> { quickLook ? $previewLayout : $savedLayout }
+    private var layout: Binding<DiffLayout> { preview?.$layout ?? $savedLayout }
     private var syntax: CodeHighlighting { CodeHighlighting(path: request.path, theme: theme) }
 
     var body: some View {
         VStack(spacing: 0) {
             header
-            if quickLook {
-                let shape = RoundedRectangle(cornerRadius: zoom(11))
-                content
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(theme.patch.editor, in: shape)
-                    .clipShape(shape)
-                    .overlay { shape.strokeBorder(theme.workspace.divider).allowsHitTesting(false) }
-                    .padding(zoom(16))
-            } else {
-                content.frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.patch.editor)
@@ -62,7 +106,8 @@ struct DiffView: View {
     private var content: some View {
         if let presentation, !presentation.diff.rows.isEmpty {
             DiffCodePane(presentation: presentation, labels: request.source.labels, syntax: syntax,
-                         layout: layout.wrappedValue, wrapsLines: wrapsLines)
+                         layout: layout.wrappedValue, wrapsLines: wrapsLines,
+                         selectedHunk: preview == nil ? nil : selectedHunk)
         } else if presentation?.diff.isTooLarge == true {
             ContentUnavailableView("Diff Preview Too Large", systemImage: "doc",
                                    description: Text("This file has too much changed text to preview in TruGit."))
@@ -77,7 +122,91 @@ struct DiffView: View {
         }
     }
 
+    @ViewBuilder
     private var header: some View {
+        if let preview {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: zoom(10)) {
+                    previewHeading(preview)
+                    controls
+                    previewActions(preview)
+                }
+                VStack(spacing: zoom(5)) {
+                    previewHeading(preview)
+                    HStack(spacing: zoom(6)) {
+                        controls
+                        Spacer(minLength: 0)
+                        previewActions(preview)
+                    }
+                }
+            }
+            .padding(.horizontal, zoom(12))
+            .padding(.vertical, zoom(8))
+            .background(theme.workspace.panel)
+            .overlay(alignment: .bottom) { theme.workspace.divider.frame(height: 1) }
+        } else {
+            inlineHeader
+        }
+    }
+
+    private func previewHeading(_ preview: QuickLookControls) -> some View {
+        HStack(spacing: zoom(6)) {
+            if preview.count > 1 {
+                DiffToolbarButton(symbol: "chevron.left", title: "Previous file") {
+                    preview.index = max(0, preview.index - 1)
+                }
+                .disabled(preview.index == 0)
+                .keyboardShortcut(.leftArrow, modifiers: .option)
+                .help("Previous file (⌥←)")
+                Text("\(preview.index + 1) / \(preview.count)")
+                    .font(zoom.font(.caption).monospacedDigit())
+                    .foregroundStyle(.secondary).fixedSize()
+                    .accessibilityLabel("File \(preview.index + 1) of \(preview.count)")
+                DiffToolbarButton(symbol: "chevron.right", title: "Next file") {
+                    preview.index = min(preview.count - 1, preview.index + 1)
+                }
+                .disabled(preview.index + 1 == preview.count)
+                .keyboardShortcut(.rightArrow, modifiers: .option)
+                .help("Next file (⌥→)")
+                Divider().frame(height: zoom(16)).padding(.horizontal, zoom(3))
+            }
+            fileHeading
+            Spacer(minLength: 0)
+            if let count = presentation?.hunks.count, count > 1 {
+                DiffToolbarButton(symbol: "chevron.up", title: "Previous hunk") { selectedHunk -= 1 }
+                    .disabled(selectedHunk == 0)
+                    .keyboardShortcut(.upArrow, modifiers: .option)
+                    .help("Previous hunk (⌥↑)")
+                Text("Hunk \(selectedHunk + 1) / \(count)")
+                    .font(zoom.font(.caption).monospacedDigit())
+                    .foregroundStyle(.secondary).fixedSize()
+                    .accessibilityLabel("Hunk \(selectedHunk + 1) of \(count)")
+                DiffToolbarButton(symbol: "chevron.down", title: "Next hunk") { selectedHunk += 1 }
+                    .disabled(selectedHunk + 1 == count)
+                    .keyboardShortcut(.downArrow, modifiers: .option)
+                    .help("Next hunk (⌥↓)")
+            }
+        }
+    }
+
+    private func previewActions(_ preview: QuickLookControls) -> some View {
+        HStack(spacing: zoom(5)) {
+            DiffToolbarButton(symbol: "arrow.up.forward.square", title: "Open in main view",
+                              label: "Open", action: preview.open)
+                .keyboardShortcut(.return, modifiers: .command)
+                .help("Open in main view (⌘Return)")
+            Divider().frame(height: zoom(16)).padding(.horizontal, zoom(3))
+            DiffToolbarButton(symbol: preview.expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                              title: preview.expanded ? "Restore Quick Look size" : "Expand Quick Look") {
+                preview.expanded.toggle()
+            }
+            DiffToolbarButton(symbol: "xmark", title: "Close Quick Look", action: close)
+                .keyboardShortcut(.cancelAction)
+        }
+        .fixedSize()
+    }
+
+    private var inlineHeader: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: zoom(12)) {
                 fileHeading
@@ -98,17 +227,17 @@ struct DiffView: View {
                 }
             }
         }
-        .padding(.horizontal, zoom(quickLook ? 16 : 12))
+        .padding(.horizontal, zoom(12))
         .padding(.vertical, zoom(7))
-        .frame(minHeight: zoom(quickLook ? 52 : 40))
-        .background(quickLook ? theme.workspace.panel : theme.workspace.sidebar)
+        .frame(minHeight: zoom(40))
+        .background(theme.workspace.sidebar)
         .overlay(alignment: .bottom) { theme.workspace.divider.frame(height: 1) }
     }
 
     private var fileHeading: some View {
         let path = formatPath(request.path, original: request.originalPath)
         return HStack(spacing: zoom(7)) {
-            if !quickLook {
+            if preview == nil {
                 DiffToolbarButton(symbol: "chevron.left", title: "Back to changed files", action: close)
             }
             Image(systemName: "doc.text").foregroundStyle(theme.workspace.accent)
@@ -139,11 +268,8 @@ struct DiffView: View {
                 .tint(theme.workspace.accent)
             DiffToolbarButton(symbol: "text.alignleft", title: wrapsLines ? "Disable line wrap" : "Wrap lines",
                               selected: wrapsLines) { wrapsLines.toggle() }
-            DiffToolbarButton(symbol: "document.on.document", title: "Copy file path", label: quickLook ? "Copy Path" : nil) {
+            DiffToolbarButton(symbol: "document.on.document", title: "Copy file path") {
                 copyGitText(request.path)
-            }
-            if quickLook {
-                DiffToolbarButton(symbol: "xmark", title: "Close Quick Look", action: close)
             }
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -174,7 +300,6 @@ struct DiffView: View {
             AppMenuItem.divider
             AppMenuItem("Wrap lines", systemImage: "text.alignleft", isSelected: wrapsLines) { wrapsLines.toggle() }
             AppMenuItem("Copy file path", systemImage: "doc.on.doc") { copyGitText(request.path) }
-            if quickLook { AppMenuItem("Close Quick Look", systemImage: "xmark", action: close) }
         } label: {
             Image(systemName: "ellipsis.circle")
         }
@@ -222,6 +347,7 @@ private struct DiffPresentation: Sendable {
     let diff: GitDiff
     let unified: [GitDiff.Row]
     let unifiedHunkIDs: [Int: Int]
+    let hunks: [(split: Int, unified: Int)]
     let additions: Int
     let removals: Int
     let longestLine: Int
@@ -230,6 +356,7 @@ private struct DiffPresentation: Sendable {
         self.diff = diff
         var unified: [GitDiff.Row] = []
         var unifiedHunkIDs: [Int: Int] = [:]
+        var hunks: [(split: Int, unified: Int)] = []
         var removed: [GitDiff.Line] = []
         var added: [GitDiff.Line] = []
         var additions = 0
@@ -249,7 +376,10 @@ private struct DiffPresentation: Sendable {
             switch row.content {
             case .hunk:
                 flushChanges()
-                unifiedHunkIDs[unified.count] = row.id
+                if diff.hunkLines[row.id] != nil {
+                    unifiedHunkIDs[unified.count] = row.id
+                    hunks.append((row.id, unified.count))
+                }
                 append(row.content)
             case .lines(let before, let after):
                 longestLine = max(longestLine, Self.lineColumns(before), Self.lineColumns(after))
@@ -265,6 +395,7 @@ private struct DiffPresentation: Sendable {
         flushChanges()
         self.unified = unified
         self.unifiedHunkIDs = unifiedHunkIDs
+        self.hunks = hunks
         self.additions = additions
         self.removals = removals
         self.longestLine = longestLine
@@ -287,6 +418,13 @@ private struct DiffCodePane: View {
     let syntax: CodeHighlighting
     let layout: DiffLayout
     let wrapsLines: Bool
+    let selectedHunk: Int?
+
+    private var hunkRow: Int? {
+        guard let selectedHunk, presentation.hunks.indices.contains(selectedHunk) else { return nil }
+        let hunk = presentation.hunks[selectedHunk]
+        return layout == .split ? hunk.split : hunk.unified
+    }
 
     var body: some View {
         GeometryReader { geometry in
@@ -294,17 +432,25 @@ private struct DiffCodePane: View {
             let minimumCellWidth = wrapsLines ? 0 : zoom(gutterWidth + CGFloat(presentation.longestLine) * 7)
             let totalWidth = max(geometry.size.width, minimumCellWidth * (layout == .split ? 2 : 1))
             let columnWidth = max(0, (totalWidth - 1) / 2)
-            ScrollView(wrapsLines ? .vertical : [.vertical, .horizontal]) {
-                LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    Section {
-                        ForEach(rows) { row in
-                            diffRow(row, columnWidth: columnWidth)
+            ScrollViewReader { scroll in
+                ScrollView(wrapsLines ? .vertical : [.vertical, .horizontal]) {
+                    LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        Section {
+                            ForEach(rows) { row in
+                                diffRow(row, columnWidth: columnWidth)
+                            }
+                        } header: {
+                            comparisonHeader(columnWidth: columnWidth)
                         }
-                    } header: {
-                        comparisonHeader(columnWidth: columnWidth)
                     }
+                    .frame(width: totalWidth, alignment: .leading)
                 }
-                .frame(width: totalWidth, alignment: .leading)
+                .onChange(of: hunkRow) { _, row in
+                    guard let row else { return }
+                    // Leave room for the pinned comparison header above the destination.
+                    let offset = min(0.5, zoom(36) / max(1, geometry.size.height - zoom(28)))
+                    scroll.scrollTo(row, anchor: UnitPoint(x: 0, y: offset))
+                }
             }
         }
     }
@@ -368,6 +514,8 @@ private struct DiffCodePane: View {
         case .hunk(let title):
             let id = layout == .split ? row.id : presentation.unifiedHunkIDs[row.id]
             hunkHeading(title, lines: id.flatMap { presentation.diff.hunkLines[$0] })
+                .background(row.id == hunkRow && presentation.hunks.count > 1
+                            ? theme.workspace.accent.opacity(0.12) : Color.clear)
         case .lines(let before, let after):
             if layout == .split {
                 HStack(alignment: .top, spacing: 1) {

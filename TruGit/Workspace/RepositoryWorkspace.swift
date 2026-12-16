@@ -2151,7 +2151,7 @@ private struct CommitInspector<BranchInfo: View>: View {
     @State private var section: Section = .commit
     @State private var parentsExpanded = false
     @State private var lineCounts: GitHistory.LineCounts?
-    @State private var preview: DiffRequest?
+    @State private var preview: QuickLookFiles?
     @Namespace private var selectedSection
 
     private enum Section: Hashable { case commit, files }
@@ -2209,10 +2209,8 @@ private struct CommitInspector<BranchInfo: View>: View {
                 expanded.insert(components.prefix(depth).joined(separator: "/"))
             }
         }
-        .workspaceSheet(item: $preview) { request in
-            DiffView(selection: DiffSelection(request: request, sources: [request.source]),
-                     snapshotID: request.id, chooseSource: { _ in }, close: { preview = nil }, quickLook: true)
-                .frame(width: 768, height: 490)
+        .workspaceSheet(item: $preview) { selection in
+            QuickLookDiff(root: root, commit: commit, selection: selection, open: viewDiff)
         }
         .task(id: commit.id) {
             // Avoid computing diffs for every row passed during keyboard navigation.
@@ -2567,8 +2565,8 @@ private struct CommitInspector<BranchInfo: View>: View {
     }
 
     private func quickLook(_ file: CommitFile) {
-        preview = DiffRequest(root: root, path: file.path, originalPath: file.originalPath,
-                              source: file.unchanged ? .unchanged(commit) : .commit(commit))
+        let rows = displayed?.rows(tree: tree, descending: descending, expanded: expanded) ?? []
+        preview = QuickLookFiles(rows.compactMap(\.file), selected: file)
     }
 
     private func fileIcon(_ name: String) -> some View {
