@@ -1,6 +1,33 @@
 import XCTest
 
 final class HistoryTests: TruGitUITestCase {
+    func testGraphMenuHoverKeepsRowsStationary() throws {
+        for index in 1...16 { try repository.git("branch", "topic-\(index)") }
+        launch(at: 125)
+        let row = app.tables["Commit history"].tableRows.containing(.staticText, identifier: "Baseline").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5)).rightClick()
+        let first = appMenuItems["Create Tag Here…"]
+        let reset = appMenuItems["Reset “main” to this commit…"]
+        XCTAssertTrue(reset.waitForExistence(timeout: 3))
+        let start = reset.frame
+        let center = CGVector(dx: 0.5, dy: 0.5)
+        reset.coordinate(withNormalizedOffset: center).hover()
+        first.coordinate(withNormalizedOffset: center).hover()
+        XCTAssertEqual(reset.frame, start)
+        reset.scroll(byDeltaX: 0, deltaY: -15)
+        reset.coordinate(withNormalizedOffset: center).hover()
+        let scrolled = reset.frame
+        XCTAssertLessThan(scrolled.minY, start.minY)
+        let target = reset.coordinate(withNormalizedOffset: center)
+        target.withOffset(CGVector(dx: 0, dy: first.frame.maxY - 4 - scrolled.midY)).hover()
+        XCTAssertEqual(reset.frame, scrolled)
+        // Keyboard navigation should still reveal the clipped row.
+        app.typeKey(.home, modifierFlags: [])
+        XCTAssertEqual(reset.frame, start)
+        app.typeKey(.escape, modifierFlags: [])
+    }
+
     func testScrollingLoadsOlderCommitsAndKeepsSelection() throws {
         for number in 1...205 {
             try repository.git("commit", "--allow-empty", "-qm", "Revision \(number)")

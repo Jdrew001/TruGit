@@ -94,20 +94,28 @@ final class AppMenuPresenter: NSObject {
     }
 
     fileprivate func hover(_ panel: MenuPanel, row: Int?) {
-        guard panels.contains(panel), row != panel.focused else { return }
-        // Give the pointer time to cross neighboring rows on the way to a flyout.
-        pending?.cancel()
-        let delay = panels.last !== panel
-        pending = Task { @MainActor [weak panel] in
-            if delay { try? await Task.sleep(for: .milliseconds(190)) }
-            guard !Task.isCancelled, let panel else { return }
-            removePanels(after: panel)
-            panel.focus(row)
-            guard let row, !panel.items[row].children.isEmpty else { return }
+        guard panels.contains(panel) else { return }
+        if panels.last !== panel {
+            // Returning to the open submenu's row cancels a pending switch.
+            pending?.cancel()
+            guard row != panel.focused else { return }
             pending = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(130))
-                if !Task.isCancelled { activate(panel, row: row, keyboard: false) }
+                try? await Task.sleep(for: .milliseconds(190))
+                guard !Task.isCancelled else { return }
+                highlight(panel, row: row)
             }
+        } else if row != panel.focused {
+            highlight(panel, row: row)
+        }
+    }
+
+    private func highlight(_ panel: MenuPanel, row: Int?) {
+        removePanels(after: panel)
+        panel.focus(row, keyboard: false)
+        guard let row, !panel.items[row].children.isEmpty else { return }
+        pending = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(130))
+            if !Task.isCancelled { activate(panel, row: row, keyboard: false) }
         }
     }
 
@@ -121,7 +129,7 @@ final class AppMenuPresenter: NSObject {
             return
         }
         removePanels(after: panel)
-        panel.focus(row)
+        panel.focus(row, keyboard: keyboard)
         let child = MenuPanel(items: item.children, theme: panel.theme, zoom: panel.zoom, limit: panel.limit)
         let right = panel.frame.maxX - 2
         let left = right + child.frame.width <= panel.limit.maxX ? right : panel.frame.minX - child.frame.width + 2
@@ -274,15 +282,17 @@ private final class MenuPanel: NSPanel, NSTableViewDelegate, NSTableViewDataSour
         convertToScreen(table.convert(table.rect(ofRow: row), to: nil)).maxY
     }
 
-    func focus(_ row: Int?) {
+    func focus(_ row: Int?, keyboard: Bool = true) {
         let previous = focused
         focused = row
         if let previous { table.view(atColumn: 0, row: previous, makeIfNecessary: false)?.needsDisplay = true }
         if let row {
-            table.scrollRowToVisible(row)
-            if let button = table.view(atColumn: 0, row: row, makeIfNecessary: true) {
+            // Scrolling a partially visible row under the pointer can trigger
+            // another mouseEntered and shift the menu again.
+            if keyboard { table.scrollRowToVisible(row) }
+            if let button = table.view(atColumn: 0, row: row, makeIfNecessary: keyboard) {
                 button.needsDisplay = true
-                NSAccessibility.post(element: button, notification: .focusedUIElementChanged)
+                if keyboard { NSAccessibility.post(element: button, notification: .focusedUIElementChanged) }
             }
         }
     }
