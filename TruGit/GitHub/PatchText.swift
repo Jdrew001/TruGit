@@ -118,7 +118,7 @@ private struct PatchEditor: View {
             }
             .labelStyle(.iconOnly).foregroundStyle(.secondary).help("Copy patch")
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(PullControlStyle(.toolbar))
         .controlSize(.small)
         .padding(.trailing, zoom(10))
         .frame(height: zoom(30))

@@ -7,7 +7,7 @@ struct PullInspector: View {
     let repo: GitHubRepository
     let pull: GitHubPull
     let access: PullActionPermissions?
-    let threads: [PullConversation.Thread]
+    let decisions: [String: PersonalPullReview.Outcome]
     let refreshID: Int
     let busy: Bool
     let refresh: () -> Void
@@ -150,13 +150,7 @@ struct PullInspector: View {
 
     private var reviewers: [Reviewer] {
         var users: [String: Reviewer] = [:]
-        for thread in threads {
-            let entry = thread.entry
-            guard let login = entry.user?.login, login != pull.user?.login,
-                  let state = entry.state, let decision = PersonalPullReview.Outcome(rawValue: state) else { continue }
-            if decision == .commented, let prior = users[login], ["Approved", "Changes requested"].contains(prior.status) {
-                continue
-            }
+        for (login, decision) in decisions where login != pull.user?.login {
             let agent = AvatarPerson.agent(for: login)
             let role = agent == .copilot || agent == .codex ? "AI Reviewer" : "Reviewer"
             users[login] = Reviewer(id: login, role: role, status: decision.title)
@@ -179,7 +173,9 @@ struct PullInspector: View {
                     Button { requesting.toggle() } label: {
                         HStack(spacing: zoom(4)) { ConversationIcon(name: "UserPlus", size: 12); Text("Request") }
                             .font(.conversation(size: zoom(11), weight: .medium)).foregroundStyle(colors.accentText)
-                    }.disabled(sending || busy)
+                    }
+                    .buttonStyle(PullControlStyle(.inline))
+                    .disabled(sending || busy)
                 }
             }
             if requesting {
@@ -187,8 +183,8 @@ struct PullInspector: View {
                     HStack {
                         TextField("GitHub username", text: $reviewer).textFieldStyle(.plain)
                         Button("Request review") { Task { await sendRequest() } }
+                            .buttonStyle(PullActionStyle(.primary, working: sending))
                             .disabled(sending || busy || reviewer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            .foregroundStyle(colors.accentText)
                     }.padding(zoom(10)).font(.conversation(size: zoom(11.5))).disabled(sending)
                     if let error { Text(error).font(zoom.font(.caption)).foregroundStyle(theme.pull.amber).padding(zoom(8)) }
                 }
@@ -291,17 +287,22 @@ struct PullInspector: View {
                         } label: {
                             Text(selected.title).frame(maxWidth: .infinity, minHeight: zoom(34)).contentShape(Rectangle())
                         }
-                        Color.white.opacity(0.2).frame(width: zoom(1), height: zoom(30))
+                        .buttonStyle(PullControlStyle(.plain))
+                        theme.pullActionLabel.opacity(0.2).frame(width: zoom(1), height: zoom(34))
                         Menu {
                             ForEach(methods, id: \.self) { choice in
-                                Button(choice.title) { method = choice }
+                                Button { method = choice } label: {
+                                    if choice == selected { Label(choice.title, systemImage: "checkmark") }
+                                    else { Text(choice.title) }
+                                }
                             }
                         } label: {
-                            ConversationIcon(name: "ChevronDown").frame(width: zoom(34), height: zoom(30))
+                            ConversationIcon(name: "ChevronDown").frame(width: zoom(34), height: zoom(34))
                         }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Merge method")
                     }
-                    .font(.conversation(size: zoom(12), weight: .medium)).foregroundStyle(.white)
+                    .font(.conversation(size: zoom(12), weight: .medium)).foregroundStyle(theme.pullActionLabel)
                     .background(colors.accent, in: RoundedRectangle(cornerRadius: zoom(12)))
+                    .opacity(busy ? 0.65 : 1)
                     .disabled(busy)
                 }
             }.padding(zoom(14))

@@ -1,5 +1,9 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var hangMonitor: HangMonitor? = nil
+}
+
 @main
 struct TruGitApp: App {
     @StateObject private var updates = AppUpdates()
@@ -56,6 +60,7 @@ struct TruGitApp: App {
             .modifier(AvatarProvider(root: model.activeTab?.root))
             .environment(github)
             .environment(pullMonitor)
+            .environment(\.hangMonitor, hangs)
             .environment(\.appZoom, $zoom)
             .environment(\.appTheme, theme)
             .background(theme.workspace.window.ignoresSafeArea())

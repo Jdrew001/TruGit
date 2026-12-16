@@ -23,6 +23,7 @@ final class PullMonitor: NSObject, UNUserNotificationCenterDelegate {
         static let assignments = "notifyPullAssignments"
         static let reviews = "notifyPullReviews"
         static func baseline(_ interest: Interest) -> String { "pullMonitor.v1." + interest.rawValue }
+        static func read(_ login: String) -> String { "pullMonitor.read.v1." + login }
     }
 
     var showBadge: Bool {
@@ -36,13 +37,18 @@ final class PullMonitor: NSObject, UNUserNotificationCenterDelegate {
     }
     private(set) var permissionDenied = false
     private(set) var error: String?
+    private(set) var notifications: [Alert] = []
+    var unreadCount: Int { notifications.lazy.filter(\.isUnread).count }
     var pendingLink: PullRequestLink?
 
+    // Only persist IDs. A review requested again on a previously read PR has a new ID.
+    @ObservationIgnored private var read: [String: String] = [:]
     private let defaults: UserDefaults
     private var destinations: [URL: [GitHubRepository]] = [:]
     private var counts: [String: Int] = [:]
     private var login = ""
     private var queuedClick: (login: String, repository: String, number: Int)?
+    private var openedBeforePoll: (repository: String, number: Int)?
     private var retryAt: Date?
     private var updates: AsyncStream<Void>.Continuation?
 
@@ -76,6 +82,40 @@ final class PullMonitor: NSObject, UNUserNotificationCenterDelegate {
     func repositories(for root: URL) -> [GitHubRepository] { destinations[root] ?? [] }
     func refresh() { updates?.yield() }
 
+    func open(_ item: Alert) {
+        guard notifications.contains(item) else { return }
+        receivedClick(login: login, repository: item.repository, number: item.number)
+    }
+
+    func markAllRead() { markRead(notifications) }
+
+    private func markRead(_ items: [Alert]) {
+        guard !login.isEmpty, items.contains(where: \.isUnread) else { return }
+        for item in items where item.isUnread {
+            for (interest, id) in item.reasons {
+                read[item.readKey(interest)] = id
+            }
+        }
+        defaults.set(read, forKey: Key.read(login))
+        publish(notifications)
+    }
+
+    private func publish(_ items: [Alert]) {
+        let sorted = items.compactMap { item -> Alert? in
+            var item = item
+            if !notifyAssignments { item.reasons[.assignments] = nil }
+            if !notifyReviews { item.reasons[.reviews] = nil }
+            guard !item.reasons.isEmpty else { return nil }
+            item.isUnread = item.reasons.contains { read[item.readKey($0.key)] != $0.value }
+            return item
+        }.sorted {
+            if $0.isUnread != $1.isUnread { return $0.isUnread }
+            if $0.repository != $1.repository { return $0.repository < $1.repository }
+            return $0.number > $1.number
+        }
+        if sorted != notifications { notifications = sorted }
+    }
+
     /// Called from the window's structured task. A refresh during a poll queues just one follow-up.
     func run(_ input: Input, account: GitHubAccount) async {
         guard !Task.isCancelled, input.generation == account.generation else { return }
@@ -90,14 +130,19 @@ final class PullMonitor: NSObject, UNUserNotificationCenterDelegate {
                 #endif
             }
             login = account.login.lowercased()
+            openedBeforePoll = nil
+            read = defaults.dictionary(forKey: Key.read(login)) as? [String: String] ?? [:]
+            notifications = []
             counts = [:]
             destinations = [:]
             retryAt = nil
         }
+        publish(notifications)
         if input.interests.isEmpty { permissionDenied = false }
         guard let api = account.client, !input.checkouts.isEmpty, input.showBadge || !input.interests.isEmpty else {
             destinations = [:]
             counts = [:]
+            notifications = []
             if !input.interests.isEmpty {
                 let granted = await authorized()
                 if !Task.isCancelled { permissionDenied = !granted }
@@ -147,9 +192,11 @@ final class PullMonitor: NSObject, UNUserNotificationCenterDelegate {
         }
         destinations = current
         counts = counts.filter { repositories[$0.key] != nil }
+        if notifications.contains(where: { repositories[$0.repository.lowercased()] == nil }) {
+            notifications.removeAll { repositories[$0.repository.lowercased()] == nil }
+        }
         resolveClick()
-        let interests = permissionDenied ? [] : input.interests
-        guard input.showBadge || !interests.isEmpty else { return }
+        let interests = input.interests
         if let retryAt, retryAt > .now { return }
         for (key, repo) in repositories {
             guard !Task.isCancelled, input.generation == account.generation else { return }
@@ -180,39 +227,62 @@ final class PullMonitor: NSObject, UNUserNotificationCenterDelegate {
 
     /// Persist only IDs. The absence of a baseline means the first successful poll is silent.
     private func notifyChanges(_ snapshot: GitHubAPI.PullSnapshot, repo: GitHubRepository) async -> Bool {
+        guard !snapshot.matches.isEmpty else { return true }
         let key = login + "/" + repo.id.lowercased()
+        // A missing search result is incomplete. Keep those rows and their read
+        // state until GitHub confirms which requests are still open.
+        var current: [Int: Alert] = [:]
+        for var item in notifications where item.repository.lowercased() == repo.id.lowercased() {
+            item.reasons = item.reasons.filter { snapshot.matches[$0.key] == nil }
+            if !item.reasons.isEmpty { current[item.number] = item }
+        }
         var changes: [Int: Alert] = [:]
+        let previousReadCount = read.count
         for (interest, matches) in snapshot.matches {
             let storage = Key.baseline(interest)
             var baselines = defaults.dictionary(forKey: storage) as? [String: [String: String]] ?? [:]
             let previous = baselines[key]
             var active = [String: String]()
+            let prefix = "\(repo.id.lowercased())/\(interest.rawValue)/"
+            var stale = Set(read.keys.filter { $0.hasPrefix(prefix) })
             for pull in matches {
                 let number = String(pull.number)
                 let id = interest == .reviews ? pull.viewerLatestReviewRequest?.id ?? number : number
-                if let previous, previous[number] != id {
+                let item = Alert(repository: repo.id, number: pull.number, title: pull.title)
+                current[pull.number, default: item].reasons[interest] = id
+                if read[prefix + number] == id { stale.remove(prefix + number) }
+                if !permissionDenied, let previous, previous[number] != id {
                     // Only advance the baseline after macOS accepts the notification.
                     active[number] = previous[number]
-                    changes[pull.number, default: Alert(pull: pull)].reasons[interest] = id
+                    changes[pull.number, default: item].reasons[interest] = id
                 } else {
                     active[number] = id
                 }
             }
+            for key in stale { read[key] = nil }
             if previous != active {
                 baselines[key] = active
                 defaults.set(baselines, forKey: storage)
             }
+        }
+        if read.count != previousReadCount { defaults.set(read, forKey: Key.read(login)) }
+        let other = notifications.filter { $0.repository.lowercased() != repo.id.lowercased() }
+        publish(other + current.values)
+        if let opened = openedBeforePoll, opened.repository == repo.id.lowercased() {
+            openedBeforePoll = nil
+            if let item = current[opened.number] { markRead([item]) }
         }
         var succeeded = true
         for alert in changes.values {
             guard !Task.isCancelled else { return false }
             do {
                 try await deliver(alert, repo: repo)
+                guard !Task.isCancelled else { return false }
                 for (interest, id) in alert.reasons {
                     let storage = Key.baseline(interest)
                     guard var baselines = defaults.dictionary(forKey: storage) as? [String: [String: String]],
                           baselines[key] != nil else { continue }
-                    baselines[key]?[String(alert.pull.number)] = id
+                    baselines[key]?[String(alert.number)] = id
                     defaults.set(baselines, forKey: storage)
                 }
             } catch { succeeded = false }
@@ -220,9 +290,17 @@ final class PullMonitor: NSObject, UNUserNotificationCenterDelegate {
         return succeeded
     }
 
-    private struct Alert {
-        let pull: GitHubAPI.MonitoredPull
+    struct Alert: Identifiable, Equatable {
+        let repository: String
+        let number: Int
+        let title: String
         var reasons: [Interest: String] = [:]
+        var isUnread = true
+        var id: String { "\(repository.lowercased())-\(number)" }
+
+        func readKey(_ interest: Interest) -> String {
+            "\(repository.lowercased())/\(interest.rawValue)/\(number)"
+        }
 
         var reason: String {
             if reasons.count == 2 { return "PR assigned and review requested" }
@@ -245,8 +323,8 @@ final class PullMonitor: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private func deliver(_ alert: Alert, repo: GitHubRepository) async throws {
-        let number = alert.pull.number
-        let title = alert.pull.title
+        let number = alert.number
+        let title = alert.title
         #if TRUGIT_E2E
         let environment = ProcessInfo.processInfo.environment
         if let path = environment["TRUGIT_PULL_ALERT_LOG"] {
@@ -297,6 +375,14 @@ final class PullMonitor: NSObject, UNUserNotificationCenterDelegate {
         for repos in destinations.values {
             if let repo = repos.first(where: { $0.id.caseInsensitiveCompare(click.repository) == .orderedSame }) {
                 queuedClick = nil
+                if let item = notifications.first(where: {
+                    $0.number == click.number && $0.repository.caseInsensitiveCompare(click.repository) == .orderedSame
+                }) {
+                    markRead([item])
+                } else {
+                    // Navigate immediately on cold launch, before the first network poll completes.
+                    openedBeforePoll = (repo.id.lowercased(), click.number)
+                }
                 pendingLink = PullRequestLink(repository: repo, number: click.number)
                 return
             }

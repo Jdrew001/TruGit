@@ -44,6 +44,20 @@ final class HangMonitor: @unchecked Sendable {
         queue.async { self.context = context }
     }
 
+    enum ConversationPhase: String {
+        case loading = "loading conversation"
+        case description = "rendering PR description"
+        case comments = "rendering PR comments"
+    }
+
+    private var lastPhase: (ConversationPhase, DispatchTime)?
+
+    // Enqueued before SwiftUI measures new content. Keep this as a breadcrumb,
+    // since a stalled main thread can't report which layout pass is running.
+    func record(_ phase: ConversationPhase?) {
+        queue.async { self.lastPhase = phase.map { ($0, .now()) } }
+    }
+
     private func tick() {
         guard let folder else { return }
         let now = DispatchTime.now()
@@ -58,7 +72,11 @@ final class HangMonitor: @unchecked Sendable {
         }
         guard now >= pending + .seconds(3) else { return }
         if report == nil {
-            report = HangReport(folder: folder, context: context)
+            var activity = context
+            if let (phase, time) = lastPhase, time + .seconds(5) >= pending {
+                activity += " · recent activity: " + phase.rawValue
+            }
+            report = HangReport(folder: folder, context: activity)
         }
         guard let report, report.samples < 3 else { return }
         report.sample(stack)

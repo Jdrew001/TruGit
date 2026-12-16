@@ -301,6 +301,24 @@ struct PullConversation: Sendable {
         var id: String { entry.key }
     }
 
+    // Fold the entire activity list once when building the conversation, not
+    // on every inspector update (including while typing a reviewer name).
+    let decisions: [String: PersonalPullReview.Outcome]
+
+    init(threads: [Thread]) {
+        self.threads = threads
+        var latest = [String: PersonalPullReview.Outcome]()
+        for thread in threads {
+            let entry = thread.entry
+            guard let login = entry.user?.login, let state = entry.state,
+                  let decision = PersonalPullReview.Outcome(rawValue: state) else { continue }
+            if decision == .commented, let prior = latest[login],
+               prior == .approved || prior == .changesRequested { continue }
+            latest[login] = decision
+        }
+        decisions = latest
+    }
+
     let threads: [Thread]
 
     func includingSubmittedReviews(_ reviews: [PullActivity]) -> Self {

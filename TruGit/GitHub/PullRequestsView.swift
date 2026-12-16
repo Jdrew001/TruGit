@@ -39,7 +39,11 @@ struct PullRequestsView: View {
             Group {
                 if let api = account.client {
                     if let discoveryError, linkedPull == nil {
-                        VStack { Text(discoveryError); Button("Retry") { discoveryAttempt += 1 } }
+                        VStack {
+                            Text(discoveryError)
+                            Button("Retry") { discoveryAttempt += 1 }
+                                .buttonStyle(PullActionStyle(.secondary))
+                        }
                     } else if let activeRepo {
                         let session = BrowserSession(apiHost: GitHubAPI.baseURL, repo: activeRepo,
                                                      account: account.generation, link: linkedPull?.id)
@@ -108,7 +112,7 @@ struct PullRequestsView: View {
             accountButton
         }
         .font(.system(size: zoom(12), weight: .medium))
-        .buttonStyle(.borderless)
+        .buttonStyle(PullControlStyle(.toolbar))
         .foregroundStyle(.secondary)
         .padding(.horizontal, zoom(12))
         .frame(height: zoom(32))
@@ -173,12 +177,15 @@ private struct OpenPullRequestLinkSheet: View {
             }
             HStack {
                 Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(PullActionStyle(.secondary))
+                    .keyboardShortcut(.cancelAction)
                 Button("Open Pull Request") {
                     guard let link else { return }
                     open(link)
                     dismiss()
                 }
+                .buttonStyle(PullActionStyle(.primary))
                 .keyboardShortcut(.defaultAction)
                 .disabled(link == nil)
             }
@@ -351,6 +358,7 @@ private struct PullBrowser: View {
                     Text(closeError).font(zoom.font(.callout)).foregroundStyle(theme.pull.amber).textSelection(.enabled)
                     Spacer(minLength: zoom(8))
                     Button("Dismiss") { self.closeError = nil }
+                        .buttonStyle(PullActionStyle(.secondary))
                 }
                 .padding(zoom(10))
                 .background(theme.pull.inset)
@@ -467,7 +475,7 @@ private struct PullBrowser: View {
             .padding(.horizontal, zoom(12)).padding(.vertical, zoom(8))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).foregroundStyle(.secondary)
+        .buttonStyle(PullControlStyle(.plain)).foregroundStyle(.secondary)
         .help("Copy repository path")
         .accessibilityLabel("Copy repository path")
     }
@@ -528,7 +536,8 @@ private struct PullBrowser: View {
                         reviewFilter = .any
                     }
                 }
-                .buttonStyle(.link)
+                .buttonStyle(.link).tint(theme.conversation.accentText)
+                .font(.conversation(size: zoom(11.5)))
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
@@ -627,7 +636,7 @@ private struct PullBrowser: View {
                 Image(systemName: "arrow.up.left.and.arrow.down.right").font(zoom.font(.caption).weight(.medium))
             }
         }
-        .buttonStyle(.borderless).fixedSize()
+        .buttonStyle(PullControlStyle(.toolbar)).fixedSize()
         .accessibilityLabel(expanded ? "Return to split view" : "Expand pull request list")
         .help(expanded ? "Return to split view" : "Expand pull request list")
     }
@@ -644,9 +653,8 @@ private struct PullBrowser: View {
 
     private func inboxButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(title, systemImage: icon, action: action)
-            .labelStyle(.iconOnly).buttonStyle(.borderless)
+            .labelStyle(.iconOnly).buttonStyle(PullControlStyle(.toolbar))
             .foregroundStyle(.secondary)
-            .frame(minWidth: zoom(22), minHeight: zoom(20))
             .help(title).accessibilityLabel(title)
     }
 
@@ -674,7 +682,8 @@ private struct PullBrowser: View {
                     Text("Some review statuses are unavailable.")
                         .font(zoom.font(.caption)).foregroundStyle(theme.pull.amber)
                     Button("Retry review status", action: refreshInbox)
-                        .buttonStyle(.link)
+                        .buttonStyle(.link).tint(theme.conversation.accentText)
+                        .font(.conversation(size: zoom(11.5)))
                 }
                 .padding(zoom(12))
             }
@@ -682,6 +691,7 @@ private struct PullBrowser: View {
                 if visibleRows.isEmpty && scope.hasCriteria {
                     // Keep filtered searches bounded when there's nothing to scroll.
                     Button("Search more pull requests") { requestPage(next) }
+                        .buttonStyle(PullActionStyle(.secondary))
                         .padding(zoom(12))
                 } else {
                     Color.clear.frame(height: 1)
@@ -711,6 +721,7 @@ private struct PullBrowser: View {
             Label(title, systemImage: "exclamationmark.circle").font(zoom.font(.callout).weight(.medium))
             Text(failure.message).font(zoom.font(.caption)).foregroundStyle(.secondary).textSelection(.enabled)
             Button("Retry") { requestPage(failure.page) }
+                .buttonStyle(PullActionStyle(.secondary))
         }
         .padding(zoom(12))
         .frame(maxWidth: .infinity, alignment: .leading)

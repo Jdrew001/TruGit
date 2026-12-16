@@ -119,6 +119,7 @@ struct RepositoryWorkspace: View {
                 switch dropdown {
                 case .actions: actionsDropdown
                 case .repositories: repositoryDropdown
+                case .notifications: PullNotificationMenu(dismiss: closeDropdown)
                 }
             }
         }
@@ -281,12 +282,9 @@ struct RepositoryWorkspace: View {
             actionsMenu
             commandPaletteButton
             ToolbarAvatar()
+            PullNotificationBell(showing: activeDropdown == .notifications) { showDropdown(.notifications) }
             Button { settings.open() } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: zoom(14), weight: .regular))
-                    .foregroundStyle(.secondary)
-                    .frame(width: zoom(27), height: zoom(30))
-                    .contentShape(Rectangle())
+                WorkspaceToolbarIcon(name: "gearshape")
             }
                 .buttonStyle(WorkspaceToolbarButtonStyle())
                 .accessibilityLabel("Settings").help("Settings (⌘,)")
@@ -2726,6 +2724,147 @@ struct WorkspaceActionsButton: View {
         .accessibilityLabel(title)
         .accessibilityValue(working ? "Working…" : showing ? "Expanded" : "Collapsed")
         .workspaceDropdownAnchor(.actions)
+    }
+}
+
+private struct WorkspaceToolbarIcon: View {
+    @Environment(\.appZoomLevel) private var zoom
+    let name: String
+
+    var body: some View {
+        Image(systemName: name)
+            .font(.system(size: zoom(14), weight: .regular))
+            .foregroundStyle(.secondary)
+            .frame(width: zoom(27), height: zoom(30))
+            .contentShape(Rectangle())
+    }
+}
+
+private struct PullNotificationBell: View {
+    @Environment(PullMonitor.self) private var monitor
+    @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.appTheme) private var theme
+    let showing: Bool
+    let toggle: () -> Void
+
+    var body: some View {
+        let count = monitor.unreadCount
+        Button(action: toggle) {
+            WorkspaceToolbarIcon(name: "bell")
+                .overlay(alignment: .topTrailing) {
+                    if count > 0 {
+                        Circle().fill(theme.workspace.accent)
+                            .frame(width: zoom(7), height: zoom(7))
+                            .overlay { Circle().stroke(theme.workspace.titlebar, lineWidth: zoom(1.5)) }
+                            .padding(.top, zoom(4)).padding(.trailing, zoom(3))
+                            .allowsHitTesting(false)
+                    }
+                }
+        }
+        .buttonStyle(WorkspaceToolbarButtonStyle(working: showing))
+        .workspaceDropdownAnchor(.notifications)
+        .accessibilityLabel("Notifications")
+        .accessibilityValue("\(count) unread")
+        .help(count == 0 ? "Notifications" : "Notifications (\(count) unread)")
+    }
+}
+
+private struct PullNotificationMenu: View {
+    @Environment(PullMonitor.self) private var monitor
+    @Environment(GitHubAccount.self) private var account
+    @Environment(SettingsPresentation.self) private var settings
+    @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.appTheme) private var theme
+    @FocusState private var focused: Bool
+    let dismiss: () -> Void
+
+    var body: some View {
+        let items = monitor.notifications
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Notifications").font(.system(size: zoom(13), weight: .semibold))
+                Spacer()
+                if !items.isEmpty {
+                    Button("Mark all as read") { monitor.markAllRead() }
+                        .font(.system(size: zoom(11.5), weight: .medium))
+                        .foregroundStyle(monitor.unreadCount > 0 ? theme.workspace.accentText : theme.workspace.muted)
+                        .padding(zoom(5)).disabled(monitor.unreadCount == 0)
+                }
+            }
+            .padding(.horizontal, zoom(14)).frame(height: zoom(40))
+            theme.workspace.divider.frame(height: 1)
+            if !monitor.notifyAssignments && !monitor.notifyReviews {
+                message("PR alerts are off", "Choose assignments or review requests in notification settings.")
+            } else if account.client == nil {
+                message("GitHub account", account.busy ? "Connecting to GitHub…" : "Connect GitHub to see pull request alerts.")
+            } else {
+                if let error = monitor.error {
+                    Text(error).foregroundStyle(theme.pull.amber).padding(zoom(12))
+                }
+                if items.isEmpty {
+                    if monitor.error == nil {
+                        message("No notifications", "Assignments and review requests from open repositories appear here.")
+                    }
+                } else if items.count <= 3 {
+                    VStack(spacing: zoom(2)) { ForEach(items) { row($0) } }
+                        .padding(zoom(6))
+                } else {
+                    ScrollView {
+                        LazyVStack(spacing: zoom(2)) { ForEach(items) { row($0) } }
+                            .padding(zoom(6))
+                    }
+                    .frame(maxHeight: zoom(292))
+                }
+            }
+            theme.workspace.divider.frame(height: 1)
+            Button {
+                dismiss()
+                settings.open(.accounts)
+            } label: {
+                Label("Notification settings", systemImage: "gearshape")
+                    .foregroundStyle(theme.workspace.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(zoom(8))
+            }
+            .padding(zoom(6))
+        }
+        .font(.system(size: zoom(12)))
+        .foregroundStyle(theme.workspace.primary)
+        .buttonStyle(WorkspaceToolbarButtonStyle())
+        .focusable().focusEffectDisabled().focused($focused)
+        .onAppear { focused = true }
+        .onExitCommand(perform: dismiss)
+    }
+
+    private func message(_ title: String, _ detail: String) -> some View {
+        VStack(spacing: zoom(5)) {
+            Text(title).fontWeight(.medium)
+            Text(detail).foregroundStyle(theme.workspace.secondary).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }.padding(zoom(20)).frame(maxWidth: .infinity)
+    }
+
+    private func row(_ item: PullMonitor.Alert) -> some View {
+        Button {
+            dismiss()
+            monitor.open(item)
+        } label: {
+            HStack(alignment: .top, spacing: zoom(8)) {
+                Circle().fill(item.isUnread ? theme.workspace.accent : Color.clear)
+                    .frame(width: zoom(6), height: zoom(6)).padding(.top, zoom(4))
+                VStack(alignment: .leading, spacing: zoom(4)) {
+                    Text(item.reason).font(.system(size: zoom(11), weight: .medium))
+                        .foregroundStyle(item.isUnread ? theme.workspace.accentText : theme.workspace.secondary)
+                    Text(verbatim: item.title).fontWeight(.medium).lineLimit(2)
+                    Text("\(item.repository) #\(item.number)")
+                        .font(.system(size: zoom(10.5), design: .monospaced))
+                        .foregroundStyle(theme.workspace.secondary).lineLimit(1).truncationMode(.middle)
+                }
+            }
+            .padding(zoom(8)).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityIdentifier("notification-" + item.id)
+        .accessibilityLabel("\(item.reason) · \(item.repository) #\(item.number) · \(item.title)")
+        .accessibilityValue(item.isUnread ? "Unread" : "Read")
     }
 }
 

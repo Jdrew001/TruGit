@@ -147,27 +147,24 @@ struct PersonalFileReview: View {
     private func reviewNavigation(count: Int, previous: ReviewFile?, next: ReviewFile?) -> some View {
         HStack(spacing: zoom(8)) {
             if let previous {
-                reviewButton("Previous", icon: "arrow.left") { showPrevious(previous) }
-                    .help("Show the previous file")
+                Button { showPrevious(previous) } label: {
+                    ViewThatFits(in: .horizontal) {
+                        Label("Previous", systemImage: "arrow.left")
+                        Image(systemName: "arrow.left")
+                    }
+                }
+                .buttonStyle(PullActionStyle(.secondary))
+                .accessibilityLabel("Previous")
+                .help("Show the previous file")
             }
             if count < files.count {
-                reviewButton(next == nil ? "Finish review" : "Next unreviewed",
-                             icon: next == nil ? "checkmark" : "arrow.right", action: advanceReview)
+                Button(next == nil ? "Finish review" : "Next unreviewed",
+                       systemImage: next == nil ? "checkmark" : "arrow.right", action: advanceReview)
+                    .buttonStyle(PullActionStyle(.primary))
+                    .fixedSize()
                     .help(next == nil ? "Mark the last file as reviewed" : "Mark this file as reviewed and open the next unreviewed file")
             }
         }
-    }
-
-    private func reviewButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .font(zoom.font(.caption).weight(.medium))
-                .padding(.vertical, zoom(2))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .fixedSize()
-        .foregroundStyle(theme.pull.blue)
     }
 
     private func advanceReview() {
@@ -251,7 +248,7 @@ struct PersonalFileReview: View {
                     .accessibilityLabel("Find a file")
                 if !fileSearch.isEmpty {
                     Button("Clear file search", systemImage: "xmark.circle.fill") { fileSearch = "" }
-                        .buttonStyle(.plain).labelStyle(.iconOnly).foregroundStyle(.secondary)
+                        .buttonStyle(PullControlStyle(.toolbar)).labelStyle(.iconOnly).foregroundStyle(.secondary)
                 }
             }
             .font(zoom.font(.caption))
@@ -327,28 +324,24 @@ struct PersonalFileReview: View {
             selection = item.id
             showingFiles = false
         } label: {
-            HStack(spacing: zoom(7)) {
-                Image(systemName: item.statusIcon)
-                    .foregroundStyle(statusColor(item))
-                    .frame(width: zoom(15))
+            HStack(spacing: zoom(8)) {
                 Text(item.name)
-                    .font(zoom.font(.caption).monospaced())
-                    .strikethrough(reviewed)
-                    .foregroundStyle(reviewed ? Color.secondary : selected ? theme.pull.blue : .primary)
+                    .font(.conversation(size: zoom(11.5), design: .monospaced))
+                    .foregroundStyle(selected ? theme.conversation.primary : theme.conversation.secondary)
                     .lineLimit(1).truncationMode(.middle)
-                Spacer(minLength: zoom(3))
-                if reviewed {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.pull.mint)
-                } else {
-                    changeTotals(item.file).font(zoom.font(.caption2))
+                Spacer(minLength: 0)
+                HStack(spacing: zoom(6)) {
+                    changeTotals(item.file).font(.conversation(size: zoom(10), design: .monospaced))
+                    if reviewed {
+                        ConversationIcon(name: "Check", size: 12).foregroundStyle(theme.patch.addition)
+                    }
                 }
             }
-            .padding(.horizontal, zoom(7)).padding(.vertical, zoom(5))
-            .foregroundStyle(.primary)
+            .padding(.horizontal, zoom(8)).padding(.vertical, zoom(6))
             .contentShape(Rectangle())
-            .background(selected ? theme.pull.blue.opacity(0.17) : .clear, in: RoundedRectangle(cornerRadius: zoom(5)))
+            .background(selected ? theme.conversation.segmentActive : .clear, in: RoundedRectangle(cornerRadius: zoom(8)))
         }
-        .buttonStyle(.plain).help(item.id)
+        .buttonStyle(PullControlStyle(.plain)).help(item.id)
         .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: selected)
         .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: reviewed)
         .contextMenu {
@@ -380,7 +373,7 @@ struct PersonalFileReview: View {
                 if compact {
                     Button("Browse files", systemImage: "list.bullet") { showingFiles.toggle() }
                         .labelStyle(.iconOnly)
-                        .buttonStyle(.borderless)
+                        .buttonStyle(PullControlStyle(.toolbar))
                         .popover(isPresented: $showingFiles, arrowEdge: .bottom) {
                             fileNavigator(current: current, saved: saved)
                                 .frame(width: zoom(296), height: zoom(325))
@@ -422,13 +415,14 @@ struct PersonalFileReview: View {
             selection = file.id
             setViewed(!reviewed, file: file)
         } label: {
-            Label("Viewed", systemImage: reviewed ? "checkmark.circle.fill" : "checkmark")
-                .font(zoom.font(.caption).weight(.medium))
-                .foregroundStyle(reviewed ? theme.pull.mint : Color.primary)
-                .padding(.horizontal, zoom(7)).padding(.vertical, zoom(4))
-                .background(reviewed ? theme.pull.mint.opacity(0.13) : Color.primary.opacity(0.055), in: Capsule())
+            HStack(spacing: zoom(6)) {
+                Image(systemName: reviewed ? "checkmark.square.fill" : "square")
+                    .foregroundStyle(reviewed ? theme.conversation.accentText : theme.conversation.secondary)
+                    .accessibilityHidden(true)
+                Text("Viewed")
+            }
         }
-        .buttonStyle(.plain).fixedSize()
+        .buttonStyle(PullActionStyle(.secondary)).fixedSize()
         .accessibilityAddTraits(reviewed ? .isSelected : [])
         .help(reviewed ? "Mark this file unreviewed" : "Mark this file as viewed")
         .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: reviewed)

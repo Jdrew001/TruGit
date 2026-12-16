@@ -66,15 +66,20 @@ struct NewPullRequestView: View {
                 }
                 if let error {
                     Text(error).font(zoom.font(.callout)).foregroundStyle(theme.pull.amber).textSelection(.enabled)
-                    if heads.isEmpty || bases.isEmpty { Button("Reload branches") { attempt += 1 } }
+                    if heads.isEmpty || bases.isEmpty {
+                        Button("Reload branches") { attempt += 1 }
+                            .buttonStyle(PullActionStyle(.secondary))
+                    }
                 }
             }.padding(zoom(20))
             Divider()
             HStack {
                 Spacer()
-                Button(zoomed: "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(PullActionStyle(.secondary))
+                    .keyboardShortcut(.cancelAction)
                 Button(busy ? "Creating pull request…" : "Create pull request") { Task { await submit() } }
-                    .buttonStyle(PullPrimaryButton(working: busy))
+                    .buttonStyle(PullActionStyle(.primary, working: busy))
                     .disabled(loading || !heads.contains(head) || !bases.contains(base) ||
                               (repo == source && head == base) || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }.padding(zoom(14)).background(theme.pull.rail)

@@ -4,6 +4,7 @@ final class HostedReviewTests: TruGitUITestCase {
     private var receipt: URL { repository.root.appendingPathComponent(".git/request.json") }
     private var fixture: URL { repository.root.appendingPathComponent(".git/pull.json") }
     private var requestStarted: URL { fixture.appendingPathExtension("request-started") }
+    private var diagnostics: URL { repository.root.appendingPathComponent(".git/diagnostics") }
     private let morePages = ["Link": "<https://api.github.com/next>; rel=\"next\""]
 
     override func setUpWithError() throws {
@@ -14,6 +15,17 @@ final class HostedReviewTests: TruGitUITestCase {
         app.launchEnvironment["TRUGIT_PULL_FIXTURE"] = fixture.path
         app.launchEnvironment["TRUGIT_FIXTURE_LOGIN"] = repository.root.lastPathComponent
         app.launchEnvironment["TRUGIT_REQUEST_LOG"] = receipt.path
+        app.launchEnvironment["TRUGIT_CRASH_TEST_ROOT"] = diagnostics.path
+    }
+
+    private func assertNoHangs(file: StaticString = #filePath, line: UInt = #line) throws {
+        let folder = diagnostics.appendingPathComponent("CrashReports")
+        let hangs = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix("Hang-") }
+        for report in hangs {
+            add(XCTAttachment(string: try String(contentsOf: report, encoding: .utf8)))
+        }
+        XCTAssertTrue(hangs.isEmpty, "Main thread hang recorded while reviewing a pull request", file: file, line: line)
     }
 
     private func openPR() {
@@ -22,35 +34,98 @@ final class HostedReviewTests: TruGitUITestCase {
         expectText("0 of 3 reviewed")
     }
 
-    func testNewPullAlertSwitchesTabsAndBadgeUsesRepositoryTotal() throws {
-        let other = try RepositoryFixture()
-        defer { try? FileManager.default.removeItem(at: other.root) }
+    private func startOnOtherTab(_ other: RepositoryFixture) throws {
         let root = repository.root.path
         let session = try XCTUnwrap(app.launchArguments.firstIndex(of: "-repositorySession.v1"))
         app.launchArguments[session + 1] = "{ paths = (\"\(other.root.path)\", \"\(root)\"); selectedPath = \"\(other.root.path)\"; }"
+    }
+
+    private func writeCombinedAlert(_ number: Int, total: Int) throws {
+        try writePages { _ in
+            let node: [String: Any] = ["number": number, "title": "Review navigation",
+                                       "viewerLatestReviewRequest": ["id": "request-\(number)"]]
+            let result: [String: Any] = ["issueCount": 1, "nodes": [node]]
+            let data: [String: Any] = ["repository": ["pullRequests": ["totalCount": total]],
+                                       "assignments": result, "reviews": result]
+            return ["/graphql/monitor|example/review|1": ["markStarted": true, "body": ["data": data]]]
+        }
+    }
+
+    private func expectUnread(_ count: Int, file: StaticString = #filePath, line: UInt = #line) {
+        let value = NSPredicate(format: "value == %@", "\(count) unread")
+        let expectation = XCTNSPredicateExpectation(predicate: value, object: app.buttons["Notifications"])
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 8), .completed, file: file, line: line)
+    }
+
+    func testNotificationBellShowsCombinedAlertAndOpensPull() throws {
+        let other = try RepositoryFixture()
+        defer { try? FileManager.default.removeItem(at: other.root) }
+        try startOnOtherTab(other)
+        app.launchArguments += ["-notifyPullAssignments", "YES", "-notifyPullReviews", "YES", "-showPullRequestBadge", "NO"]
+        app.launchEnvironment["TRUGIT_PULL_PERMISSION"] = "denied"
+        try writeCombinedAlert(42, total: 7)
+        launch()
+        expectUnread(1)
+        XCTAssertFalse(app.buttons["Pull Requests"].isSelected)
+        let bell = app.buttons["Notifications"]
+        XCTAssertLessThanOrEqual(bell.frame.maxX, app.buttons["Settings"].frame.minX)
+        clickVisible(bell)
+        let row = app.buttons["notification-example/review-42"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertEqual(row.label, "PR assigned and review requested · example/review #42 · Review navigation")
+        XCTAssertEqual(row.value as? String, "Unread")
+        captureTheme("Combined PR notification with macOS banners denied")
+        clickVisible(row)
+        expectText("0 of 3 reviewed")
+        XCTAssertTrue(app.buttons["Pull Requests"].isSelected)
+        expectUnread(0)
+        clickVisible(bell)
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertEqual(row.value as? String, "Read")
+        clickVisible(app.buttons["Notification settings"])
+        expectText("To receive alerts, allow TruGit in System Settings → Notifications.")
+    }
+
+    func testNotificationBellPersistsReadStatePerAccount() throws {
+        app.launchArguments += ["-notifyPullAssignments", "YES", "-notifyPullReviews", "YES"]
+        try writeCombinedAlert(42, total: 7)
+        launch()
+        expectUnread(1)
+        clickVisible(app.buttons["Notifications"])
+        clickVisible(app.buttons["Mark all as read"])
+        app.typeKey(.escape, modifierFlags: [])
+        expectUnread(0)
+        app.terminate()
+
+        launch()
+        clickVisible(app.buttons["Notifications"])
+        let row = app.buttons["notification-example/review-42"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertEqual(row.value as? String, "Read")
+        app.terminate()
+
+        app.launchEnvironment["TRUGIT_FIXTURE_LOGIN"] = "other-" + repository.root.lastPathComponent
+        launch()
+        expectUnread(1)
+    }
+
+    func testNewPullAlertSwitchesTabsAndBadgeUsesRepositoryTotal() throws {
+        let other = try RepositoryFixture()
+        defer { try? FileManager.default.removeItem(at: other.root) }
+        try startOnOtherTab(other)
         app.launchArguments += ["-notifyPullAssignments", "YES", "-notifyPullReviews", "YES", "-showPullRequestBadge", "YES"]
         let log = repository.root.appendingPathComponent(".git/alerts.jsonl")
         app.launchEnvironment["TRUGIT_PULL_ALERT_LOG"] = log.path
         app.launchEnvironment["TRUGIT_PULL_AUTO_OPEN"] = "1"
         app.launchEnvironment["TRUGIT_PULL_POLL_SECONDS"] = "1"
-        let key = "/graphql/monitor|example/review|1"
-        func update(_ number: Int, total: Int) throws {
-            try writePages { _ in
-                let node: [String: Any] = ["number": number, "title": "Review navigation",
-                                           "viewerLatestReviewRequest": ["id": "request-\(number)"]]
-                let result: [String: Any] = ["issueCount": 1, "nodes": [node]]
-                return [key: ["markStarted": true, "body": ["data": ["repository": ["pullRequests": ["totalCount": total]],
-                                               "assignments": result, "reviews": result]]]]
-            }
-        }
-        try update(41, total: 7)
+        try writeCombinedAlert(41, total: 7)
         launch()
         waitForInboxRequest()
         let pulls = app.buttons["Pull Requests"]
         XCTAssertTrue(pulls.waitForExistence(timeout: 5))
         XCTAssertFalse(pulls.isSelected)
         XCTAssertFalse(FileManager.default.fileExists(atPath: log.path))
-        try update(42, total: 123)
+        try writeCombinedAlert(42, total: 123)
         expectText("0 of 3 reviewed")
         XCTAssertTrue(pulls.isSelected)
         XCTAssertEqual(pulls.value as? String, "123 open pull requests")
@@ -64,11 +139,9 @@ final class HostedReviewTests: TruGitUITestCase {
     }
 
     func testDeniedNotificationsKeepTheOpenCount() throws {
-        app.launchArguments += ["-notifyPullReviews", "YES", "-showPullRequestBadge", "YES"]
+        app.launchArguments += ["-notifyPullAssignments", "NO", "-notifyPullReviews", "YES", "-showPullRequestBadge", "YES"]
         app.launchEnvironment["TRUGIT_PULL_PERMISSION"] = "denied"
-        try writePages { _ in
-            ["/graphql/monitor|example/review|1": ["body": ["data": ["repository": ["pullRequests": ["totalCount": 12]]]]]]
-        }
+        try writeCombinedAlert(42, total: 12)
         launch()
         let button = app.buttons["Pull Requests"]
         let count = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "12 open pull requests"), object: button)
@@ -729,12 +802,19 @@ final class HostedReviewTests: TruGitUITestCase {
         XCTAssertTrue(last.waitForExistence(timeout: 8))
         XCTAssertTrue(conversation.frame.intersects(last.frame))
         let threadPosition = last.frame.minY - conversation.frame.minY
+        // Neither loaded pane should refetch until an explicit refresh or write.
+        try writePages { data in
+            ["/repos/example/review/issues/42/comments||1": ["markStarted": true, "body": []],
+             "/repos/example/review/pulls/42/files||1": ["markStarted": true, "body": try XCTUnwrap(data["files"])]]
+        }
         clickVisible(app.buttons["Files changed"])
         expectText("Sources/Bravo.swift")
         expectText("struct Bravo {}")
         clickVisible(app.buttons["Conversation"])
         XCTAssertTrue(last.waitForExistence(timeout: 8))
         XCTAssertEqual(last.frame.minY - conversation.frame.minY, threadPosition, accuracy: 4)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: requestStarted.path))
+        try assertNoHangs()
     }
 
     func testForkSummaryShowsFullRefsAndUsesGitHubWhenPermissionsAreUnknown() throws {
@@ -802,6 +882,7 @@ final class HostedReviewTests: TruGitUITestCase {
         try writePages { _ in [:] }
         clickVisible(app.buttons["Reload"])
         expectText("First comment")
+        try assertNoHangs()
     }
 
     func testLargeConversationKeepsRepliesAndLongMessagesBounded() throws {
@@ -854,11 +935,10 @@ final class HostedReviewTests: TruGitUITestCase {
         expectText("Discussion 399")
         clickVisible(app.buttons["First threads"])
         expectText("Thread for large review")
+        try assertNoHangs()
     }
 
     func testExpandedCodePagesWhileReadingReviewComments() throws {
-        let root = repository.root.appendingPathComponent(".git/diagnostics")
-        app.launchEnvironment["TRUGIT_CRASH_TEST_ROOT"] = root.path
         try writePages { _ in
             let lines = (1...60).map { "+let value\($0) = \($0)" }.joined(separator: "\n")
             let comment: [String: Any] = [
@@ -886,13 +966,10 @@ final class HostedReviewTests: TruGitUITestCase {
         clickVisible(disclosure)
         XCTAssertTrue(app.buttons["Next patch page"].waitForNonExistence(timeout: 5))
         expectText("Check the last assignment.")
-        let reports = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("CrashReports").path)
-        XCTAssertFalse(reports.contains { $0.hasPrefix("Hang-") })
+        try assertNoHangs()
     }
 
     func testPullWithManyFolders() throws {
-        let root = repository.root.appendingPathComponent(".git/diagnostics")
-        app.launchEnvironment["TRUGIT_CRASH_TEST_ROOT"] = root.path
         try writePages { data in
             let files = try XCTUnwrap(data["files"] as? [[String: Any]])
             let generated = (0..<3_000).map { index in
@@ -907,13 +984,10 @@ final class HostedReviewTests: TruGitUITestCase {
         expectText("Sources/Module0/Generated/Output.swift")
         clickVisible(app.buttons["Next unreviewed"])
         expectText("Sources/Module1/Generated/Output.swift")
-        let reports = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("CrashReports").path)
-        XCTAssertFalse(reports.contains { $0.hasPrefix("Hang-") })
+        try assertNoHangs()
     }
 
     func testLargePullDescriptionWhenOpeningFiles() throws {
-        let root = repository.root.appendingPathComponent(".git/diagnostics")
-        app.launchEnvironment["TRUGIT_CRASH_TEST_ROOT"] = root.path
         try writePages { data in
             var pull = try XCTUnwrap(data["pull"] as? [String: Any])
             let row = "| Dependency | Current | Target | Status | Source | Owner |\n"
@@ -941,8 +1015,7 @@ final class HostedReviewTests: TruGitUITestCase {
         XCTAssertTrue(showsHeading(feed))
         clickVisible(app.buttons["Files changed"])
         expectText("struct Bravo {}")
-        let reports = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("CrashReports").path)
-        XCTAssertFalse(reports.contains { $0.hasPrefix("Hang-") })
+        try assertNoHangs()
     }
 
     func testLargePatchAndMissingPatchAreBothNavigable() throws {

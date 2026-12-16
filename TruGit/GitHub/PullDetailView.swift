@@ -25,11 +25,15 @@ struct PullDetailView: View {
     @State private var summaryError: String?
     @State private var conversation = PullConversation(threads: [])
     @State private var conversationPage = 0
-    @State private var hasLoadedConversation = false
+    @State private var loadedConversation: Refresh?
+    @State private var loadedFiles: Refresh?
+    @State private var renderCache = PullRenderCache()
+    @Environment(\.hangMonitor) private var hangMonitor
+    private var hasLoadedConversation: Bool { loadedConversation != nil }
+    private var hasLoadedFiles: Bool { loadedFiles != nil }
     @State private var submittedReviews: [String: PullActivity] = [:]
     @State private var revealedReview: String?
     @State private var files: [ReviewFile] = []
-    @State private var hasLoadedFiles = false
     @State private var selectedFile: String?
     @State private var showFiles = true
     @State private var message = ""
@@ -61,15 +65,6 @@ struct PullDetailView: View {
             if let pull { detailPanes(pull) }
         }
         .frame(minWidth: zoom(230), maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityHidden(showingActions)
-        .overlayPreferenceValue(WorkspaceDropdownAnchors.self) { anchors in
-            WorkspaceDropdownHost(active: showingActions ? .actions : nil, anchors: anchors,
-                                  dismiss: { setActions(false) }) { _ in
-                if let pull { actionsDropdown(pull) }
-            }
-        }
-        // The repository toolbar has its own Actions anchor above this view.
-        .transformPreference(WorkspaceDropdownAnchors.self) { $0.removeAll() }
         .workspaceSheet(item: $mergeTarget) { target in
             PullMergeSheet(api: api, repo: repo, target: target,
                            refresh: { revision += 1 }, merged: { didMerge(target.pull) })
@@ -77,6 +72,10 @@ struct PullDetailView: View {
         }
         .task(id: summary) { await loadSummary(summary) }
         .task(id: panel) { await load(panel) }
+        .onChange(of: showFiles) { _, files in
+            hangMonitor?.record(files ? nil : .loading)
+        }
+        .onDisappear { hangMonitor?.record(nil) }
     }
 
     @ViewBuilder
@@ -86,6 +85,7 @@ struct PullDetailView: View {
                 Text(error).font(zoom.font(.callout)).foregroundStyle(theme.pull.amber).textSelection(.enabled)
                 Spacer()
                 Button("Reload") { revision += 1 }
+                    .buttonStyle(PullActionStyle(.secondary))
             }.padding(zoom(8))
         }
     }
@@ -104,6 +104,14 @@ struct PullDetailView: View {
                 if showFiles { errorBanner }
                 filesPanel
             }
+            .accessibilityHidden(showingActions)
+            // Only the file pane contributes a PR Actions anchor. Collecting
+            // preferences from the timeline forces SwiftUI to resolve lazy rows.
+            .overlayPreferenceValue(WorkspaceDropdownAnchors.self) { anchors in
+                WorkspaceDropdownHost(active: showingActions ? .actions : nil, anchors: anchors,
+                                      dismiss: { setActions(false) }) { _ in actionsDropdown(pull) }
+            }
+            .transformPreference(WorkspaceDropdownAnchors.self) { $0.removeAll() }
             .opacity(showFiles ? 1 : 0)
             .accessibilityHidden(!showFiles)
             .disabled(!showFiles)
@@ -166,7 +174,7 @@ struct PullDetailView: View {
 
     private func inspector(_ pull: GitHubPull) -> some View {
         PullInspector(api: api, repo: repo, pull: pull, access: access,
-                      threads: conversation.threads, refreshID: refresh, busy: busy || error != nil,
+                      decisions: conversation.decisions, refreshID: refresh, busy: busy || error != nil,
                       refresh: { revision += 1 }, merge: { mergeTarget = $0 })
     }
 
@@ -184,7 +192,7 @@ struct PullDetailView: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: zoom(20)) {
-                        if page == 0, let body = pull.body, !body.isEmpty { PullDescriptionCard(pull: pull) }
+                        if page == 0, let body = pull.body, !body.isEmpty { PullDescriptionCard(pull: pull, cache: renderCache) }
                         timeline(pull, range: start..<end, proxy: proxy)
                         if count == 0 && loading {
                             ProgressView("Loading conversation…").controlSize(.small)
@@ -218,7 +226,7 @@ struct PullDetailView: View {
                 PullBranchEvent(pull: pull, count: count)
             }
             ForEach(conversation.threads[range]) { thread in
-                PullActivityCard(thread: thread, author: pull.user?.login, canReply: !sending) { path in
+                PullActivityCard(thread: thread, cache: renderCache, author: pull.user?.login, canReply: !sending) { path in
                     selectedFile = path
                     revealedReview = nil
                     showFiles = true
@@ -294,7 +302,7 @@ struct PullDetailView: View {
             Button("Latest threads", systemImage: "chevron.right.to.line") { goToConversationPage(lastPage) }
                 .help("Latest threads").disabled(page == lastPage)
         }
-        .labelStyle(.iconOnly).buttonStyle(.borderless).controlSize(.small)
+        .labelStyle(.iconOnly).buttonStyle(PullControlStyle(.toolbar)).controlSize(.small)
         .padding(.horizontal, zoom(18)).padding(.vertical, zoom(7)).background(theme.pull.rail)
     }
 
@@ -317,17 +325,25 @@ struct PullDetailView: View {
 
     private func load(_ request: DetailQuery) async {
         guard request == panelRequest, !Task.isCancelled else { return }
-        loading = true
         error = nil
+        // Both panes stay mounted. Reuse only a completed load from this refresh.
+        // Retry, pull refresh and successful writes all advance the refresh key.
+        if (request.files ? loadedFiles : loadedConversation) == request.refresh {
+            loading = false
+            return
+        }
+        loading = true
+        if !request.files { hangMonitor?.record(.loading) }
         do {
             let panel = try await loadPanel(files: request.files)
             guard request == panelRequest, !Task.isCancelled else { return }
             switch panel {
             case .files(let files):
                 self.files = files
-                hasLoadedFiles = true
+                loadedFiles = request.refresh
             case .conversation(let conversation):
-                hasLoadedConversation = true
+                loadedConversation = request.refresh
+                hangMonitor?.record(.comments)
                 if !submittedReviews.isEmpty {
                     let loadedIDs = Set(conversation.threads.map(\.id))
                     submittedReviews = submittedReviews.filter { !loadedIDs.contains($0.key) }
@@ -383,15 +399,12 @@ struct PullDetailView: View {
                 }
                 Spacer(minLength: 0)
                 if let access, let initial = decisions.first(where: { $0 == .comment }) {
-                    Button {
+                    Button("Submit review…") {
                         reviewTarget = ReviewTarget(pull: pull, decisions: decisions,
                                                     isAuthor: access.isAuthor, initial: initial)
-                    } label: {
-                        Text("Submit review…").font(.conversation(size: zoom(12), weight: .medium))
-                            .foregroundStyle(.white).padding(.horizontal, zoom(14)).frame(height: zoom(30))
-                            .background(colors.accent, in: Capsule())
                     }
-                    .buttonStyle(.plain).disabled(busy || error != nil)
+                    .buttonStyle(PullActionStyle(.submitReview, working: sendingReview))
+                    .disabled(busy || error != nil)
                     .popover(item: $reviewTarget, arrowEdge: .bottom, content: reviewPopover)
                 }
             }
@@ -614,7 +627,7 @@ struct PullDetailView: View {
                 }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PullControlStyle(.plain))
         .accessibilityLabel(name)
         .accessibilityAddTraits(active ? .isSelected : [])
     }
@@ -691,12 +704,15 @@ private struct PullMergeSheet: View {
             HStack(spacing: zoom(10)) {
                 if let url = pull.browserURL { Link("Open on GitHub", destination: url) }
                 Spacer()
-                Button(zoomed: "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Cancel") { dismiss() }
+                    .buttonStyle(PullActionStyle(.secondary))
+                    .keyboardShortcut(.cancelAction)
                 if blocker == nil, let first = methods.first {
                     Button(merging ? "Merging…" : "Confirm merge") { submit(selected ?? target.preferredMethod ?? first) }
-                        .buttonStyle(PullPrimaryButton(tint: theme.pull.mint, working: merging))
+                        .buttonStyle(PullActionStyle(.primary, working: merging))
                 } else {
-                    Button(zoomed: "Refresh pull request") { dismiss(); refresh() }
+                    Button("Refresh pull request") { dismiss(); refresh() }
+                        .buttonStyle(PullActionStyle(.primary))
                 }
             }
         }
@@ -783,7 +799,7 @@ private struct ReviewPopover: View {
             Spacer(minLength: 0)
             Button("Close review", systemImage: "xmark") { dismiss() }
                 .font(zoom.font(.caption2).weight(.semibold))
-                .labelStyle(.iconOnly).buttonStyle(.borderless).foregroundStyle(.secondary)
+                .labelStyle(.iconOnly).buttonStyle(PullControlStyle(.toolbar)).foregroundStyle(.secondary)
                 .help("Close review")
         }
     }
@@ -814,10 +830,10 @@ private struct ReviewPopover: View {
                 .help("Reviewed commit: \(pull.head.sha)")
             Spacer(minLength: 0)
             Button("Cancel") { dismiss() }
-                .controlSize(.small)
+                .buttonStyle(PullActionStyle(.secondary))
                 .keyboardShortcut(.cancelAction)
             Button(sending ? "Submitting…" : "Submit") { Task { await submit() } }
-                .buttonStyle(PullPrimaryButton(working: sending))
+                .buttonStyle(PullActionStyle(.primary, working: sending))
                 .accessibilityLabel(sending ? "Submitting review" : submitLabel)
                 .disabled(decision != .approve && message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
@@ -851,7 +867,7 @@ private struct ReviewPopover: View {
             .background(Color.primary.opacity(selected ? 0.08 : 0), in: RoundedRectangle(cornerRadius: zoom(9)))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PullControlStyle(.plain))
         .accessibilityLabel(option.title).accessibilityHint(explanation)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }

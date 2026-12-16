@@ -3,11 +3,13 @@ import SwiftUI
 enum WorkspaceDropdown: Hashable {
     case repositories
     case actions
+    case notifications
 
     var width: CGFloat {
         switch self {
         case .repositories: 460
         case .actions: 248
+        case .notifications: 348
         }
     }
 }
@@ -41,7 +43,7 @@ struct WorkspaceDropdownHost<Content: View>: View {
             if let active, let anchor = anchors[active] {
                 let trigger = proxy[anchor]
                 let width = min(zoom(active.width), max(0, proxy.size.width - zoom(16)))
-                let leading = active == .actions ? trigger.maxX - width : trigger.minX
+                let leading = active == .repositories ? trigger.minX : trigger.maxX - width
                 let x = max(zoom(8), min(leading, proxy.size.width - width - zoom(8)))
                 let cornerRadius = zoom(active == .repositories ? 16 : 14)
                 let shape = RoundedRectangle(cornerRadius: cornerRadius)

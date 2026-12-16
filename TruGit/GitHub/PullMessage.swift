@@ -1,11 +1,52 @@
 import SwiftUI
 
+private struct RenderRequest: Hashable, Sendable {
+    let source: String
+    let theme: AppTheme
+    let preview: Bool
+}
+
+private struct RenderedMessage: Sendable {
+    let request: RenderRequest
+    let pages: [[MarkdownBlock]]
+    let truncated: Bool
+    let hasSummary: Bool
+}
+
+// One short-lived cache per PR. No repository content goes to disk.
+// Actor isolation also keeps Markdown parsing and highlighting off the UI thread.
+actor PullRenderCache {
+    private var messages: [RenderRequest: RenderedMessage] = [:]
+    private var order: [RenderRequest] = []
+    private var cost = 0
+
+    fileprivate func message(_ request: RenderRequest) -> RenderedMessage? {
+        guard !Task.isCancelled else { return nil }
+        if let hit = messages[request] { return hit }
+        let result = MarkdownBlock.render(request)
+        guard !Task.isCancelled else { return nil }
+        let size = request.source.utf8.count
+        guard size <= 256_000 else { return result }
+        while order.count >= 64 || cost + size > 512_000 {
+            let oldest = order.removeFirst()
+            messages[oldest] = nil
+            cost -= oldest.source.utf8.count
+        }
+        messages[request] = result
+        cost += size
+        order.append(request)
+        return result
+    }
+}
+
 struct PullMessage: View {
     private let source: String
 
     private let description: Bool
+    private let cache: PullRenderCache
+    @Environment(\.hangMonitor) private var hangMonitor
     @State private var expanded = false
-    @State private var detailsHeight: CGFloat = 0
+    @State private var overflows = false
     private struct TaskID: Hashable {
         let page: Int
         let index: Int
@@ -13,72 +54,64 @@ struct PullMessage: View {
     @State private var checked: [TaskID: Bool] = [:]
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    init(_ source: String, description: Bool = false) {
+    init(_ source: String, cache: PullRenderCache, description: Bool = false) {
+        self.cache = cache
         self.source = source
         self.description = description
     }
 
-    // Compare the input when rendering changes, without making the entire
-    // Markdown body part of the view identity.
-    private struct RenderRequest: Equatable {
-        let source: String
-        let theme: AppTheme
-    }
-
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
-    @State private var rendered: RenderRequest?
-    @State private var pages: [[MarkdownBlock]]?
+    @State private var rendered: RenderedMessage?
     @State private var visiblePages = 1
 
     var body: some View {
-        let request = RenderRequest(source: source, theme: theme)
-        // The conversation already pages threads. Measure the bounded
-        // message pages directly so expanding code doesn't re-estimate nested stacks.
+        let request = RenderRequest(source: source, theme: theme, preview: description && !expanded)
         return VStack(alignment: .leading, spacing: 0) {
-            if rendered?.source == source, let pages {
-                if description { descriptionBody(pages) } else { blocks(pages, skipFirst: false) }
+            if let rendered, rendered.request.source == source {
+                if description { descriptionBody(rendered) }
+                else { blocks(rendered.pages, skipFirst: false) }
             } else if !source.isEmpty {
-                Color.clear.frame(height: zoom(20)).accessibilityHidden(true)
+                // Reserve space for wrapped text while the worker prepares it.
+                // A one-line placeholder mounts many offscreen cards at once.
+                let lines = min(description ? 12 : 24, 1 + source.utf8.count / 96)
+                Color.clear.frame(height: zoom(CGFloat(lines) * 20)).accessibilityHidden(true)
             }
         }
         .font(.conversation(size: zoom(12.5)))
         .foregroundStyle(theme.conversation.secondary)
         .task(id: request) {
-            guard request != rendered else { return }
-            let result = await MarkdownBlock.render(request.source, theme: request.theme)
-            guard !Task.isCancelled else { return }
-            if rendered?.source != request.source {
+            guard request != rendered?.request, !source.isEmpty,
+                  let result = await cache.message(request), !Task.isCancelled else { return }
+            if rendered?.request.source != source {
                 visiblePages = 1
                 checked = [:]
                 expanded = false
+                overflows = false
             }
-            pages = result
-            rendered = request
+            hangMonitor?.record(description ? .description : .comments)
+            rendered = result
         }
     }
 
     @ViewBuilder
-    private func descriptionBody(_ pages: [[MarkdownBlock]]) -> some View {
+    private func descriptionBody(_ document: RenderedMessage) -> some View {
+        let foldHeight = zoom(156)
+        let pages = document.pages
         let first = pages.first?.first
-        // A long unbroken opening paragraph must also fit the collapsed preview.
-        let summary = first?.isParagraph == true && (first?.weight ?? 0) < 800
-        let collapsible = pages.count > 1 || detailsHeight > zoom(156) || pages.first?.contains(where: \.needsTablePreview) == true
+        let summary = document.hasSummary
+        let collapsible = expanded || document.truncated || pages.count > 1 || overflows
         let clipped = collapsible && !expanded
         if summary, let first, case .prose(let text, _) = first.content {
             messageText(text).font(.conversation(size: zoom(13))).foregroundStyle(theme.conversation.primary)
         }
-        if !summary || pages.first?.count != 1 || pages.count > 1 {
-            // A clipped grid still creates every cell and accessibility element.
-            // Limit the preview to the rows that can actually appear above the fold.
-            blocks(expanded ? pages : previewPages(pages), skipFirst: summary)
+        if !summary || pages.first?.count != 1 || pages.count > 1 || document.truncated {
+            blocks(pages, skipFirst: summary)
                 .fixedSize(horizontal: false, vertical: true)
-                .background {
-                    GeometryReader { bounds in
-                        Color.clear.onChange(of: bounds.size.height, initial: true) { _, height in detailsHeight = height }
-                    }
+                .onGeometryChange(for: Bool.self) { $0.size.height > foldHeight } action: { taller in
+                    if !expanded { overflows = taller }
                 }
-                .frame(maxHeight: expanded ? nil : zoom(156), alignment: .top)
+                .frame(maxHeight: expanded ? nil : foldHeight, alignment: .top)
                 .clipped().contentShape(Rectangle())
                 .padding(.top, summary ? zoom(16) : 0)
             if collapsible {
@@ -89,13 +122,8 @@ struct PullMessage: View {
                         Text(expanded ? "Collapse description" : "Show full description & checklist")
                         ConversationIcon(name: "ChevronDown").rotationEffect(.degrees(expanded ? 180 : 0))
                     }
-                    .font(.conversation(size: zoom(11.5), weight: .medium))
-                    .foregroundStyle(theme.conversation.primary)
-                    .padding(.horizontal, zoom(13)).frame(minHeight: zoom(27.25))
-                    .background(theme.conversation.elevated, in: Capsule())
-                    .overlay { Capsule().strokeBorder(theme.conversation.divider) }
                 }
-                .buttonStyle(.plain).frame(maxWidth: .infinity)
+                .buttonStyle(PullActionStyle(.disclosure)).frame(maxWidth: .infinity)
                 .padding(.top, zoom(expanded ? 20 : 56))
                 .background(alignment: .top) {
                     if clipped {
@@ -107,20 +135,6 @@ struct PullMessage: View {
                 }
             }
         }
-    }
-
-    private func previewPages(_ pages: [[MarkdownBlock]]) -> [[MarkdownBlock]] {
-        guard let first = pages.first else { return [] }
-        var preview: [MarkdownBlock] = []
-        for var block in first {
-            if block.needsTablePreview, case .table(let table) = block.content {
-                block.content = .table(.init(columns: table.columns, rows: Array(table.rows.prefix(MarkdownBlock.previewRows))))
-                preview.append(block)
-                break
-            }
-            preview.append(block)
-        }
-        return [preview]
     }
 
     private func blocks(_ pages: [[MarkdownBlock]], skipFirst: Bool) -> some View {
@@ -142,6 +156,8 @@ struct PullMessage: View {
                             .background(theme.conversation.selection, in: RoundedRectangle(cornerRadius: zoom(12)))
                             .overlay { RoundedRectangle(cornerRadius: zoom(12)).strokeBorder(theme.conversation.divider) }
                             .padding(.top, zoom(10))
+                    } else if !description && item.isParagraph && item.indent == 0 {
+                        content(item.content)
                     } else {
                         HStack(spacing: zoom(6)) {
                             if description && item.isHeading && index + 1 < items.count && items[index + 1].isTask {
@@ -154,9 +170,9 @@ struct PullMessage: View {
                     }
                 }
             }
-            if visiblePages < pages.count {
+            if (!description || expanded) && visiblePages < pages.count {
                 Button("Show more of message") { visiblePages += 1 }
-                    .buttonStyle(.link).font(zoom.font(.caption))
+                    .buttonStyle(.link).tint(theme.conversation.accentText).font(.conversation(size: zoom(11.5)))
             }
         }
     }
@@ -258,18 +274,18 @@ struct PullMessage: View {
             Divider().padding(.vertical, zoom(3))
         case .table(let table):
             ScrollView(.horizontal) {
-                Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 1) {
+                // Fixed column widths don't need Grid's cross-row measurement.
+                VStack(alignment: .leading, spacing: 1) {
                     ForEach(table.rows) { row in
-                        GridRow {
+                        HStack(alignment: .top, spacing: 0) {
                             ForEach(0..<table.columns, id: \.self) { column in
                                 messageText(row.cells[column] ?? AttributedString())
                                     .font(row.header ? zoom.font(.callout).weight(.semibold) : zoom.font(.callout))
                                     .padding(zoom(8))
                                     .frame(width: zoom(150), alignment: .leading)
-                                    .frame(maxHeight: .infinity, alignment: .topLeading)
-                                    .background(row.header ? theme.pull.rail : theme.pull.inset)
                             }
                         }
+                        .background(row.header ? theme.pull.rail : theme.pull.inset)
                     }
                 }
                 .background(theme.pull.stroke)
@@ -314,11 +330,6 @@ private struct MarkdownBlock: Sendable {
 
     static let previewRows = 5
 
-    var needsTablePreview: Bool {
-        if case .table(let table) = content { return table.rows.count > Self.previewRows }
-        return false
-    }
-
     var isTask: Bool {
         if case .task = marker { return true }
         return false
@@ -344,13 +355,17 @@ private struct MarkdownBlock: Sendable {
         }
     }
 
-    nonisolated static func render(_ source: String, theme: AppTheme) async -> [[Self]] {
+    static func render(_ request: RenderRequest) -> RenderedMessage {
+        let source = request.source
         let options = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible
         )
         let text = (try? AttributedString(markdown: source, options: options)) ?? AttributedString(source)
-        var parser = MarkdownBlocks(text: text, theme: theme)
-        return pages(parser.parse())
+        var parser = MarkdownBlocks(text: text, theme: request.theme, preview: request.preview)
+        let blocks = parser.parse()
+        let first = blocks.first
+        return RenderedMessage(request: request, pages: pages(blocks), truncated: parser.truncated,
+                               hasSummary: first?.isParagraph == true && (first?.weight ?? 0) < 800)
     }
 
     private static func pages(_ blocks: [Self]) -> [[Self]] {
@@ -359,7 +374,7 @@ private struct MarkdownBlock: Sendable {
         var weight = 0
         for block in blocks {
             let blockWeight = block.weight
-            if !page.isEmpty && (page.count >= 24 || weight + blockWeight > 6_000) {
+            if !page.isEmpty && (page.count >= 12 || weight + blockWeight > 2_400) {
                 pages.append(page)
                 page = []
                 weight = 0
@@ -377,7 +392,11 @@ private struct MarkdownBlocks {
     let theme: AppTheme
     private var seenItems: Set<Int> = []
 
-    init(text: AttributedString, theme: AppTheme) {
+    private let preview: Bool
+    private(set) var truncated = false
+
+    init(text: AttributedString, theme: AppTheme, preview: Bool) {
+        self.preview = preview
         self.text = text
         self.theme = theme
     }
@@ -387,6 +406,12 @@ private struct MarkdownBlocks {
         var output: [MarkdownBlock] = []
         var index = 0
         while index < runs.count && !Task.isCancelled {
+            // Twelve lines at the smallest heading size exceed the 156-point fold.
+            // Don't construct the remainder of a collapsed checklist or table.
+            if preview && (truncated || output.count >= 12) {
+                truncated = true
+                break
+            }
             let (intent, range) = runs[index]
             let components = intent?.components ?? []
             if let table = components.last(where: {
@@ -466,6 +491,7 @@ private struct MarkdownBlocks {
         var content = AttributedString()
         let part = text[range]
         for run in part.runs {
+            if Task.isCancelled { break }
             let intent = run.inlinePresentationIntent ?? []
             var span = AttributedString(text[run.range])
             if intent.contains(.blockHTML) || intent.contains(.inlineHTML) {
@@ -496,14 +522,19 @@ private struct MarkdownBlocks {
         return content
     }
 
-    private func tableBlocks(_ runs: ArraySlice<(PresentationIntent?, Range<AttributedString.Index>)>,
+    private mutating func tableBlocks(_ runs: ArraySlice<(PresentationIntent?, Range<AttributedString.Index>)>,
                              columns: Int) -> [MarkdownBlock] {
         var rows: [MarkdownBlock.Table.Row] = []
         for (intent, range) in runs {
+            if Task.isCancelled { break }
             guard let parts = intent?.components, parts.count >= 2,
                   case .tableCell(let column) = parts[0].kind else { continue }
             let row = parts[1]
             if rows.last?.id != row.identity {
+                if preview && rows.count == MarkdownBlock.previewRows {
+                    truncated = true
+                    break
+                }
                 rows.append(.init(id: row.identity, header: row.kind == .tableHeaderRow))
             }
             rows[rows.count - 1].cells[column] = inlineText(range)

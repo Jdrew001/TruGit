@@ -131,4 +131,23 @@ The tab-switching test also caught a 20-point shift in the last comment. Keeping
 
 The macOS Debug and E2E builds passed. Thirteen distinct UI tests passed across the local runs. The last run passed all four selected tests covering the description and checks, quote preview and file navigation, tab scroll position and the 500-row description. Other runs covered thread paging, long replies, reviewer requests, comment routing, Markdown, code context, load failure recovery, review submission, and merge and close confirmations.
 
+### Conversation performance, PR controls and notifications, December 16, 2026
+
+Both photos show the same report from v3.2.1 build 50. The main thread was unresponsive for at least six seconds with SwiftUI measuring text and laying out views. The local runs on macOS 27.0.1 did not reproduce the original incident. The new hang report records a short activity label for loading the conversation, laying out the description or rendering comments. It does not include PR content.
+
+Compared the working tree with v3.3.0 (`014d726`) using a local SwiftUI host at 1403 × 1064 points. Both builds opened Conversation directly with a 500-row Markdown table, 100 long comments and one inline code thread. Each measurement covered two seconds after creating a fresh view. Each fixture ran in the order working tree, v3.3.0, v3.3.0, working tree. Excluding one warm-up per run left ten samples per build. These are median main-thread CPU times during the measurement window. They exclude live network latency.
+
+| Fixture | v3.3.0 | Working tree | Reduction |
+| --- | ---: | ---: | ---: |
+| Repeated comment text | 231.5 ms | 146.5 ms | 37% |
+| Distinct comment text | 241.5 ms | 150.0 ms | 38% |
+
+The three reference cards in `.build/conversation/perf-comments.png` match the previously reviewed native crop byte for byte. The updated PR action styles keep the distinct Submit review, Comment, Close pull request and merge controls. The native Files changed capture shows the new review navigation and Viewed checkbox.
+
+The bell immediately before Settings uses the workspace toolbar and dropdown styles. The fixture in `.build/conversation/bell.png` shows a single unread item for a PR with both an assignment and a review request. UI checks covered opening the correct repository, marking all as read, relaunching, switching accounts and using the bell with macOS banners denied. GitHub traffic and banner delivery were simulated.
+
+At 125% zoom, the reviewed filename had a strikethrough that prevented text recognition after relaunch. The file buttons now follow the prototype export at lines 4858–4876. A check appears beside the line counts and the filename stays legible. The unchanged navigation tests passed at 100%, 125% and 150%.
+
+The Debug and E2E builds, standalone theme, pull monitor and crash report checks, and 19 distinct UI tests passed across the local runs. The 401-thread conversation with 180 replies and the 500-row description produced no hang reports. Switching panes preserved the selected file and scroll position without refetching either pane.
+
 final result: passed

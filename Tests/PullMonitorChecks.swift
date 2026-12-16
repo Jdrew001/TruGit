@@ -88,10 +88,14 @@ struct PullMonitorChecks {
         var task = start()
         try await waitUntil { monitor.openCount(for: repo) == 302 }
         precondition(alerts() == 0 && tabs.allSatisfy { monitor.repositories(for: $0.root).count == 1 })
+        precondition(monitor.notifications.map(\.number) == [1] && monitor.unreadCount == 1)
         try write(303, assignments: [1, 2], review: "request")
         monitor.refresh()
         try await waitUntil { monitor.pendingLink?.number == 2 }
         precondition(alerts() == 1)
+        precondition(monitor.notifications.count == 2 && monitor.unreadCount == 1)
+        let combined = monitor.notifications.first { $0.number == 2 }
+        precondition(combined?.reason == "PR assigned and review requested" && combined?.isUnread == false)
         task.cancel()
         await task.value
 
@@ -99,10 +103,12 @@ struct PullMonitorChecks {
         task = start()
         try await waitUntil { monitor.openCount(for: repo) == 303 }
         precondition(alerts() == 1)
+        precondition(monitor.notifications.filter(\.isUnread).map(\.number) == [1])
         try write(304, assignments: [1], review: "request", partial: true)
         monitor.refresh()
         try await waitUntil { monitor.error != nil }
         precondition(monitor.openCount(for: repo) == 304)
+        precondition(monitor.notifications.first { $0.number == 2 } == combined)
         try write(305, assignments: [1, 2], review: "request")
         monitor.refresh()
         try await waitUntil { monitor.openCount(for: repo) == 305 }
@@ -130,6 +136,7 @@ struct PullMonitorChecks {
         task = start()
         try await waitUntil { monitor.openCount(for: repo) == 310 }
         precondition(alerts() == 3 && monitor.pendingLink == nil)
+        precondition(Set(monitor.notifications.map(\.number)) == [3, 4] && monitor.unreadCount == 2)
         task.cancel()
         await task.value
 
@@ -141,6 +148,21 @@ struct PullMonitorChecks {
         task = start()
         try await waitUntil { monitor.openCount(for: repo) == 2030 }
         precondition(monitor.permissionDenied && alerts() == 3)
+        // Account one already read #2. This account has its own read state.
+        precondition(monitor.notifications.count == 134 && monitor.unreadCount == 134)
+        monitor.markAllRead()
+        precondition(monitor.unreadCount == 0 && monitor.notifications.count == 134)
+
+        try write(2031, assignments: [1, 2], review: "request")
+        monitor.refresh()
+        try await waitUntil { monitor.openCount(for: repo) == 2031 }
+        precondition(monitor.notifications.count == 2 && monitor.unreadCount == 0)
+        try write(2032, assignments: [1, 2], review: "new-request")
+        monitor.refresh()
+        try await waitUntil { monitor.openCount(for: repo) == 2032 }
+        precondition(monitor.notifications.filter(\.isUnread).map(\.number) == [2] && alerts() == 3)
+        monitor.open(monitor.notifications.first { $0.number == 2 }!)
+        precondition(monitor.pendingLink?.number == 2 && monitor.unreadCount == 0)
         task.cancel()
         await task.value
 
@@ -149,6 +171,7 @@ struct PullMonitorChecks {
         account.generation = UUID()
         await start().value
         precondition(monitor.openCount(for: repo) == nil)
+        precondition(monitor.notifications.isEmpty && monitor.pendingLink == nil)
         print("Pull monitor checks passed")
     }
 }

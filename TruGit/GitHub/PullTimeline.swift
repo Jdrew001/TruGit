@@ -58,6 +58,7 @@ struct PullDescriptionCard: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let pull: GitHubPull
+    let cache: PullRenderCache
 
     var body: some View {
         let colors = theme.conversation
@@ -74,7 +75,7 @@ struct PullDescriptionCard: View {
                     .background(colors.input, in: RoundedRectangle(cornerRadius: zoom(6)))
                     .fixedSize()
             }
-            PullMessage(pull.body ?? "", description: true).padding(zoom(16))
+            PullMessage(pull.body ?? "", cache: cache, description: true).padding(zoom(16))
         }
     }
 }
@@ -110,6 +111,7 @@ struct PullActivityCard: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let thread: PullConversation.Thread
+    let cache: PullRenderCache
     let author: String?
     let canReply: Bool
     let showFile: (String) -> Void
@@ -149,9 +151,9 @@ struct PullActivityCard: View {
                     context(hunk, path: path)
                 }
                 HStack(alignment: .top, spacing: zoom(12)) {
-                    PullMessage(entry.body ?? "").frame(maxWidth: .infinity, alignment: .leading)
+                    PullMessage(entry.body ?? "", cache: cache).frame(maxWidth: .infinity, alignment: .leading)
                     Button("Reply") { reply(entry) }
-                        .buttonStyle(.plain).font(.conversation(size: zoom(11)))
+                        .buttonStyle(PullControlStyle(.inline)).font(.conversation(size: zoom(11)))
                         .foregroundStyle(colors.muted).frame(height: zoom(16.5)).disabled(!canReply)
                         .accessibilityIdentifier(entry.path == nil ? "quote-\(entry.key)" : "reply-\(entry.key)")
                 }.padding(zoom(16))
@@ -162,14 +164,15 @@ struct PullActivityCard: View {
                         AuthorAvatar(name: user, size: 18)
                         VStack(alignment: .leading, spacing: zoom(6)) {
                             Text(AuthorAvatar.displayName(for: user)).font(.conversation(size: zoom(11.5), weight: .semibold))
-                            PullMessage(item.body ?? "")
+                            PullMessage(item.body ?? "", cache: cache)
                         }
                     }.padding(zoom(12))
                 }
                 if thread.replies.count > visibleReplies {
                     let remaining = thread.replies.count - visibleReplies
                     Button("Show \(min(12, remaining)) more replies") { visibleReplies += 12 }
-                        .buttonStyle(.link).font(zoom.font(.caption)).padding(zoom(12))
+                        .buttonStyle(.link).tint(colors.accentText)
+                        .font(.conversation(size: zoom(11.5))).padding(zoom(12))
                 }
             }
         }
@@ -208,16 +211,35 @@ struct PullActivityCard: View {
                 .font(.conversation(size: zoom(10.5), design: .monospaced))
                 .foregroundStyle(colors.accentText).padding(.horizontal, zoom(8)).frame(height: zoom(19.75))
                 .background(colors.selection, in: RoundedRectangle(cornerRadius: zoom(6)))
-        }.buttonStyle(.plain).help(label)
+        }.buttonStyle(PullControlStyle(.inline)).help(label)
+    }
+
+    @State private var snippet: Snippet?
+
+    private struct Snippet: Sendable {
+        let line: AttributedString
+        let removed: Bool
+    }
+
+    private struct SnippetRequest: Equatable {
+        let hunk: String
+        let theme: AppTheme
+
+        nonisolated func highlight() async -> Snippet {
+            let last = hunk.split(whereSeparator: \.isNewline).last ?? ""
+            let text = " +-".contains(last.first ?? " ") ? last.dropFirst() : last
+            // The complete hunk remains available via the paged code disclosure.
+            let line = String(text.prefix(2_000)) + (text.count > 2_000 ? "…" : "")
+            return Snippet(line: CodeHighlighting.conversationLine(line, theme: theme), removed: last.first == "-")
+        }
     }
 
     private func context(_ hunk: String, path: String) -> some View {
-        let last = hunk.split(whereSeparator: \.isNewline).last ?? ""
-        let line = String(" +-".contains(last.first ?? " ") ? last.dropFirst() : last)
+        let request = SnippetRequest(hunk: hunk, theme: theme)
         return VStack(spacing: 0) {
             ScrollView(.horizontal, showsIndicators: false) {
                 Button { expanded.toggle() } label: {
-                    Text(CodeHighlighting.conversationLine(line, theme: theme))
+                    Text(snippet?.line ?? AttributedString(" "))
                         .font(.conversation(size: zoom(11.5), design: .monospaced))
                         .fixedSize().padding(.horizontal, zoom(16)).frame(height: zoom(33.25))
                         .contentShape(Rectangle())
@@ -226,7 +248,11 @@ struct PullActivityCard: View {
                 .accessibilityValue(expanded ? "Expanded" : "Collapsed")
                 .help(expanded ? "Collapse code context" : "Show code context")
             }
-            .background(last.first == "-" ? theme.patch.removed : theme.conversationAddition)
+            .background(snippet?.removed == true ? theme.patch.removed : theme.conversationAddition)
+            .task(id: request) {
+                let result = await request.highlight()
+                if !Task.isCancelled { snippet = result }
+            }
             colors.subtle.frame(height: zoom(1))
             if expanded { PatchText(text: hunk, path: path, compact: true) }
         }
@@ -265,27 +291,31 @@ struct PullCommentComposer: View {
                     HStack {
                         Text("Reply to " + (replyingTo.user?.login ?? "thread") + " · " + (replyingTo.path ?? ""))
                         Spacer()
-                        Button("Cancel reply") { self.replyingTo = nil }.buttonStyle(.link)
+                        Button("Cancel reply") { self.replyingTo = nil }.buttonStyle(.link).tint(colors.accentText)
                     }.font(zoom.font(.caption))
                 }
                 editor
-                HStack(spacing: zoom(8)) {
-                    if let close {
-                        Button("Close pull request", action: close).disabled(closing)
-                            .font(.conversation(size: zoom(11.5), weight: .medium)).foregroundStyle(colors.secondary)
-                            .padding(.horizontal, zoom(13)).frame(minHeight: zoom(31))
-                            .background(colors.card, in: RoundedRectangle(cornerRadius: zoom(12)))
-                            .overlay { RoundedRectangle(cornerRadius: zoom(12)).strokeBorder(colors.divider) }
-                    }
-                    Spacer(minLength: 0)
-                    Button(sending ? "Posting…" : replyingTo == nil ? "Comment" : "Send reply", action: submit)
-                        .font(.conversation(size: zoom(12), weight: .medium)).foregroundStyle(.white)
-                        .padding(.horizontal, zoom(16)).frame(minHeight: zoom(30))
-                        .background(colors.accent, in: RoundedRectangle(cornerRadius: zoom(12)))
-                        .disabled(trimmed.isEmpty)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: zoom(8)) { closeButton; Spacer(minLength: 0); submitButton }
+                    VStack(alignment: .trailing, spacing: zoom(8)) { closeButton; submitButton }
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }.padding(zoom(14))
-        }.buttonStyle(.plain).disabled(sending)
+        }.buttonStyle(PullControlStyle(.plain)).disabled(sending)
+    }
+
+    @ViewBuilder private var closeButton: some View {
+        if let close {
+            Button("Close pull request", action: close)
+                .buttonStyle(PullActionStyle(.close))
+                .disabled(closing)
+        }
+    }
+
+    private var submitButton: some View {
+        Button(sending ? "Posting…" : replyingTo == nil ? "Comment" : "Send reply", action: submit)
+            .buttonStyle(PullActionStyle(.comment, working: sending))
+            .disabled(trimmed.isEmpty)
     }
 
     private var tabs: some View {
