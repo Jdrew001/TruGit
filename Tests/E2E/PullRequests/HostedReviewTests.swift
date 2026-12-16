@@ -408,6 +408,53 @@ final class HostedReviewTests: TruGitUITestCase {
         XCTAssertFalse(app.staticTexts["No conflicts with base branch · All checks green"].exists)
     }
 
+    func testConversationPollsOnlyActiveChecksAndPreservesDraft() throws {
+        func writeChecks(complete: Bool, trackChecks: Bool = false) throws {
+            try writePages { _ in
+                let run: [String: Any] = ["id": 9, "name": "Build", "status": "completed", "conclusion": "failure"]
+                let status: [String: Any] = ["id": complete ? 12 : 11, "context": "Integration",
+                                             "state": complete ? "success" : "pending"]
+                return [
+                    "/repos/example/review/commits/abc123/check-runs||1": [
+                        "body": ["check_runs": [run]], "markStarted": trackChecks
+                    ],
+                    "/repos/example/review/commits/abc123/status||1": ["body": ["statuses": [status]]],
+                    "/repos/example/review/issues/42/comments||1": ["body": [], "markStarted": complete]
+                ]
+            }
+        }
+        func expectNoRequests() {
+            let request = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                FileManager.default.fileExists(atPath: self.requestStarted.path)
+            }, object: nil)
+            request.isInverted = true
+            XCTAssertEqual(XCTWaiter.wait(for: [request], timeout: 17), .completed)
+        }
+
+        try writeChecks(complete: false)
+        openPR()
+        clickVisible(app.buttons["Conversation"])
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Integration'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 6))
+        XCTAssertEqual(row.value as? String, "pending")
+        clickVisible(app.buttons["Files changed"])
+        try writeChecks(complete: false, trackChecks: true)
+        expectNoRequests()
+
+        try writeChecks(complete: false)
+        clickVisible(app.buttons["Conversation"])
+        clickVisible(row)
+        let field = app.textFields["Write a comment…"]
+        enter("Draft feedback", in: field)
+        try writeChecks(complete: true)
+        let success = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'success'"), object: row)
+        XCTAssertEqual(XCTWaiter.wait(for: [success], timeout: 20), .completed)
+        XCTAssertEqual(field.value as? String, "Draft feedback")
+        XCTAssertTrue(app.staticTexts["Success"].exists)
+        try writeChecks(complete: true, trackChecks: true)
+        expectNoRequests()
+    }
+
     func testConversationRequestReviewerUsesCurrentPull() throws {
         var data = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any])
         var writes = try XCTUnwrap(data["writes"] as? [String: Any])

@@ -9,6 +9,7 @@ struct PullInspector: View {
     let access: PullActionPermissions?
     let decisions: [String: PersonalPullReview.Outcome]
     let refreshID: Int
+    let conversationVisible: Bool
     let busy: Bool
     let refresh: () -> Void
     let merge: (PullMergeTarget) -> Void
@@ -34,15 +35,38 @@ struct PullInspector: View {
         }
         .padding(zoom(16)).frame(maxWidth: .infinity, alignment: .leading)
         .buttonStyle(.plain).background(colors.panel)
-        .task(id: CheckRequest(sha: pull.head.sha, refresh: refreshID)) {
-            checks = nil
-            checksUnavailable = false
+        .task(id: conversationVisible ? CheckRequest(sha: pull.head.sha, refresh: refreshID) : nil) {
+            guard conversationVisible else { return }
+            await monitorChecks()
+        }
+    }
+
+    private func monitorChecks() async {
+        checks = nil
+        checksUnavailable = false
+        while !Task.isCancelled {
+            var delay: TimeInterval = 15
             do {
                 let loaded = try await api.checks(repo, sha: pull.head.sha)
-                if !Task.isCancelled { checks = loaded }
+                guard !Task.isCancelled else { return }
+                checks = loaded
+                checksUnavailable = false
+                guard loaded.contains(where: \.pending) else { return }
             } catch {
-                if !Task.isCancelled { checksUnavailable = true }
+                guard !Task.isCancelled else { return }
+                checksUnavailable = true
+                // Keep the last result during a temporary outage.
+                guard checks != nil else { return }
+                if let failure = error as? GitHubFailure {
+                    if let retryAt = failure.retryAt {
+                        delay = max(delay, retryAt.timeIntervalSinceNow)
+                    } else if let code = failure.statusCode, code < 500 {
+                        return
+                    }
+                }
             }
+            do { try await Task.sleep(for: .seconds(delay)) }
+            catch { return }
         }
     }
 
@@ -94,6 +118,10 @@ struct PullInspector: View {
                     Text(summary).font(.conversation(size: zoom(11.5))).foregroundStyle(colors.secondary)
                         .padding(.vertical, zoom(10)).padding(.horizontal, zoom(12))
                 }
+            }
+            if checksUnavailable && !items.isEmpty {
+                Text("Couldn’t refresh checks. Showing last results.")
+                    .font(.conversation(size: zoom(11))).foregroundStyle(colors.muted)
             }
         }
     }

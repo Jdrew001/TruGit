@@ -174,7 +174,8 @@ struct PullDetailView: View {
 
     private func inspector(_ pull: GitHubPull) -> some View {
         PullInspector(api: api, repo: repo, pull: pull, access: access,
-                      decisions: conversation.decisions, refreshID: refresh, busy: busy || error != nil,
+                      decisions: conversation.decisions, refreshID: refresh, conversationVisible: !showFiles,
+                      busy: busy || error != nil,
                       refresh: { revision += 1 }, merge: { mergeTarget = $0 })
     }
 

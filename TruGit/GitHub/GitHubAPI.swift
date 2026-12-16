@@ -33,9 +33,9 @@ struct GitHubAPI: Sendable {
     }
 
     private func request(_ path: [String], query: [URLQueryItem] = [], method: Method = .get,
-                         body: Data? = nil) async throws -> (Data, HTTPURLResponse) {
+                         body: Data? = nil, cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy) async throws -> (Data, HTTPURLResponse) {
         let url = path.reduce(Self.baseURL) { $0.appendingPathComponent($1) }.appending(queryItems: query)
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, cachePolicy: cachePolicy)
         if body == nil { request.timeoutInterval = 30 }
         request.httpMethod = method.rawValue
         request.httpBody = body
@@ -495,8 +495,10 @@ extension GitHubAPI {
         let state: String?
         let description: String?
 
-        var key: String { (context == nil ? "run-" : "status-") + String(id) }
+        // GitHub creates a new status ID when a legacy context changes state.
+        var key: String { context.map { "status-" + $0 } ?? "run-" + String(id) }
         var result: String { conclusion ?? state ?? status ?? "unknown" }
+        var pending: Bool { ["queued", "requested", "waiting", "pending", "in_progress"].contains(result) }
         var passed: Bool { ["success", "neutral", "skipped"].contains(result) }
         var failed: Bool {
             ["failure", "error", "timed_out", "cancelled", "action_required", "stale", "startup_failure"].contains(result)
@@ -516,7 +518,8 @@ extension GitHubAPI {
             while true {
                 try Task.checkCancellation()
                 let (data, response) = try await request(repo.endpoint + ["commits", sha, endpoint],
-                    query: [.init(name: "per_page", value: "100"), .init(name: "page", value: String(page))])
+                    query: [.init(name: "per_page", value: "100"), .init(name: "page", value: String(page))],
+                    cachePolicy: .reloadIgnoringLocalCacheData)
                 let result: Page = try decode(data)
                 guard let items = result.checkRuns ?? result.statuses else { throw GitHubFailure("Missing check results.") }
                 checks += items
