@@ -118,7 +118,7 @@ final class HostedReviewTests: TruGitUITestCase {
         XCTAssertTrue(app.secureTextFields["Personal access token"].waitForExistence(timeout: 8))
     }
 
-    private func checkRequest(_ suffix: String, method: String = "POST", fields: [String: String]) throws {
+    private func checkRequest<Value: Equatable>(_ suffix: String, method: String = "POST", fields: [String: Value]) throws {
         let written = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             FileManager.default.fileExists(atPath: self.receipt.path)
         }, object: nil)
@@ -126,7 +126,7 @@ final class HostedReviewTests: TruGitUITestCase {
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: receipt)) as? [String: Any])
         XCTAssertEqual(json["method"] as? String, method)
         XCTAssertEqual(json["path"] as? String, "/repos/example/review/" + suffix)
-        XCTAssertEqual(json["fields"] as? [String: String], fields)
+        XCTAssertEqual(json["fields"] as? [String: Value], fields)
     }
 
     private func openActions() {
@@ -274,14 +274,84 @@ final class HostedReviewTests: TruGitUITestCase {
         openPR()
         clickVisible(app.buttons["Conversation"])
         expectText("Fixture PR description.")
+        let feed = app.scrollViews["pull-request-conversation"]
+        feed.scroll(byDeltaX: 0, deltaY: -200)
         enter("General feedback", in: app.textFields["Write a comment…"])
         clickVisible(app.buttons["Comment"])
         try checkRequest("issues/42/comments", fields: ["body": "General feedback"])
         try FileManager.default.removeItem(at: receipt)
-        clickVisible(app.links["Reply"])
+        clickVisible(app.buttons["reply-inline-3"])
         enter("Thread reply", in: app.textFields["Write a reply…"])
         clickVisible(app.buttons["Send reply"])
         try checkRequest("pulls/42/comments/3/replies", fields: ["body": "Thread reply"])
+    }
+
+    func testConversationQuotePreviewAndFileNavigation() throws {
+        openPR()
+        clickVisible(app.buttons["Conversation"])
+        expectText("First comment")
+        clickVisible(app.buttons["quote-comment-1"])
+        clickVisible(app.buttons["Preview"])
+        expectText("> First comment…")
+        clickVisible(app.buttons["Code"])
+        clickVisible(app.buttons["Preview"])
+        expectText("> First comment…\n\n `code`")
+        clickVisible(app.buttons["Write"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: receipt.path))
+        let feed = app.scrollViews["pull-request-conversation"]
+        feed.scroll(byDeltaX: 0, deltaY: 700)
+        clickVisible(feed.buttons["Sources/Alpha.swift:1"])
+        expectText("Sources/Alpha.swift")
+        clickVisible(app.buttons["Conversation"])
+        feed.scroll(byDeltaX: 0, deltaY: -200)
+        clickVisible(app.buttons["Comment"])
+        try checkRequest("issues/42/comments", fields: ["body": "> First comment…\n\n `code`"])
+    }
+
+    func testConversationDescriptionAndChecks() throws {
+        try writePages { data in
+            var pull = try XCTUnwrap(data["pull"] as? [String: Any])
+            pull["body"] = "Summary\n\n## Context\n\n" + String(repeating: "More details about the change. ", count: 52) +
+                "\n\n## Verification Checklist\n\n- [ ] Verify the checkout"
+            pull["mergeable"] = true
+            let check: [String: Any] = ["id": 9, "name": "Test checkout", "conclusion": "failure",
+                                         "output": ["summary": "One failing assertion"]]
+            return [
+                "/repos/example/review/pulls/42||1": ["body": pull],
+                "/repos/example/review/commits/abc123/check-runs||1": ["body": ["check_runs": [check]]],
+                "/repos/example/review/commits/abc123/status||1": ["body": ["statuses": [] as [String]]]
+            ]
+        }
+        openPR()
+        clickVisible(app.buttons["Conversation"])
+        clickVisible(app.buttons["Show full description & checklist"])
+        XCTAssertTrue(app.buttons["Verify the checkout"].waitForExistence(timeout: 5))
+        clickVisible(app.buttons["Collapse description"])
+        let feed = app.scrollViews["pull-request-conversation"]
+        feed.scroll(byDeltaX: 0, deltaY: -1100)
+        let check = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Test checkout'")).firstMatch
+        clickVisible(check)
+        expectText("One failing assertion")
+        XCTAssertFalse(app.staticTexts["No conflicts with base branch · All checks green"].exists)
+    }
+
+    func testConversationRequestReviewerUsesCurrentPull() throws {
+        var data = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as? [String: Any])
+        var writes = try XCTUnwrap(data["writes"] as? [String: Any])
+        let route = "/repos/example/review/pulls/42/requested_reviewers"
+        writes[route] = data["pull"]
+        data["writes"] = writes
+        try JSONSerialization.data(withJSONObject: data).write(to: fixture, options: .atomic)
+        openPR()
+        clickVisible(app.buttons["Conversation"])
+        expectText("First comment")
+        let feed = app.scrollViews["pull-request-conversation"]
+        feed.scroll(byDeltaX: 0, deltaY: -1200)
+        clickVisible(app.buttons["Request"])
+        enter("reviewer-example", in: app.textFields["GitHub username"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: receipt.path))
+        clickVisible(app.buttons["Request review"])
+        try checkRequest("pulls/42/requested_reviewers", fields: ["reviewers": ["reviewer-example"]])
     }
 
     func testCreatePullRequestUsesSelectedBranchesAndDescription() throws {
@@ -393,7 +463,7 @@ final class HostedReviewTests: TruGitUITestCase {
 
         openPR()
         clickVisible(app.buttons["Conversation"])
-        for text in ["Validation", "This follows the checkout flow using cartID.", "Orders are saved",
+        for text in ["Validation", "This follows the checkout flow using `cartID`.", "Orders are saved",
                      "Retry failed requests.", "swift"] {
             expectText(text)
         }
@@ -856,7 +926,19 @@ final class HostedReviewTests: TruGitUITestCase {
         clickVisible(app.buttons["Sources/Bravo.swift"])
         expectText("struct Bravo {}")
         clickVisible(app.buttons["Conversation"])
-        expectText("Release checklist")
+        XCTAssertTrue(app.buttons["Show full description & checklist"].waitForExistence(timeout: 10))
+        // Read the actual visible preview. A macOS heading may expose the
+        // original label or the uppercased title as its value.
+        let feed = try app.scrollViews["pull-request-conversation"].snapshot()
+        func showsHeading(_ item: XCUIElementSnapshot) -> Bool {
+            let texts = [item.label, item.value as? String ?? ""]
+            if item.frame.intersects(feed.frame),
+               texts.contains(where: { $0.localizedCaseInsensitiveCompare("Release checklist") == .orderedSame }) {
+                return true
+            }
+            return item.children.contains(where: showsHeading)
+        }
+        XCTAssertTrue(showsHeading(feed))
         clickVisible(app.buttons["Files changed"])
         expectText("struct Bravo {}")
         let reports = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("CrashReports").path)

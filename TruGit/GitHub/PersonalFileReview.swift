@@ -36,15 +36,17 @@ struct PersonalFileReview: View {
     let files: [ReviewFile]
     @AppStorage private var marks: Data
     @Binding var selection: String?
+    @Binding private var reviewedCount: Int
     @State private var fileSearch = ""
     @State private var unreviewedOnly = false
     @State private var folderVisibility: [String: Bool] = [:]
     @State private var showingFiles = false
     @State private var previousSelections: [String] = []
 
-    init(files: [ReviewFile], selection: Binding<String?>, login: String, repository: String, number: Int) {
+    init(files: [ReviewFile], selection: Binding<String?>, login: String, repository: String, number: Int, reviewedCount: Binding<Int>) {
         self.files = files
         _selection = selection
+        _reviewedCount = reviewedCount
         let key = "personalFileReview.v1/\(login.lowercased())/\(repository.lowercased())/\(number)"
         _marks = AppStorage(wrappedValue: Data(), key)
     }
@@ -77,6 +79,7 @@ struct PersonalFileReview: View {
                 }
             }
         }
+        .onChange(of: files.count - remaining.count, initial: true) { _, count in reviewedCount = count }
         .onChange(of: current?.id) {
             if let current { folderVisibility[current.folder] = true }
         }

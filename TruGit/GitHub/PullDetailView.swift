@@ -4,7 +4,6 @@ struct PullDetailView: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var tabSelection
     private static let threadsPerPage = 25
 
     let api: GitHubAPI
@@ -35,8 +34,13 @@ struct PullDetailView: View {
     @State private var showFiles = true
     @State private var message = ""
     @State private var reviewTarget: ReviewTarget?
+    @State private var filesHeaderHeight: CGFloat = 0
+    @State private var conversationHeaderHeight: CGFloat = 0
     @State private var sendingReview = false
     @State private var replyTo: PullActivity?
+    @State private var preview = false
+    @FocusState private var composing: Bool
+    @State private var reviewedCount = 0
     @State private var sending = false
     @State private var loading = true
     @State private var revision = 0
@@ -50,21 +54,11 @@ struct PullDetailView: View {
         let summary = refreshRequest
         let panel = panelRequest
         VStack(alignment: .leading, spacing: 0) {
-            if let pull {
-                header(pull)
-                Divider()
-            }
-            if let error = summaryError ?? error {
-                HStack {
-                    Text(error).font(zoom.font(.callout)).foregroundStyle(theme.pull.amber).textSelection(.enabled)
-                    Spacer()
-                    Button("Reload") { revision += 1 }
-                }.padding(zoom(8))
-            }
+            if pull == nil { errorBanner }
             if loadedSummary != summary && pull == nil && summaryError == nil {
                 ProgressView("Loading pull request…").frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if pull != nil { detailPanes }
+            if let pull { detailPanes(pull) }
         }
         .frame(minWidth: zoom(230), maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityHidden(showingActions)
@@ -85,20 +79,47 @@ struct PullDetailView: View {
         .task(id: panel) { await load(panel) }
     }
 
-    private var detailPanes: some View {
+    @ViewBuilder
+    private var errorBanner: some View {
+        if let error = summaryError ?? error {
+            HStack {
+                Text(error).font(zoom.font(.callout)).foregroundStyle(theme.pull.amber).textSelection(.enabled)
+                Spacer()
+                Button("Reload") { revision += 1 }
+            }.padding(zoom(8))
+        }
+    }
+
+    private func detailPanes(_ pull: GitHubPull) -> some View {
+        // Each header has its own height. Keep the scroll view below it at
+        // a stable size when switching tabs, including while it is hidden.
         ZStack {
-            filesPanel
-                .opacity(showFiles ? 1 : 0)
-                .accessibilityHidden(!showFiles)
-                .disabled(!showFiles)
-                .allowsHitTesting(showFiles)
-            // Delay description layout until Conversation opens. Once loaded, keep
-            // its scroll position and expanded replies when returning to Files.
+            VStack(alignment: .leading, spacing: 0) {
+                if showFiles {
+                    header(pull).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { filesHeaderHeight = $0 }
+                } else {
+                    Color.clear.frame(height: filesHeaderHeight)
+                }
+                Divider()
+                if showFiles { errorBanner }
+                filesPanel
+            }
+            .opacity(showFiles ? 1 : 0)
+            .accessibilityHidden(!showFiles)
+            .disabled(!showFiles)
+            .allowsHitTesting(showFiles)
             if !showFiles || hasLoadedConversation {
-                VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 0) {
+                    if showFiles {
+                        Color.clear.frame(height: conversationHeaderHeight)
+                    } else {
+                        conversationHeader(pull).onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                            conversationHeaderHeight = $0
+                        }
+                    }
+                    theme.conversation.divider.frame(height: zoom(1))
+                    if !showFiles { errorBanner }
                     conversationPanel
-                    Divider()
-                    commentComposer
                 }
                 .opacity(showFiles ? 0 : 1)
                 .accessibilityHidden(showFiles)
@@ -106,13 +127,13 @@ struct PullDetailView: View {
                 .allowsHitTesting(!showFiles)
             }
         }
-        .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: showFiles)
     }
 
     @ViewBuilder
     private var filesPanel: some View {
         if !files.isEmpty {
-            PersonalFileReview(files: files, selection: $selectedFile, login: login, repository: repo.id, number: number)
+            PersonalFileReview(files: files, selection: $selectedFile, login: login,
+                               repository: repo.id, number: number, reviewedCount: $reviewedCount)
         } else if showFiles && loading {
             ProgressView("Loading changed files…").frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if showFiles && error == nil {
@@ -120,42 +141,41 @@ struct PullDetailView: View {
         }
     }
 
-    private var commentComposer: some View {
-        HStack(alignment: .bottom, spacing: zoom(10)) {
-            AuthorAvatar(name: login)
-            VStack(alignment: .leading, spacing: zoom(5)) {
-                if let commentError {
-                    Text(commentError).font(zoom.font(.caption)).foregroundStyle(theme.pull.amber).textSelection(.enabled)
-                }
-                if let replyTo {
-                    HStack {
-                        Text("Reply to " + (replyTo.user?.login ?? "thread") + " · " + (replyTo.path ?? "")).font(zoom.font(.caption))
-                        Spacer()
-                        Button("Cancel reply") { self.replyTo = nil }.buttonStyle(.link)
+    private var access: PullActionPermissions? { loadedSummary == refreshRequest ? permissions : nil }
+    private var busy: Bool { closing || sending || sendingReview || loading }
+
+    @ViewBuilder
+    private var conversationPanel: some View {
+        if let pull {
+            GeometryReader { bounds in
+                let wide = bounds.size.width >= zoom(760)
+                HStack(spacing: 0) {
+                    conversationFeed(pull, wide: wide)
+                    if wide {
+                        ScrollView { inspector(pull) }
+                            .frame(width: zoom(296))
+                            .background(theme.conversation.panel)
+                            .overlay(alignment: .leading) { theme.conversation.divider.frame(width: zoom(1)) }
                     }
                 }
-                TextField(replyTo == nil ? "Write a comment…" : "Write a reply…", text: $message, axis: .vertical)
-                    .lineLimit(1...5).textFieldStyle(.plain).padding(zoom(9))
-                    .background(theme.pull.inset, in: RoundedRectangle(cornerRadius: zoom(6)))
-                    .overlay { RoundedRectangle(cornerRadius: zoom(6)).strokeBorder(theme.pull.stroke).allowsHitTesting(false) }
             }
-            Button(sending ? "Posting…" : replyTo == nil ? "Comment" : "Send reply") { Task { await postComment() } }
-                .buttonStyle(PullPrimaryButton(working: sending))
-                .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .foregroundStyle(theme.conversation.primary)
+            .background(theme.conversation.history)
         }
-        .padding(zoom(12))
-        .frame(maxWidth: zoom(680))
-        .frame(maxWidth: .infinity)
-        .background(theme.pull.rail).disabled(sending)
     }
 
-    private var conversationPanel: some View {
+    private func inspector(_ pull: GitHubPull) -> some View {
+        PullInspector(api: api, repo: repo, pull: pull, access: access,
+                      threads: conversation.threads, refreshID: refresh, busy: busy || error != nil,
+                      refresh: { revision += 1 }, merge: { mergeTarget = $0 })
+    }
+
+    private func conversationFeed(_ pull: GitHubPull, wide: Bool) -> some View {
         let count = conversation.threads.count
         let lastPage = lastConversationPage(threadCount: count)
         let page = min(conversationPage, lastPage)
         let start = page * Self.threadsPerPage
         let end = min(start + Self.threadsPerPage, count)
-
         return VStack(spacing: 0) {
             if lastPage > 0 {
                 conversationNavigation(range: start..<end, total: count, page: page, lastPage: lastPage)
@@ -163,24 +183,22 @@ struct PullDetailView: View {
             }
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: zoom(12)) {
-                        if page == 0, let pull, let body = pull.body, !body.isEmpty {
-                            descriptionCard(body, pull: pull)
+                    VStack(spacing: zoom(20)) {
+                        if page == 0, let body = pull.body, !body.isEmpty { PullDescriptionCard(pull: pull) }
+                        timeline(pull, range: start..<end, proxy: proxy)
+                        if count == 0 && loading {
+                            ProgressView("Loading conversation…").controlSize(.small)
                         }
-                        ForEach(conversation.threads[start..<end]) { thread in
-                            PullActivityCard(entry: thread.entry, replies: thread.replies, canReply: !sending) { replyTo = $0 }
-                                .id(thread.id)
-                        }
-                        if pull != nil && count == 0 {
-                            if loading {
-                                ProgressView("Loading conversation…").controlSize(.small)
-                            } else if error == nil {
-                                Text("No comments or reviews yet").foregroundStyle(.secondary)
-                            }
-                        }
+                        PullCommentComposer(login: login, author: pull.user?.login ?? repo.owner,
+                            message: $message, replyingTo: $replyTo, preview: $preview, focus: $composing,
+                            sending: sending, error: commentError,
+                            close: pull.state == "open" && access?.canClose == true ? requestClose : nil,
+                            closing: busy, submit: { Task { await postComment() } })
+                            .id("composer")
+                        if !wide { inspector(pull) }
                     }
-                    .padding(zoom(18))
-                    .frame(maxWidth: zoom(680), alignment: .leading)
+                    .frame(maxWidth: zoom(768))
+                    .padding(.horizontal, zoom(24)).padding(.top, zoom(20)).padding(.bottom, zoom(52))
                     .frame(maxWidth: .infinity)
                 }
                 .accessibilityIdentifier("pull-request-conversation")
@@ -194,22 +212,31 @@ struct PullDetailView: View {
         }
     }
 
-    private func descriptionCard(_ body: String, pull: GitHubPull) -> some View {
-        let author = pull.user?.login ?? "GitHub"
-        return VStack(alignment: .leading, spacing: zoom(9)) {
-            HStack(spacing: zoom(7)) {
-                AuthorAvatar(name: author, size: 20)
-                Text(AuthorAvatar.displayName(for: author)).font(zoom.font(.callout).weight(.semibold))
-                Text("Description").font(zoom.font(.caption)).foregroundStyle(.secondary)
-                Spacer(minLength: zoom(4))
-                if let opened = pull.createdAt {
-                    Text(opened.formatted(date: .abbreviated, time: .omitted))
-                        .font(zoom.font(.caption)).foregroundStyle(.secondary)
-                }
+    private func timeline(_ pull: GitHubPull, range: Range<Int>, proxy: ScrollViewProxy) -> some View {
+        LazyVStack(alignment: .leading, spacing: zoom(16)) {
+            if range.lowerBound == 0, let count = pull.changedFiles ?? (hasLoadedFiles ? files.count : nil) {
+                PullBranchEvent(pull: pull, count: count)
             }
-            PullMessage(body)
+            ForEach(conversation.threads[range]) { thread in
+                PullActivityCard(thread: thread, author: pull.user?.login, canReply: !sending) { path in
+                    selectedFile = path
+                    revealedReview = nil
+                    showFiles = true
+                } reply: { entry in
+                    replyTo = entry.path == nil ? nil : entry
+                    if let body = entry.body, !body.isEmpty {
+                        message = "> " + String(body.prefix(72)) + "…\n\n" + message
+                    }
+                    preview = false
+                    composing = true
+                    proxy.scrollTo("composer", anchor: .bottom)
+                }
+                .id(thread.id)
+            }
         }
-        .padding(zoom(14)).frame(maxWidth: .infinity, alignment: .leading).pullCard()
+        .background(alignment: .leading) {
+            theme.conversation.divider.frame(width: zoom(1.5)).padding(.vertical, zoom(8)).padding(.leading, zoom(11))
+        }
     }
 
     private struct ReviewLocation: Equatable {
@@ -329,6 +356,66 @@ struct PullDetailView: View {
         case conversation(PullConversation)
     }
 
+    private func conversationHeader(_ pull: GitHubPull) -> some View {
+        let colors = theme.conversation
+        let decisions = access?.reviewDecisions(for: pull) ?? []
+        let open = pull.status == .open
+        return VStack(alignment: .leading, spacing: zoom(10)) {
+            HStack(alignment: .top, spacing: zoom(16)) {
+                VStack(alignment: .leading, spacing: zoom(4)) {
+                    HStack(spacing: zoom(8)) {
+                        HStack(spacing: zoom(4)) {
+                            if open { ConversationIcon(name: "CircleDot", size: 12) }
+                            else { Image(systemName: pull.status == .merged ? "arrow.triangle.merge" : "circle") }
+                            Text(pull.status.rawValue)
+                        }
+                            .font(.conversation(size: zoom(11), weight: .medium))
+                            .foregroundStyle(open ? theme.pull.mint : colors.accentText)
+                            .padding(.horizontal, zoom(8)).frame(height: zoom(20.5))
+                            .background(open ? theme.conversationAddition : colors.selection, in: Capsule()).fixedSize()
+                        Text("#\(pull.number)").font(.conversation(size: zoom(12), design: .monospaced)).fixedSize()
+                        Text(verbatim: pull.head.label + " → " + pull.base.label)
+                            .font(.conversation(size: zoom(11), design: .monospaced)).lineLimit(1).truncationMode(.middle)
+                            .textSelection(.enabled).help(pull.head.label + " → " + pull.base.label)
+                    }.foregroundStyle(colors.muted)
+                    Text(pull.title).font(.conversation(size: zoom(16), weight: .semibold)).tracking(-zoom(0.4))
+                        .frame(minHeight: zoom(24)).lineLimit(3).textSelection(.enabled)
+                }
+                Spacer(minLength: 0)
+                if let access, let initial = decisions.first(where: { $0 == .comment }) {
+                    Button {
+                        reviewTarget = ReviewTarget(pull: pull, decisions: decisions,
+                                                    isAuthor: access.isAuthor, initial: initial)
+                    } label: {
+                        Text("Submit review…").font(.conversation(size: zoom(12), weight: .medium))
+                            .foregroundStyle(.white).padding(.horizontal, zoom(14)).frame(height: zoom(30))
+                            .background(colors.accent, in: Capsule())
+                    }
+                    .buttonStyle(.plain).disabled(busy || error != nil)
+                    .popover(item: $reviewTarget, arrowEdge: .bottom, content: reviewPopover)
+                }
+            }
+            HStack(spacing: zoom(16)) {
+                tabs.layoutPriority(1)
+                Spacer(minLength: 0)
+                if hasLoadedFiles {
+                    ViewThatFits(in: .horizontal) {
+                        Text("\(reviewedCount) of \(files.count) reviewed")
+                        Text("\(reviewedCount)/\(files.count)")
+                        Color.clear.frame(width: 0, height: 0)
+                    }
+                    .font(.conversation(size: zoom(11.5), design: .monospaced)).foregroundStyle(colors.muted)
+                    .lineLimit(1)
+                }
+            }.padding(.top, zoom(4))
+        }
+        .padding(.horizontal, zoom(20)).padding(.vertical, zoom(14))
+        .foregroundStyle(colors.primary).background(colors.panel)
+        .contextMenu {
+            if let url = pull.browserURL { Link("Open on GitHub", destination: url) }
+        }
+    }
+
     private func header(_ pull: GitHubPull) -> some View {
         VStack(alignment: .leading, spacing: zoom(7)) {
             summaryLine(pull)
@@ -377,7 +464,7 @@ struct PullDetailView: View {
     }
 
     private var tabs: some View {
-        HStack(spacing: zoom(14)) {
+        HStack(spacing: zoom(16)) {
             detailTab("Conversation", fileTab: false, count: hasLoadedConversation ? conversation.threads.count : nil)
             detailTab("Files changed", fileTab: true, count: hasLoadedFiles ? files.count : nil)
         }
@@ -442,18 +529,18 @@ struct PullDetailView: View {
         }
         .accessibilityIdentifier("pull-request-actions")
         .disabled(loadedSummary != refreshRequest && summaryError == nil)
-        .popover(item: $reviewTarget, arrowEdge: .bottom) { reviewed in
-            ReviewPopover(api: api, repo: repo, pull: reviewed.pull, decisions: reviewed.decisions,
-                          isAuthor: reviewed.isAuthor, posted: showSubmittedReview, sending: $sendingReview,
-                          decision: reviewed.initial)
-                .appZoomTypography()
-        }
+        .popover(item: $reviewTarget, arrowEdge: .bottom, content: reviewPopover)
+    }
+
+    private func reviewPopover(_ reviewed: ReviewTarget) -> some View {
+        ReviewPopover(api: api, repo: repo, pull: reviewed.pull, decisions: reviewed.decisions,
+                      isAuthor: reviewed.isAuthor, posted: showSubmittedReview, sending: $sendingReview,
+                      decision: reviewed.initial)
+            .appZoomTypography()
     }
 
     private func actionsDropdown(_ pull: GitHubPull) -> some View {
-        let access = loadedSummary == refreshRequest ? permissions : nil
         let decisions = access?.reviewDecisions(for: pull) ?? []
-        let busy = closing || sending || sendingReview || loading
         return VStack(spacing: zoom(2)) {
             ForEach(decisions, id: \.self) { option in
                 ActionsDropdownRow(title: option.title + "…", icon: option.icon) {
@@ -502,19 +589,28 @@ struct PullDetailView: View {
             if fileTab { revealedReview = nil }
             showFiles = fileTab
         } label: {
-            HStack(spacing: zoom(5)) {
-                Text(name).font(.system(size: zoom(12), weight: .medium))
-                    .foregroundStyle(active ? Color.primary : .secondary)
-                if let count {
-                    Text(count, format: .number).font(zoom.font(.caption).monospacedDigit()).foregroundStyle(.secondary)
+            if !showFiles {
+                Text(name + (count.map { " (\($0))" } ?? ""))
+                    .font(.conversation(size: zoom(12.5), weight: .medium))
+                    .foregroundStyle(active ? theme.conversation.primary : theme.conversation.muted)
+                    .frame(minHeight: zoom(18.75)).padding(.bottom, zoom(6))
+                    .overlay(alignment: .bottom) {
+                        if active { theme.conversation.accent.frame(height: zoom(2)) }
+                    }
+            } else {
+                HStack(spacing: zoom(5)) {
+                    Text(name).font(.system(size: zoom(12), weight: .medium))
+                        .foregroundStyle(active ? Color.primary : .secondary)
+                    if let count {
+                        Text(count, format: .number).font(zoom.font(.caption).monospacedDigit()).foregroundStyle(.secondary)
+                    }
                 }
-            }
-            .padding(.vertical, zoom(8))
-            .contentShape(Rectangle())
-            .overlay(alignment: .bottom) {
-                if active {
-                    Capsule().fill(theme.pull.blue).frame(height: zoom(2))
-                        .matchedGeometryEffect(id: "selectedPullRequestTab", in: tabSelection)
+                .padding(.vertical, zoom(8))
+                .contentShape(Rectangle())
+                .overlay(alignment: .bottom) {
+                    if active {
+                        Capsule().fill(theme.pull.blue).frame(height: zoom(2))
+                    }
                 }
             }
         }
@@ -531,6 +627,7 @@ struct PullDetailView: View {
             try await api.comment(message, repo: repo, number: number, replyingTo: replyTo?.inReplyToId ?? replyTo?.id)
             replyTo = nil
             message = ""
+            preview = false
             revision += 1
         }
         catch { commentError = error.localizedDescription }
@@ -578,7 +675,7 @@ private struct PullMergeSheet: View {
                 Text(blocker).foregroundStyle(theme.pull.amber)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             } else if let first = methods.first {
-                Picker("Merge method", selection: Binding(get: { selected ?? first }, set: { selected = $0 })) {
+                Picker("Merge method", selection: Binding(get: { selected ?? target.preferredMethod ?? first }, set: { selected = $0 })) {
                     ForEach(methods, id: \.self) { method in
                         Text(method.title).tag(method)
                     }
@@ -596,7 +693,7 @@ private struct PullMergeSheet: View {
                 Spacer()
                 Button(zoomed: "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 if blocker == nil, let first = methods.first {
-                    Button(merging ? "Merging…" : "Confirm merge") { submit(selected ?? first) }
+                    Button(merging ? "Merging…" : "Confirm merge") { submit(selected ?? target.preferredMethod ?? first) }
                         .buttonStyle(PullPrimaryButton(tint: theme.pull.mint, working: merging))
                 } else {
                     Button(zoomed: "Refresh pull request") { dismiss(); refresh() }
@@ -628,83 +725,6 @@ private struct PullMergeSheet: View {
                 merging = false
             }
         }
-    }
-}
-
-private struct PullActivityCard: View {
-    @Environment(\.appZoomLevel) private var zoom
-    @Environment(\.appTheme) private var theme
-    let entry: PullActivity
-    let replies: [PullActivity]
-    let canReply: Bool
-    let reply: (PullActivity) -> Void
-    @State private var expanded = false
-    @State private var visibleReplies = 4
-
-    private var accent: Color {
-        switch entry.state {
-        case "APPROVED": theme.pull.mint
-        case "CHANGES_REQUESTED": theme.pull.amber
-        default: entry.path == nil ? .secondary : theme.pull.blue
-        }
-    }
-
-    var body: some View {
-        let author = entry.user?.login ?? "GitHub"
-        VStack(alignment: .leading, spacing: zoom(9)) {
-            HStack(spacing: zoom(7)) {
-                AuthorAvatar(name: author, size: 20)
-                Text(AuthorAvatar.displayName(for: author)).font(zoom.font(.callout).weight(.semibold))
-                Text(entry.title).foregroundStyle(accent).font(zoom.font(.caption))
-                Spacer(minLength: zoom(4))
-                if let date = entry.date {
-                    Text(date.formatted(date: .abbreviated, time: .shortened))
-                        .font(zoom.font(.caption2)).foregroundStyle(.secondary)
-                }
-            }
-            VStack(alignment: .leading, spacing: zoom(9)) {
-                if let path = entry.path {
-                    Label(path + (entry.line.map { ":\($0)" } ?? entry.originalLine.map { ":\($0) · outdated" } ?? ""),
-                          systemImage: "chevron.left.forwardslash.chevron.right")
-                        .font(zoom.font(.caption).monospaced()).foregroundStyle(theme.pull.blue).textSelection(.enabled)
-                    if let hunk = entry.diffHunk, !hunk.isEmpty {
-                        Button {
-                            expanded.toggle()
-                        } label: {
-                            HStack(spacing: zoom(4)) {
-                                Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                                    .frame(width: zoom(10))
-                                Text("Code context")
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .font(zoom.font(.caption))
-                        .accessibilityLabel("Code context")
-                        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-                        if expanded { PatchText(text: hunk, path: path, compact: true) }
-                    }
-                }
-                if let body = entry.body, !body.isEmpty { PullMessage(body) }
-                ForEach(replies.prefix(visibleReplies), id: \.key) { item in
-                    Divider()
-                    HStack(alignment: .top) {
-                        AuthorAvatar(name: item.user?.login ?? "GitHub", size: 20)
-                        VStack(alignment: .leading, spacing: zoom(4)) {
-                            Text(AuthorAvatar.displayName(for: item.user?.login ?? "GitHub")).font(zoom.font(.caption).bold())
-                            PullMessage(item.body ?? "")
-                        }
-                    }
-                }
-                if replies.count > visibleReplies {
-                    let remaining = replies.count - visibleReplies
-                    Button("Show \(min(12, remaining)) more replies") { visibleReplies += 12 }
-                        .buttonStyle(.link).font(zoom.font(.caption))
-                }
-                if entry.path != nil { Button("Reply") { reply(entry) }.buttonStyle(.link).font(zoom.font(.caption)).disabled(!canReply) }
-            }
-        }
-        .padding(zoom(13)).frame(maxWidth: .infinity, alignment: .leading).pullCard()
     }
 }
 

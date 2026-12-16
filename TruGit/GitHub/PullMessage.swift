@@ -3,10 +3,23 @@ import SwiftUI
 struct PullMessage: View {
     private let source: String
 
-    init(_ source: String) { self.source = source }
+    private let description: Bool
+    @State private var expanded = false
+    @State private var detailsHeight: CGFloat = 0
+    private struct TaskID: Hashable {
+        let page: Int
+        let index: Int
+    }
+    @State private var checked: [TaskID: Bool] = [:]
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(_ source: String, description: Bool = false) {
+        self.source = source
+        self.description = description
+    }
 
     // Compare the input when rendering changes, without making the entire
-    // Markdown body part of the lazy stack's view identity.
+    // Markdown body part of the view identity.
     private struct RenderRequest: Equatable {
         let source: String
         let theme: AppTheme
@@ -20,38 +33,172 @@ struct PullMessage: View {
 
     var body: some View {
         let request = RenderRequest(source: source, theme: theme)
-        // The conversation already virtualizes threads. Measure the bounded
+        // The conversation already pages threads. Measure the bounded
         // message pages directly so expanding code doesn't re-estimate nested stacks.
-        return VStack(alignment: .leading, spacing: zoom(8)) {
+        return VStack(alignment: .leading, spacing: 0) {
             if rendered?.source == source, let pages {
-                ForEach(pages.prefix(visiblePages).indices, id: \.self) { page in
-                    ForEach(pages[page].indices, id: \.self) { index in
-                        row(pages[page][index])
-                    }
-                }
-                if visiblePages < pages.count {
-                    Button("Show more of message") { visiblePages += 1 }
-                        .buttonStyle(.link).font(zoom.font(.caption))
-                }
+                if description { descriptionBody(pages) } else { blocks(pages, skipFirst: false) }
             } else if !source.isEmpty {
-                Color.clear.frame(height: zoom(17)).accessibilityHidden(true)
+                Color.clear.frame(height: zoom(20)).accessibilityHidden(true)
             }
         }
+        .font(.conversation(size: zoom(12.5)))
+        .foregroundStyle(theme.conversation.secondary)
         .task(id: request) {
             guard request != rendered else { return }
             let result = await MarkdownBlock.render(request.source, theme: request.theme)
             guard !Task.isCancelled else { return }
-            if rendered?.source != request.source { visiblePages = 1 }
+            if rendered?.source != request.source {
+                visiblePages = 1
+                checked = [:]
+                expanded = false
+            }
             pages = result
             rendered = request
         }
     }
 
+    @ViewBuilder
+    private func descriptionBody(_ pages: [[MarkdownBlock]]) -> some View {
+        let first = pages.first?.first
+        // A long unbroken opening paragraph must also fit the collapsed preview.
+        let summary = first?.isParagraph == true && (first?.weight ?? 0) < 800
+        let collapsible = pages.count > 1 || detailsHeight > zoom(156) || pages.first?.contains(where: \.needsTablePreview) == true
+        let clipped = collapsible && !expanded
+        if summary, let first, case .prose(let text, _) = first.content {
+            messageText(text).font(.conversation(size: zoom(13))).foregroundStyle(theme.conversation.primary)
+        }
+        if !summary || pages.first?.count != 1 || pages.count > 1 {
+            // A clipped grid still creates every cell and accessibility element.
+            // Limit the preview to the rows that can actually appear above the fold.
+            blocks(expanded ? pages : previewPages(pages), skipFirst: summary)
+                .fixedSize(horizontal: false, vertical: true)
+                .background {
+                    GeometryReader { bounds in
+                        Color.clear.onChange(of: bounds.size.height, initial: true) { _, height in detailsHeight = height }
+                    }
+                }
+                .frame(maxHeight: expanded ? nil : zoom(156), alignment: .top)
+                .clipped().contentShape(Rectangle())
+                .padding(.top, summary ? zoom(16) : 0)
+            if collapsible {
+                Button {
+                    withAnimation(WorkspaceMotion.panel(reduceMotion: reduceMotion)) { expanded.toggle() }
+                } label: {
+                    HStack(spacing: zoom(6)) {
+                        Text(expanded ? "Collapse description" : "Show full description & checklist")
+                        ConversationIcon(name: "ChevronDown").rotationEffect(.degrees(expanded ? 180 : 0))
+                    }
+                    .font(.conversation(size: zoom(11.5), weight: .medium))
+                    .foregroundStyle(theme.conversation.primary)
+                    .padding(.horizontal, zoom(13)).frame(minHeight: zoom(27.25))
+                    .background(theme.conversation.elevated, in: Capsule())
+                    .overlay { Capsule().strokeBorder(theme.conversation.divider) }
+                }
+                .buttonStyle(.plain).frame(maxWidth: .infinity)
+                .padding(.top, zoom(expanded ? 20 : 56))
+                .background(alignment: .top) {
+                    if clipped {
+                        LinearGradient(stops: [.init(color: .clear, location: 0),
+                                               .init(color: theme.conversation.panel, location: 0.72)],
+                                       startPoint: .top, endPoint: .bottom)
+                            .frame(height: zoom(68)).offset(y: -zoom(40)).allowsHitTesting(false)
+                    }
+                }
+            }
+        }
+    }
+
+    private func previewPages(_ pages: [[MarkdownBlock]]) -> [[MarkdownBlock]] {
+        guard let first = pages.first else { return [] }
+        var preview: [MarkdownBlock] = []
+        for var block in first {
+            if block.needsTablePreview, case .table(let table) = block.content {
+                block.content = .table(.init(columns: table.columns, rows: Array(table.rows.prefix(MarkdownBlock.previewRows))))
+                preview.append(block)
+                break
+            }
+            preview.append(block)
+        }
+        return [preview]
+    }
+
+    private func blocks(_ pages: [[MarkdownBlock]], skipFirst: Bool) -> some View {
+        VStack(alignment: .leading, spacing: zoom(description ? 6 : 8)) {
+            ForEach(pages.prefix(visiblePages).indices, id: \.self) { page in
+                let items = pages[page]
+                let start = skipFirst && page == 0 ? 1 : 0
+                ForEach(items.indices.dropFirst(start), id: \.self) { index in
+                    let item = items[index]
+                    let previous = index > start ? items[index - 1] : nil
+                    if description && item.isTask {
+                        if previous?.isTask != true {
+                            checklist(items, startingAt: index, page: page)
+                        }
+                    } else if description && item.quote, case .prose(let text, _) = item.content {
+                        messageText(text).font(.conversation(size: zoom(12))).foregroundStyle(theme.conversation.accentText)
+                            .padding(.horizontal, zoom(14)).padding(.vertical, zoom(10))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(theme.conversation.selection, in: RoundedRectangle(cornerRadius: zoom(12)))
+                            .overlay { RoundedRectangle(cornerRadius: zoom(12)).strokeBorder(theme.conversation.divider) }
+                            .padding(.top, zoom(10))
+                    } else {
+                        HStack(spacing: zoom(6)) {
+                            if description && item.isHeading && index + 1 < items.count && items[index + 1].isTask {
+                                ConversationIcon(name: "ListChecks").foregroundStyle(theme.conversation.muted)
+                            }
+                            row(item)
+                        }
+                        .padding(.top, description && previous != nil && (item.isHeading ||
+                            (item.isParagraph && previous?.isHeading == false)) ? zoom(10) : 0)
+                    }
+                }
+            }
+            if visiblePages < pages.count {
+                Button("Show more of message") { visiblePages += 1 }
+                    .buttonStyle(.link).font(zoom.font(.caption))
+            }
+        }
+    }
+
+    private func checklist(_ items: [MarkdownBlock], startingAt start: Int, page: Int) -> some View {
+        let end = items[start...].firstIndex { !$0.isTask } ?? items.endIndex
+        let shape = RoundedRectangle(cornerRadius: zoom(12))
+        return VStack(spacing: 0) {
+            ForEach(start..<end, id: \.self) { index in
+                if index != start { theme.conversation.subtle.frame(height: zoom(1)) }
+                if case .task(let done) = items[index].marker, case .prose(let text, _) = items[index].content {
+                    taskRow(text, done: done, key: TaskID(page: page, index: index))
+                }
+            }
+        }.background(theme.conversation.card).clipShape(shape)
+            .overlay { shape.strokeBorder(theme.conversation.subtle).allowsHitTesting(false) }
+    }
+
+    private func taskRow(_ text: AttributedString, done: Bool, key: TaskID) -> some View {
+        let marked = checked[key] ?? done
+        return Button { checked[key] = !marked } label: {
+            HStack(spacing: zoom(10)) {
+                Image(systemName: "checkmark").font(.conversation(size: zoom(11), weight: .bold))
+                    .foregroundStyle(marked ? Color.black : Color.clear)
+                    .frame(width: zoom(16), height: zoom(16))
+                    .background(marked ? theme.pull.mint : Color.clear, in: RoundedRectangle(cornerRadius: zoom(5)))
+                    .overlay { RoundedRectangle(cornerRadius: zoom(5)).strokeBorder(theme.conversation.divider) }
+                Text(text).strikethrough(marked).font(.conversation(size: zoom(12)))
+                    .foregroundStyle(marked ? theme.conversation.muted : theme.conversation.secondary)
+            }
+            .padding(.horizontal, zoom(12)).padding(.vertical, zoom(8))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityLabel(Text(text)).accessibilityValue(marked ? "Completed" : "Incomplete")
+            .help("Toggle locally for this review")
+    }
+
     private func row(_ block: MarkdownBlock) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: zoom(6)) {
+        HStack(alignment: .firstTextBaseline, spacing: zoom(description ? 8 : 6)) {
             if let marker = block.marker {
                 listMarker(marker)
-                    .frame(minWidth: zoom(16), alignment: .trailing)
+                    .frame(minWidth: zoom(description ? 6 : 16), alignment: .trailing)
             }
             content(block.content)
         }
@@ -70,7 +217,9 @@ struct PullMessage: View {
     private func listMarker(_ marker: MarkdownBlock.Marker) -> some View {
         switch marker {
         case .bullet:
-            Text("•").foregroundStyle(.secondary).accessibilityHidden(true)
+            let offset = zoom(1)
+            Circle().fill(theme.conversation.accent).frame(width: zoom(6), height: zoom(6))
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] + offset }.accessibilityHidden(true)
         case .number(let ordinal):
             Text("\(ordinal).").monospacedDigit().foregroundStyle(.secondary)
         case .task(let checked):
@@ -84,7 +233,12 @@ struct PullMessage: View {
     private func content(_ content: MarkdownBlock.Content) -> some View {
         switch content {
         case .prose(let text, let heading):
-            if let heading {
+            if description && heading != nil {
+                Text(verbatim: String(text.characters)).textCase(.uppercase).tracking(zoom(0.63))
+                    .font(.conversation(size: zoom(10.5), weight: .semibold))
+                    .foregroundStyle(theme.conversation.muted).frame(minHeight: zoom(15.75))
+                    .accessibilityAddTraits(.isHeader)
+            } else if let heading {
                 messageText(text).font(heading <= 2 ? zoom.font(.title3).weight(.semibold) : zoom.font(.headline))
                     .accessibilityAddTraits(.isHeader).padding(.top, zoom(3))
             } else {
@@ -126,7 +280,7 @@ struct PullMessage: View {
     }
 
     private func messageText(_ text: AttributedString) -> some View {
-        Text(text).textSelection(.enabled).lineSpacing(2)
+        Text(text).tracking(zoom(0.08)).textSelection(.enabled).lineSpacing(zoom(5.3)).padding(.vertical, zoom(2.65))
             .fixedSize(horizontal: false, vertical: true)
             .tint(theme.pull.blue)
     }
@@ -157,6 +311,28 @@ private struct MarkdownBlock: Sendable {
     var marker: Marker?
     var indent = 0
     var quote = false
+
+    static let previewRows = 5
+
+    var needsTablePreview: Bool {
+        if case .table(let table) = content { return table.rows.count > Self.previewRows }
+        return false
+    }
+
+    var isTask: Bool {
+        if case .task = marker { return true }
+        return false
+    }
+
+    var isParagraph: Bool {
+        if case .prose(_, nil) = content { return !quote && marker == nil }
+        return false
+    }
+
+    var isHeading: Bool {
+        if case .prose(_, .some) = content { return true }
+        return false
+    }
 
     var weight: Int {
         switch content {
@@ -311,8 +487,9 @@ private struct MarkdownBlocks {
                 span.link = nil
             }
             if intent.contains(.code) {
-                span.foregroundColor = theme.pull.violet
-                span.backgroundColor = theme.pull.inset
+                // The conversation design displays inline backticks as part of the prose.
+                span.inlinePresentationIntent = intent.subtracting(.code)
+                span = AttributedString("`") + span + AttributedString("`")
             }
             content.append(span)
         }

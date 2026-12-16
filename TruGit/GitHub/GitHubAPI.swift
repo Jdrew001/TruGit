@@ -477,3 +477,60 @@ struct GitHubAPI: Sendable {
         return try? decode(data)
     }
 }
+
+extension GitHubAPI {
+    struct Check: Decodable, Identifiable, Sendable {
+        struct Output: Decodable, Sendable { let title: String?; let summary: String? }
+        struct App: Decodable, Sendable { let name: String }
+        let id: Int
+        let name: String?
+        let app: App?
+        let status: String?
+        let conclusion: String?
+        let output: Output?
+        let startedAt: Date?
+        let completedAt: Date?
+        // Legacy commit statuses use context/state instead of name/conclusion.
+        let context: String?
+        let state: String?
+        let description: String?
+
+        var key: String { (context == nil ? "run-" : "status-") + String(id) }
+        var result: String { conclusion ?? state ?? status ?? "unknown" }
+        var passed: Bool { ["success", "neutral", "skipped"].contains(result) }
+        var failed: Bool {
+            ["failure", "error", "timed_out", "cancelled", "action_required", "stale", "startup_failure"].contains(result)
+        }
+        var duration: String? {
+            guard let startedAt, let completedAt else { return nil }
+            let seconds = max(0, Int(completedAt.timeIntervalSince(startedAt)))
+            return seconds < 60 ? "\(seconds)s" : "\(seconds / 60)m " + String(format: "%02ds", seconds % 60)
+        }
+    }
+
+    func checks(_ repo: GitHubRepository, sha: String) async throws -> [Check] {
+        struct Page: Decodable { let checkRuns: [Check]?; let statuses: [Check]? }
+        func fetch(_ endpoint: String) async throws -> [Check] {
+            var checks: [Check] = []
+            var page = 1
+            while true {
+                try Task.checkCancellation()
+                let (data, response) = try await request(repo.endpoint + ["commits", sha, endpoint],
+                    query: [.init(name: "per_page", value: "100"), .init(name: "page", value: String(page))])
+                let result: Page = try decode(data)
+                guard let items = result.checkRuns ?? result.statuses else { throw GitHubFailure("Missing check results.") }
+                checks += items
+                guard !items.isEmpty, hasNextPage(response) else { return checks }
+                page += 1
+            }
+        }
+        async let runs = fetch("check-runs")
+        async let statuses = fetch("status")
+        return try await runs + statuses
+    }
+
+    func requestReviewer(_ login: String, repo: GitHubRepository, number: Int) async throws {
+        let payload = try JSONEncoder().encode(["reviewers": [login]])
+        _ = try await request(repo.endpoint + ["pulls", String(number), "requested_reviewers"], method: .post, body: payload)
+    }
+}

@@ -49,6 +49,7 @@
 		A00000000000000000000136 /* WorktreeAction.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000137 /* WorktreeAction.swift */; };
 		A00000000000000000000138 /* WorktreePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000139 /* WorktreePanel.swift */; };
 		A00000000000000000000140 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000141 /* Assets.xcassets */; };
+		BA11C5000000000000000007 /* Lucide-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = BA11C5000000000000000008 /* Lucide-LICENSE.txt */; };
 		BA11C4000000000000000007 /* Octicons-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = BA11C4000000000000000008 /* Octicons-LICENSE.txt */; };
 		000000000000000000000061 /* LaunchSplash.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000051 /* LaunchSplash.swift */; };
 		AB43EF100000000000000001 /* TruGitSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB43EF100000000000000002 /* TruGitSettings.swift */; };
@@ -71,6 +72,8 @@
 		F8CD81D2E8534C9C804B9671 /* PullMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8CD81D2E8534C9C804B9672 /* PullMessage.swift */; };
 		B00000000000000000000068 /* NewPullRequestView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000004 /* NewPullRequestView.swift */; };
 		B00000000000000000000069 /* PullDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000005 /* PullDetailView.swift */; };
+		CB0000000000000000000069 /* PullInspector.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB0000000000000000000005 /* PullInspector.swift */; };
+		CA0000000000000000000069 /* PullTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA0000000000000000000005 /* PullTimeline.swift */; };
 		B0000000000000000000AF69 /* PersonalFileReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000000000000000000AF05 /* PersonalFileReview.swift */; };
 		7481719DCDA748C4A3916582 /* PatchText.swift in Sources */ = {isa = PBXBuildFile; fileRef = CAFBF0E1C2424A9CBFA10FD2 /* PatchText.swift */; };
 		B0000000000000000000006A /* PullRequestsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00000000000000000000006 /* PullRequestsView.swift */; };
@@ -180,6 +183,7 @@
 		A00000000000000000000137 /* WorktreeAction.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorktreeAction.swift; sourceTree = "<group>"; };
 		A00000000000000000000139 /* WorktreePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorktreePanel.swift; sourceTree = "<group>"; };
 		A00000000000000000000141 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		BA11C5000000000000000008 /* Lucide-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = Lucide-LICENSE.txt; sourceTree = "<group>"; };
 		BA11C4000000000000000008 /* Octicons-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = Octicons-LICENSE.txt; sourceTree = "<group>"; };
 		000000000000000000000051 /* LaunchSplash.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LaunchSplash.swift; sourceTree = "<group>"; };
 		AB43EF100000000000000002 /* TruGitSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TruGitSettings.swift; sourceTree = "<group>"; };
@@ -203,6 +207,8 @@
 		F8CD81D2E8534C9C804B9672 /* PullMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PullMessage.swift; sourceTree = "<group>"; };
 		B00000000000000000000004 /* NewPullRequestView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NewPullRequestView.swift; sourceTree = "<group>"; };
 		B00000000000000000000005 /* PullDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PullDetailView.swift; sourceTree = "<group>"; };
+		CB0000000000000000000005 /* PullInspector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PullInspector.swift; sourceTree = "<group>"; };
+		CA0000000000000000000005 /* PullTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PullTimeline.swift; sourceTree = "<group>"; };
 		B0000000000000000000AF05 /* PersonalFileReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersonalFileReview.swift; sourceTree = "<group>"; };
 		CAFBF0E1C2424A9CBFA10FD2 /* PatchText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PatchText.swift; sourceTree = "<group>"; };
 		B00000000000000000000006 /* PullRequestsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PullRequestsView.swift; sourceTree = "<group>"; };
@@ -329,6 +335,7 @@
 				000000000000000000000076 /* Changes */,
 				000000000000000000000077 /* Conflicts */,
 				A00000000000000000000141 /* Assets.xcassets */,
+				BA11C5000000000000000008 /* Lucide-LICENSE.txt */,
 				BA11C4000000000000000008 /* Octicons-LICENSE.txt */,
 			);
 			path = TruGit;
@@ -455,6 +462,8 @@
 				F8CD81D2E8534C9C804B9672 /* PullMessage.swift */,
 				B00000000000000000000004 /* NewPullRequestView.swift */,
 				B00000000000000000000005 /* PullDetailView.swift */,
+				CB0000000000000000000005 /* PullInspector.swift */,
+				CA0000000000000000000005 /* PullTimeline.swift */,
 				B0000000000000000000AF05 /* PersonalFileReview.swift */,
 				CAFBF0E1C2424A9CBFA10FD2 /* PatchText.swift */,
 				B00000000000000000000006 /* PullRequestsView.swift */,
@@ -654,7 +663,7 @@
 		A00000000000000000000142 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
-			files = (A00000000000000000000140 /* Assets.xcassets in Resources */, BA11C4000000000000000007 /* Octicons-LICENSE.txt in Resources */);
+			files = (A00000000000000000000140 /* Assets.xcassets in Resources */, BA11C4000000000000000007 /* Octicons-LICENSE.txt in Resources */, BA11C5000000000000000007 /* Lucide-LICENSE.txt in Resources */);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		41DBFFE51FFCF66AFD299F1B /* TruGitUITests Resources */ = {
@@ -675,6 +684,8 @@
 				FA1A131A0F8F36864838EC91 /* GitHubFixtureProtocol.swift in Sources */,
 				B0000000000000000000006A /* PullRequestsView.swift in Sources */,
 				B00000000000000000000069 /* PullDetailView.swift in Sources */,
+				CB0000000000000000000069 /* PullInspector.swift in Sources */,
+				CA0000000000000000000069 /* PullTimeline.swift in Sources */,
 				B0000000000000000000AF69 /* PersonalFileReview.swift in Sources */,
 				7481719DCDA748C4A3916582 /* PatchText.swift in Sources */,
 				B00000000000000000000068 /* NewPullRequestView.swift in Sources */,

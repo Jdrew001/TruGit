@@ -386,3 +386,25 @@ private extension ThemePalette {
         syntax: Syntax(keyword: .init(rgb: 0x70B8FF), string: .init(rgb: 0xFFE047), type: .init(rgb: 0xE0A3FF))
     )
 }
+
+// The conversation canvas uses the newer Sequoia Graphite surfaces.
+extension AppTheme {
+    var conversation: ThemePalette.Workspace {
+        guard self == .sequoiaObsidian else { return workspace }
+        return ThemePalette.Workspace(
+            window: workspace.window, titlebar: workspace.titlebar, sidebar: workspace.sidebar,
+            history: Color(rgb: 0x111317), panel: Color(rgb: 0x181B20), elevated: Color(rgb: 0x1E2229, alpha: 0.96),
+            card: .white.opacity(0.035), input: .black.opacity(0.30), segmentActive: workspace.segmentActive,
+            divider: .white.opacity(0.07), subtle: .white.opacity(0.045), focus: workspace.focus,
+            primary: workspace.primary, secondary: workspace.secondary, muted: Color(rgb: 0xF5F5F7, alpha: 0.42),
+            accent: workspace.accent, selection: workspace.selection, accentText: workspace.accentText
+        )
+    }
+
+    var conversationKeyword: Color { self == .sequoiaObsidian ? Color(rgb: 0x38BDF8) : syntax.keyword }
+    var conversationString: Color { self == .sequoiaObsidian ? Color(rgb: 0xFBBF24) : syntax.string }
+
+    var conversationAddition: Color {
+        self == .sequoiaObsidian ? Color(rgb: 0x10B981, alpha: 0.10) : patch.added
+    }
+}

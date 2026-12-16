@@ -111,4 +111,24 @@ The first image attached to the request is the visual target. The second shows t
 - The isolated GitHub transport verified the chosen squash method and reviewed head SHA, the success notice and the Merged row in Closed. A changed head prevented the write. A denied write kept the PR open and showed the Contents permission guidance.
 - The tests use local Git repositories and fixture HTTP responses. They do not exercise real GitHub authorization, branch protections or a live merge.
 
+### Pull request conversation, December 16, 2026
+
+The reference was the **TruGit 0.2.39 macOS Prototype** canvas in Gemini, PR #34, Conversation, collapsed description and three comments. The matching export was `~/Downloads/trugit_0_2_39_macos_prototype (1).tsx`, especially lines 3966–4828. The earlier TSX in the repository predates this timeline.
+
+The 3840 × 2410 reference was captured at 2×. Its PR detail area begins near (1034, 282) and measures 2806 × 2128 pixels. The SwiftUI fixture render in `.build/conversation/1403-1064.png` uses the same 1403 × 1064 points at 2×. Comparison excluded Gemini controls and the two navigation columns. The local render opens the conversation directly and supplies the reference file count. It uses a disposable PR #42 with the same description, comments and check text. The number and available reviewer records differ. The user’s GitHub data determines those fields in the app.
+
+| Area | Finding and verification |
+| --- | --- |
+| Layout | Compared the full detail pane and the 1540 × 810 Retina crop in `.build/conversation/comments.png`. The centered feed spans 768 points. The 24-point rail places the avatars just outside the 744-point cards. The header and body insets, 16-point gaps, right-aligned dates and Reply positions follow the export. The checks pane occupies 296 points. |
+| Typography | The first native render looked heavier than the antialiased canvas at these sizes (P2). A local weight comparison informed the adjusted SF weights and tracking. The final three comment bodies match the sample line breaks. Headers use 11.5 points, role labels 10, timestamps 11 and prose 12.5. SF Mono is used for line references and code. Native glyph edges and fractional line metrics can still differ. |
+| Colors and assets | The default conversation uses the reference Graphite canvas, panel, card, hairline and muted text values. The first strip colored extra identifiers (P2). The final one highlights the import keyword and string, leaving the other tokens plain. Lucide vectors, TruGit’s assigned avatars and the tinted path chip were checked at 2×. |
+| Content and controls | The example author, AI reviewer and CI bot show separate role chips. Backticks stay visible in the sample text. The taller capture in `.build/conversation/1403-1360.png` includes the composer. The PR action permissions and confirmation dialogs remain in force. Checklist toggles last for the current view. |
+| Smaller panes | The reviewed count crowded the tabs at high zoom (P2). The compact count keeps the tabs on one line in the 590 × 800 capture at 150%. The 700 × 900 light capture also shows the fallback layout. Below 760 scaled points the inspector follows the composer. |
+
+The local tests use a fixture transport and made no live GitHub requests. The first 500-row description run exposed an unreliable heading lookup. The collapsed preview now lays out at most five table rows and constrains hit testing to the visible preview. The test checks the heading text and its position in the scroll view’s accessibility snapshot.
+
+The tab-switching test also caught a 20-point shift in the last comment. Keeping both headers mounted exposed duplicate accessibility buttons. Each pane now reserves its own header height while hidden, with only the selected header mounted. The test keeps its original four-point tolerance. The last native 1403 × 1064 capture matched the earlier reviewed native capture byte for byte.
+
+The macOS Debug and E2E builds passed. Thirteen distinct UI tests passed across the local runs. The last run passed all four selected tests covering the description and checks, quote preview and file navigation, tab scroll position and the 500-row description. Other runs covered thread paging, long replies, reviewer requests, comment routing, Markdown, code context, load failure recovery, review submission, and merge and close confirmations.
+
 final result: passed

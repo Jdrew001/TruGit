@@ -118,6 +118,25 @@ struct CodeHighlighting {
         expression = rules.isEmpty ? nil : try? NSRegularExpression(pattern: pattern)
     }
 
+    // The timeline snippet highlights only keywords and quoted strings.
+    static func conversationLine(_ text: String, theme: AppTheme) -> AttributedString {
+        let pattern = #/\b(?:import|from|export|class|const|let|private|readonly|return|new|async|await)\b|'[^']*'|\x60[^\x60]*\x60/#
+        var result = AttributedString()
+        var cursor = text.startIndex
+        for match in text.matches(of: pattern) {
+            result += AttributedString(text[cursor..<match.range.lowerBound])
+            var span = AttributedString(match.output)
+            if match.output.first?.isLetter == true {
+                span.foregroundColor = theme.conversationKeyword
+            } else {
+                span.foregroundColor = theme.conversationString
+            }
+            result += span
+            cursor = match.range.upperBound
+        }
+        return result + AttributedString(text[cursor...])
+    }
+
     func highlight(_ text: String) -> AttributedString {
         guard let expression else { return AttributedString(text) }
 

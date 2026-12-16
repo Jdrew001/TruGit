@@ -186,6 +186,14 @@ struct GitHubPull: Decodable, Identifiable, Sendable {
     let mergedAt: String?
     let createdAt: Date?
     let updatedAt: Date?
+    struct Label: Decodable, Sendable { let name: String }
+    struct Milestone: Decodable, Sendable { let title: String }
+    struct Team: Decodable, Sendable { let name: String }
+    let labels: [Label]?
+    let milestone: Milestone?
+    let requestedReviewers: [GitHubUser]?
+    let requestedTeams: [Team]?
+    let changedFiles: Int?
     let htmlUrl: String?
     var id: Int { number }
     var status: PullRequestStatus { .init(state: state, draft: draft, mergedAt: mergedAt) }
@@ -213,6 +221,7 @@ enum PullMergeMethod: String, Sendable {
 struct PullMergeTarget: Identifiable, Sendable {
     let pull: GitHubPull
     let access: PullActionPermissions
+    var preferredMethod: PullMergeMethod? = nil
     var id: Int { pull.number }
 }
 
@@ -264,6 +273,7 @@ struct PullActivity: Decodable, Identifiable, Sendable {
     let diffHunk: String?
     let createdAt: Date?
     let submittedAt: Date?
+    let authorAssociation: String?
     var date: Date? { submittedAt ?? createdAt }
     var key: String {
         let kind = path != nil ? "inline" : state == nil ? "comment" : "review"
