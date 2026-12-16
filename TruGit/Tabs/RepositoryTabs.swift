@@ -301,26 +301,18 @@ struct RepositoryTabs: View {
         .accessibilityLabel(group.name)
         .accessibilityValue(group.collapsed ? "Collapsed" : "Expanded")
         .help((group.collapsed ? "Expand " : "Collapse ") + group.name + " · Drag to move group")
-        .contextMenu {
-            Picker("Group Color", selection: Binding(
-                get: { group.color },
-                set: { model.organizeTabs(.setColor(group.id, $0)) }
-            )) {
-                ForEach(TabGroupColor.allCases, id: \.self) { color in
-                    Label {
-                        Text(color.name)
-                    } icon: {
-                        Image(systemName: "circle.fill")
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(color.tint)
+        .appContextMenu {
+            AppMenuItem.submenu("Group Color", systemImage: "paintpalette") {
+                for color in TabGroupColor.allCases {
+                    AppMenuItem(color.name, systemImage: "circle.fill", tint: color.tint,
+                                isSelected: color == group.color) {
+                        model.organizeTabs(.setColor(group.id, color))
                     }
-                    .tag(color)
                 }
             }
-            .pickerStyle(.palette)
-            Divider()
-            Button("Rename Group…") { editGroup(.rename(group)) }
-            Button("Ungroup Tabs") { model.organizeTabs(.ungroup(group.id)) }
+            AppMenuItem.divider
+            AppMenuItem("Rename Group…", systemImage: "pencil") { editGroup(.rename(group)) }
+            AppMenuItem("Ungroup Tabs", systemImage: "rectangle.3.offgrid") { model.organizeTabs(.ungroup(group.id)) }
         }
         .overlay { RepositoryTabDrag(target: .group(group.id), model: model).accessibilityHidden(true) }
     }
@@ -335,14 +327,14 @@ struct RepositoryTabs: View {
             .accessibilityLabel("Add repository")
             .help("Open or initialize one or more repositories (⌘O)")
 
-            Menu {
-                Button("Add Local Repositories…", action: model.openRepository)
-                Button("Clone Repository…", action: model.showCloneSheet)
+            AppMenu {
+                AppMenuItem("Add Local Repositories…", systemImage: "folder.badge.plus", action: model.openRepository)
+                AppMenuItem("Clone Repository…", systemImage: "arrow.down.doc", action: model.showCloneSheet)
             } label: {
                 Image(systemName: "chevron.down").font(zoom.font(.caption2))
                     .frame(width: zoom(18), height: zoom(34)).contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .fixedSize()
             .accessibilityLabel("Repository options").help("Repository options")
         }
         .disabled(model.isLoading)
@@ -378,36 +370,37 @@ struct RepositoryTabs: View {
         .foregroundStyle(isSelected ? .primary : .secondary)
         .background(isSelected ? theme.workspace.selection : .clear, in: RoundedRectangle(cornerRadius: zoom(7)))
         .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: isSelected)
-        .contextMenu {
-            RepositoryTabMenu(tab: tab, model: model, editGroup: editGroup, editAlias: editAlias)
+        .appContextMenu {
+            repositoryTabMenu(tab: tab, model: model, editGroup: editGroup, editAlias: editAlias)
         }
         .accessibilityAction(named: "Edit Tab Alias") { editAlias(tab) }
         .overlay { RepositoryTabDrag(target: .tab(tab), model: model).accessibilityHidden(true) }
     }
 }
 
-struct RepositoryTabMenu: View {
-    let tab: RepositoryTab
-    let model: RepositoryModel
-    let editGroup: (GroupEditor) -> Void
-    let editAlias: (RepositoryTab) -> Void
-    var includesClose = false
-
-    var body: some View {
-        let group = model.tabGroups.first { $0.members.contains(tab.id.path) }
-        Menu("Move Tab to Group") {
-            Button("New Group…") { editGroup(.create(tab)) }
-            ForEach(model.tabGroups.filter { $0.id != group?.id }) { destination in
-                Button(destination.name) { model.organizeTabs(.move(tab.id.path, .group(destination.id))) }
+@MainActor @AppMenuBuilder
+func repositoryTabMenu(tab: RepositoryTab, model: RepositoryModel,
+                       editGroup: @escaping (GroupEditor) -> Void, editAlias: @escaping (RepositoryTab) -> Void,
+                       includesClose: Bool = false) -> [AppMenuItem] {
+    let group = model.tabGroups.first { $0.members.contains(tab.id.path) }
+    AppMenuItem.submenu("Move Tab to Group", systemImage: "folder") {
+        AppMenuItem("New Group…", systemImage: "folder.badge.plus") { editGroup(.create(tab)) }
+        for destination in model.tabGroups where destination.id != group?.id {
+            AppMenuItem(destination.name, systemImage: "circle.fill", tint: destination.color.tint) {
+                model.organizeTabs(.move(tab.id.path, .group(destination.id)))
             }
         }
-        if group != nil {
-            Button("Remove from Group") { model.organizeTabs(.removeFromGroup(tab.id.path)) }
-        }
-        Divider()
-        Button("Edit Tab Alias…", systemImage: "pencil") { editAlias(tab) }
-        if tab.alias != nil { Button("Remove Alias") { model.setAlias("", for: tab) } }
-        if includesClose { Button("Close Repository Tab", role: .destructive) { model.closeTab(tab.id) } }
+    }
+    if group != nil {
+        AppMenuItem("Remove from Group", systemImage: "folder.badge.minus") { model.organizeTabs(.removeFromGroup(tab.id.path)) }
+    }
+    AppMenuItem.divider
+    AppMenuItem("Edit Tab Alias…", systemImage: "pencil") { editAlias(tab) }
+    if tab.alias != nil {
+        AppMenuItem("Remove Alias", systemImage: "eraser") { model.setAlias("", for: tab) }
+    }
+    if includesClose {
+        AppMenuItem("Close Repository Tab", systemImage: "xmark", role: .destructive) { model.closeTab(tab.id) }
     }
 }
 

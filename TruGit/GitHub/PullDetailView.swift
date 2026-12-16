@@ -424,8 +424,10 @@ struct PullDetailView: View {
         }
         .padding(.horizontal, zoom(20)).padding(.vertical, zoom(14))
         .foregroundStyle(colors.primary).background(colors.panel)
-        .contextMenu {
-            if let url = pull.browserURL { Link("Open on GitHub", destination: url) }
+        .appContextMenu {
+            if let url = pull.browserURL {
+                AppMenuItem("Open on GitHub", systemImage: "arrow.up.right.square") { openURL(url) }
+            }
         }
     }
 
@@ -523,8 +525,8 @@ struct PullDetailView: View {
                 .help(fullRef)
                 .accessibilityLabel(fullRef)
                 .accessibilityIdentifier("pull-request-" + title.lowercased())
-                .contextMenu {
-                    Button("Copy full ref") {
+                .appContextMenu {
+                    AppMenuItem("Copy full ref", systemImage: "doc.on.doc") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(fullRef, forType: .string)
                     }

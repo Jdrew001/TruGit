@@ -57,6 +57,8 @@
 		FB15DEC00000000000000041 /* HangMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB15DEC00000000000000042 /* HangMonitor.swift */; };
 		FB15DEC00000000000000011 /* CrashReports.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB15DEC00000000000000012 /* CrashReports.swift */; };
 		ACAE00000000000000000011 /* AppUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACAE00000000000000000012 /* AppUpdates.swift */; };
+		ACAE00000000000000000041 /* AppMenuPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACAE00000000000000000042 /* AppMenuPresenter.swift */; };
+		ACAE00000000000000000031 /* AppMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACAE00000000000000000032 /* AppMenu.swift */; };
 		ACAFFEED0000000000000001 /* FeedbackView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACAFFEED0000000000000002 /* FeedbackView.swift */; };
 		000000000000000000000062 /* RepositoryModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000052 /* RepositoryModel.swift */; };
 		000000000000000000000063 /* RepositoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000053 /* RepositoryView.swift */; };
@@ -192,6 +194,8 @@
 		FB15DEC00000000000000052 /* MainThreadSample.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = MainThreadSample.h; sourceTree = "<group>"; };
 		FB15DEC00000000000000012 /* CrashReports.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrashReports.swift; sourceTree = "<group>"; };
 		ACAE00000000000000000012 /* AppUpdates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppUpdates.swift; sourceTree = "<group>"; };
+		ACAE00000000000000000042 /* AppMenuPresenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppMenuPresenter.swift; sourceTree = "<group>"; };
+		ACAE00000000000000000032 /* AppMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppMenu.swift; sourceTree = "<group>"; };
 		ACAFFEED0000000000000002 /* FeedbackView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedbackView.swift; sourceTree = "<group>"; };
 		000000000000000000000052 /* RepositoryModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepositoryModel.swift; sourceTree = "<group>"; };
 		000000000000000000000053 /* RepositoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RepositoryView.swift; sourceTree = "<group>"; };
@@ -362,6 +366,8 @@
 				FB15DEC00000000000000052 /* MainThreadSample.h */,
 				FB15DEC00000000000000012 /* CrashReports.swift */,
 				ACAE00000000000000000012 /* AppUpdates.swift */,
+				ACAE00000000000000000042 /* AppMenuPresenter.swift */,
+				ACAE00000000000000000032 /* AppMenu.swift */,
 				ACAFFEED0000000000000002 /* FeedbackView.swift */,
 			);
 			path = App;
@@ -701,6 +707,8 @@
 				FB15DEC00000000000000041 /* HangMonitor.swift in Sources */,
 				FB15DEC00000000000000011 /* CrashReports.swift in Sources */,
 				ACAE00000000000000000011 /* AppUpdates.swift in Sources */,
+				ACAE00000000000000000041 /* AppMenuPresenter.swift in Sources */,
+				ACAE00000000000000000031 /* AppMenu.swift in Sources */,
 				ACAFFEED0000000000000001 /* FeedbackView.swift in Sources */,
 				000000000000000000000062 /* RepositoryModel.swift in Sources */,
 				000000000000000000000063 /* RepositoryView.swift in Sources */,

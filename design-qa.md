@@ -150,4 +150,14 @@ At 125% zoom, the reviewed filename had a strikethrough that prevented text reco
 
 The Debug and E2E builds, standalone theme, pull monitor and crash report checks, and 19 distinct UI tests passed across the local runs. The 401-thread conversation with 180 replies and the 500-row description produced no hang reports. Switching panes preserved the selected file and scroll position without refetching either pane.
 
+### In-app menus, December 16, 2026
+
+The shared menu uses the workspace Actions dropdown as its reference. Rows use 12.5-point text, 13-point symbols, a 29-point highlight with a two-point gap, and the active theme’s selection, foreground and deletion colors. Menus scale with app zoom. Long lists scroll, and submenus can open to the left at the screen edge.
+
+The source audit covered the 22 SwiftUI context menu sites, AppKit commit and stash menus, action menus and popup selectors. The remaining SwiftUI pickers are eight segmented controls and one radio group. The macOS menu bar, system panels and secure text editing remain system-owned. Standard editor commands come from the active text view so enabled actions reflect its selection.
+
+Local fixture checks covered the History header, stash deletion and cancellation, PR context actions, a tag destination inside a sheet, repository aliases and nested tab groups, branch deletion with confirmation, and both Feedback options. The Feedback test used a fixture transport. No issue was submitted to GitHub.
+
+The light-theme capture initially showed square material behind the rounded panel. Masking the material separately removed those corners. Final captures in `.build/menus/` show the Sonoma Daylight branch submenu at 125% (`light.png`), Sequoia Obsidian deletion choices (`dark.png`) and the branch filter’s text menu (`editor.png`). Control-click, keyboard navigation, typing to select, Escape, and outside clicks passed. The Debug and E2E builds passed. Nine distinct tests passed across the runs, including all six in the final run.
+
 final result: passed

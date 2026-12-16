@@ -105,11 +105,10 @@ struct CrashReportsView: View {
                 }
             }
             if let report = current {
-                Picker("Report", selection: Binding(get: { current?.id }, set: { selection = $0 })) {
-                    ForEach(reports.items) { item in
-                        Text("\(item.kind) · \(item.date.formatted(date: .abbreviated, time: .standard))")
-                            .tag(Optional(item.id))
-                    }
+                AppPicker("Report", selection: Binding(get: { report.id }, set: { selection = $0 }),
+                          options: reports.items.map(\.id)) { id in
+                    guard let item = reports.items.first(where: { $0.id == id }) else { return "Choose a report" }
+                    return "\(item.kind) · \(item.date.formatted(date: .abbreviated, time: .standard))"
                 }
                 ScrollView {
                     Text(verbatim: report.text)

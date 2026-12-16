@@ -63,9 +63,7 @@ struct PublishBranchSheet: View {
                 Text("Enter the remote repository address. TruGit will save it as origin.")
                 TextField("Repository URL or absolute path", text: $url).textFieldStyle(.roundedBorder)
             } else {
-                Picker("Remote", selection: $chosenRemote) {
-                    ForEach(remotes, id: \.self) { Text($0).tag($0) }
-                }.accessibilityLabel("Remote")
+                AppPicker("Remote", selection: $chosenRemote, options: remotes, title: { $0 })
             }
             if let upstream = branch.upstreamTarget {
                 Text("Currently tracks " + upstream.displayName + ".").font(zoom.font(.callout))
@@ -141,9 +139,9 @@ struct RevisionActionsSheet: View {
             HStack {
                 WorkspaceModalHeading(title: "Branch Actions")
                 Spacer()
-                Menu("More actions") {
-                    ForEach(choices.filter(\.namesRef)) { choice in
-                        Button(choice.rawValue + "…", systemImage: choice.icon) {
+                AppMenu("More actions") {
+                    for choice in choices where choice.namesRef {
+                        AppMenuItem(choice.rawValue + "…", systemImage: choice.icon, isSelected: choice == operation) {
                             refName = choice == .rename || choice == .publish ? review.source.name : ""
                             operation = choice
                         }
@@ -198,10 +196,9 @@ struct RevisionActionsSheet: View {
                     .font(zoom.font(.callout)).foregroundStyle(.secondary)
             }
             if operation.usesMainline, let parents, parents.count > 1 {
-                Picker("Mainline parent", selection: $parentIndex) {
-                    ForEach(parents.indices, id: \.self) { i in
-                        Text("Parent \(i + 1) · \(parents[i].prefix(8))").tag(i + 1)
-                    }
+                AppPicker("Mainline parent", selection: $parentIndex, options: Array(1...parents.count)) { number in
+                    guard parents.indices.contains(number - 1) else { return "Choose a parent" }
+                    return "Parent \(number) · \(parents[number - 1].prefix(8))"
                 }
             }
             if operation.namesRef {
@@ -209,9 +206,7 @@ struct RevisionActionsSheet: View {
                     if remotes.isEmpty {
                         Text("Configure a Git remote to publish this branch.").foregroundStyle(.secondary)
                     } else {
-                        Picker("Remote", selection: $remoteName) {
-                            ForEach(remotes, id: \.self) { Text($0).tag($0) }
-                        }
+                        AppPicker("Remote", selection: $remoteName, options: remotes, title: { $0 })
                     }
                 }
                 TextField(operation == .tag ? "Tag name" : "Branch name", text: $refName)

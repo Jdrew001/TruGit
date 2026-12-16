@@ -304,10 +304,11 @@ struct RepositoryWorkspace: View {
         let group = model.tabGroups.first { $0.members.contains(tab.id.path) }
         return WorkspaceBreadcrumb(repository: tab.title, branch: snapshot.repository.branch, group: group?.name,
                                    expanded: activeDropdown == .repositories) { showDropdown(.repositories) }
-            .contextMenu {
-                Menu("Switch Branch") { branchMenuItems }
-                Button("Clone Repository…", action: model.showCloneSheet).disabled(model.isLoading)
-                RepositoryTabMenu(tab: tab, model: model, editGroup: editGroup, editAlias: editAlias, includesClose: true)
+            .appContextMenu {
+                AppMenuItem.submenu("Switch Branch", systemImage: "arrow.triangle.branch") { branchMenuItems }
+                AppMenuItem("Clone Repository…", systemImage: "arrow.down.doc", isEnabled: !model.isLoading,
+                            action: model.showCloneSheet)
+                repositoryTabMenu(tab: tab, model: model, editGroup: editGroup, editAlias: editAlias, includesClose: true)
             }
             .accessibilityAction(named: "Edit Tab Alias") { editAlias(tab) }
     }
@@ -427,24 +428,20 @@ struct RepositoryWorkspace: View {
         }
     }
 
-    @ViewBuilder
-    private var branchMenuItems: some View {
+    @AppMenuBuilder
+    private var branchMenuItems: [AppMenuItem] {
         if let current {
-            Button("Show Checked-Out Branch in Graph", systemImage: "scope") {
+            AppMenuItem("Show Checked-Out Branch in Graph", systemImage: "scope") {
                 closeDropdown()
                 selectReference(current)
             }
-            Divider()
+            AppMenuItem.divider
         }
-        ForEach(snapshot.references.filter { $0.kind == .local }) { ref in
-            Button {
+        for ref in snapshot.references where ref.kind == .local {
+            AppMenuItem(ref.name, isEnabled: canMoveBranches, isSelected: snapshot.isCheckedOut(ref)) {
                 closeDropdown()
                 checkout(ref)
-            } label: {
-                if snapshot.isCheckedOut(ref) { Label(ref.name, systemImage: "checkmark") }
-                else { Text(ref.name) }
             }
-            .disabled(!canMoveBranches)
         }
     }
 
@@ -933,7 +930,7 @@ struct RepositoryWorkspace: View {
                             .accessibilityLabel(item.branch + ", Worktree")
                             .accessibilityAddTraits(active ? .isSelected : [])
                             .help(item.isPrunable ? "Unavailable worktree: " + item.id.path : item.id.path)
-                            .contextMenu {
+                            .appContextMenu {
                                 if let ref = snapshot.references.first(where: { $0.kind == .local && $0.name == item.branch }) {
                                     deletionMenu(ref)
                                 }
@@ -948,7 +945,11 @@ struct RepositoryWorkspace: View {
                                     .modifier(WorkspaceRowSurface(selected: selected))
                             }.buttonStyle(.plain)
                             .accessibilityAddTraits(selected ? .isSelected : []).help(stash.displayName)
-                            .contextMenu { stashActions(stash) }
+                            .appContextMenu {
+                                AppMenuItem("Reveal Base Commit", systemImage: "scope") { revealStashBase(stash) }
+                                AppMenuItem.divider
+                                StashMenuItem.appMenuItems(stashMenuItems(stash))
+                            }
                         }
                     }
                     let tags = matches[.tag] ?? []
@@ -1019,13 +1020,6 @@ struct RepositoryWorkspace: View {
         }
     }
 
-    @ViewBuilder
-    private func stashActions(_ stash: GitStash) -> some View {
-        Button("Reveal Base Commit", systemImage: "scope") { revealStashBase(stash) }
-        Divider()
-        StashMenuButtons(items: stashMenuItems(stash))
-    }
-
     private func stashMenuItems(_ stash: GitStash) -> [StashMenuItem] {
         let canApply = canMoveBranches && !hasConflicts
         return [
@@ -1042,8 +1036,8 @@ struct RepositoryWorkspace: View {
     }
 
     @ViewBuilder
-    private func sidebarGroup<Rows: View, HeaderMenu: View>(_ title: String, count: Int, compactTitle: String? = nil,
-                                          expanded: Binding<Bool>, @ViewBuilder headerMenu: () -> HeaderMenu = { EmptyView() },
+    private func sidebarGroup<Rows: View>(_ title: String, count: Int, compactTitle: String? = nil,
+                                          expanded: Binding<Bool>, @AppMenuBuilder headerMenu: @escaping () -> [AppMenuItem] = { [] },
                                           @ViewBuilder rows: () -> Rows) -> some View {
         Button {
             withAnimation(WorkspaceMotion.panel(reduceMotion: reduceMotion)) { expanded.wrappedValue.toggle() }
@@ -1067,7 +1061,7 @@ struct RepositoryWorkspace: View {
         .buttonStyle(.plain).padding(.top, zoom(9))
         .accessibilityLabel(title + ", " + String(count))
         .accessibilityValue(expanded.wrappedValue ? "Expanded" : "Collapsed")
-        .contextMenu { headerMenu() }
+        .appContextMenu { headerMenu() }
         if expanded.wrappedValue { rows() }
     }
 
@@ -1184,20 +1178,15 @@ struct RepositoryWorkspace: View {
     private func referenceSearch(compact: Bool) -> some View {
         HStack(spacing: zoom(5)) {
             referenceFilterField(compact: compact)
-            Menu {
-                Picker("Branch Sort Order", selection: $branchOrder) {
-                    ForEach(SidebarBranchOrder.allCases, id: \.self) { order in
-                        Text("Name " + order.label).tag(order)
-                    }
+            AppMenu {
+                for order in SidebarBranchOrder.allCases {
+                    AppMenuItem("Name " + order.label, isSelected: branchOrder == order) { branchOrder = order }
                 }
-                .pickerStyle(.inline)
             } label: {
                 Image(systemName: branchOrder == .ascending ? "arrow.up" : "arrow.down")
                     .font(.system(size: zoom(11)))
                     .foregroundStyle(.secondary)
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
             .fixedSize()
             .frame(minWidth: zoom(23), minHeight: zoom(28))
             .modifier(WorkspaceRowSurface())
@@ -1218,6 +1207,7 @@ struct RepositoryWorkspace: View {
 
             TextField("Filter branches and tags", text: $tab.referenceFilter,
                       prompt: Text(compact ? "Filter refs…" : "Filter branches…"))
+                .accessibilityIdentifier("Filter branches and tags")
                 .textFieldStyle(.plain)
                 .lineLimit(1)
                 .focused($filteringReferences)
@@ -1282,7 +1272,7 @@ struct RepositoryWorkspace: View {
         return sidebarGroup(kind == .tag ? "Tags" : kind.label,
                             count: badges.count, compactTitle: compactTitle, expanded: isExpanded, headerMenu: {
             if kind == .tag {
-                Button("Create Tag…", systemImage: "tag", action: tagHead).disabled(!canTagHead)
+                AppMenuItem("Create Tag…", systemImage: "tag", isEnabled: canTagHead, action: tagHead)
             }
         }) {
             if kind == .tag {
@@ -1402,7 +1392,7 @@ struct RepositoryWorkspace: View {
         .frame(maxWidth: .infinity, minHeight: zoom(30), alignment: .leading)
         .contentShape(Rectangle())
         .modifier(BranchDragControl(reference: ref, repository: tab.root, onSelect: selectReference, onCheckout: checkout, onDrop: proposeDrop))
-        .contextMenu { referenceActions(ref) }
+        .appContextMenu { referenceActions(ref) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(ref.name + ", " + location)
         .accessibilityValue(status)
@@ -1513,115 +1503,118 @@ struct RepositoryWorkspace: View {
         revisionReview = RevisionReview(source: source, initialTarget: destination, targets: targets, preferred: preferred)
     }
 
-    @ViewBuilder
-    private func referenceActions(_ reference: RepositoryReference) -> some View {
+    @AppMenuBuilder
+    private func referenceActions(_ reference: RepositoryReference) -> [AppMenuItem] {
         if let upstream = snapshot.incomingUpstream(for: reference) {
-            Button("Show Upstream in Graph", systemImage: "arrow.down.to.line") { selectReference(upstream) }
+            AppMenuItem("Show Upstream in Graph", systemImage: "arrow.down.to.line") { selectReference(upstream) }
         }
         if reference.kind != .tag {
             let pinned = pinnedBranches.contains { $0.id == reference.id }
-            Button(pinned ? "Unpin Branch" : "Pin Branch", systemImage: pinned ? "pin.slash" : "pin") {
+            AppMenuItem(pinned ? "Unpin Branch" : "Pin Branch", systemImage: pinned ? "pin.slash" : "pin") {
                 toggleBranchPin(reference)
             }
-            Divider()
+            AppMenuItem.divider
         }
         if let title = snapshot.switchTitle(for: reference) {
-            Button(title, systemImage: "arrow.triangle.branch") { checkout(reference) }
-                .disabled(!canMoveBranches || snapshot.checkoutBranch(for: reference).map(snapshot.isCheckedOut) == true)
+            let checkedOut = snapshot.checkoutBranch(for: reference).map(snapshot.isCheckedOut) == true
+            AppMenuItem(title, systemImage: "arrow.triangle.branch", isEnabled: canMoveBranches && !checkedOut) {
+                checkout(reference)
+            }
         }
         if reference.kind == .local {
-            Button(reference.remoteUpstream == nil ? "Publish Branch" : "Push Branch", systemImage: "arrow.up.to.line") {
+            AppMenuItem(reference.remoteUpstream == nil ? "Publish Branch" : "Push Branch",
+                        systemImage: "arrow.up.to.line", isEnabled: canMoveBranches) {
                 requestPush(reference)
-            }.disabled(!canMoveBranches)
+            }
         }
         if reference.kind != .tag {
-            Button("Merge “" + reference.name + "” into…", systemImage: RevisionOperation.merge.icon) {
+            AppMenuItem("Merge “" + reference.name + "” into…", systemImage: RevisionOperation.merge.icon,
+                        isEnabled: canMoveBranches && snapshot.canMergeBranches(from: reference)) {
                 showMerge(from: reference)
-            }.disabled(!canMoveBranches || !snapshot.canMergeBranches(from: reference))
+            }
         }
-        Button("Branch Actions…", systemImage: "arrow.triangle.branch") { showActions(RevisionPoint(reference)) }
-            .disabled(!canMoveBranches)
+        AppMenuItem("Branch Actions…", systemImage: "arrow.triangle.branch", isEnabled: canMoveBranches) {
+            showActions(RevisionPoint(reference))
+        }
         if snapshot.forcePushTarget(for: reference) != nil {
-            Button("Force Push with Lease…", systemImage: RevisionOperation.forcePush.icon) {
+            AppMenuItem("Force Push with Lease…", systemImage: RevisionOperation.forcePush.icon, isEnabled: canMoveBranches) {
                 showActions(RevisionPoint(reference), preferred: .forcePush)
-            }.disabled(!canMoveBranches)
+            }
         }
         if let current {
-            Button("Cherry-pick Tip onto " + current.name + "…", systemImage: "arrow.down.to.line") {
+            AppMenuItem("Cherry-pick Tip onto " + current.name + "…", systemImage: "arrow.down.to.line",
+                        isEnabled: canMoveBranches && reference.commitID != current.commitID) {
                 showActions(RevisionPoint(commit: reference.commitID), target: RevisionPoint(current), preferred: .cherryPick)
-            }.disabled(!canMoveBranches || reference.commitID == current.commitID)
+            }
         }
         if let destination = current ?? snapshot.references.first(where: { $0.kind == .local }) {
-            Button("Revert Tip Commit on “" + destination.name + "”…", systemImage: RevisionOperation.revert.icon) {
+            AppMenuItem("Revert Tip Commit on “" + destination.name + "”…", systemImage: RevisionOperation.revert.icon,
+                        isEnabled: canMoveBranches) {
                 showActions(RevisionPoint(reference), target: RevisionPoint(destination), preferred: .revert)
-            }.disabled(!canMoveBranches)
-            Button("Reset “" + destination.name + "” to This Tip…", systemImage: RevisionOperation.reset.icon) {
+            }
+            AppMenuItem("Reset “" + destination.name + "” to This Tip…", systemImage: RevisionOperation.reset.icon,
+                        isEnabled: canMoveBranches) {
                 showActions(RevisionPoint(reference), target: RevisionPoint(destination), preferred: .reset)
-            }.disabled(!canMoveBranches)
+            }
         }
-        Divider()
+        AppMenuItem.divider
         if reference.kind != .tag, let current, current.id != reference.id {
-            Button("Rebase \(current.name) onto This Branch…", systemImage: "arrow.turn.up.right") {
+            AppMenuItem("Rebase \(current.name) onto This Branch…", systemImage: "arrow.turn.up.right",
+                        isEnabled: canMoveBranches) {
                 showActions(RevisionPoint(current), target: RevisionPoint(reference), preferred: .rebase)
             }
-            .disabled(!canMoveBranches)
         }
 
-        Button("Create Tag Here…", systemImage: "tag") { tagTarget = RevisionPoint(reference) }
-            .disabled(!canMoveBranches)
-        if reference.kind == .tag && !snapshot.remotes.isEmpty {
-            Menu("Push Tag to…") {
-                ForEach(snapshot.remotes, id: \.self) { remote in
-                    Button(remote) { performBranchAction(.pushTag(reference, remote: remote)) }
-                }
-            }.disabled(!canMoveBranches)
+        AppMenuItem("Create Tag Here…", systemImage: "tag", isEnabled: canMoveBranches) {
+            tagTarget = RevisionPoint(reference)
         }
-        Button("Create Branch from Here…", systemImage: "plus") {
+        if reference.kind == .tag && !snapshot.remotes.isEmpty {
+            AppMenuItem.submenu("Push Tag to…", systemImage: "arrow.up.to.line", isEnabled: canMoveBranches) {
+                for remote in snapshot.remotes {
+                    AppMenuItem(remote, systemImage: "network") { performBranchAction(.pushTag(reference, remote: remote)) }
+                }
+            }
+        }
+        AppMenuItem("Create Branch from Here…", systemImage: "plus", isEnabled: canMoveBranches) {
             nameBranch(.create(reference))
         }
-        .disabled(!canMoveBranches)
-        Divider()
-        Button(reference.kind == .tag ? "Jump to Tagged Commit" : "Jump to Branch Tip",
-               systemImage: "scope") {
+        AppMenuItem.divider
+        AppMenuItem(reference.kind == .tag ? "Jump to Tagged Commit" : "Jump to Branch Tip", systemImage: "scope") {
             tab.selection = .reference(reference.id)
             tab.diff = nil
             tab.commitJump = CommitJump(commitID: reference.commitID)
         }
-        Button(reference.kind == .tag ? "Copy Tag Name" : "Copy Branch Name",
-               systemImage: "doc.on.doc") {
+        AppMenuItem(reference.kind == .tag ? "Copy Tag Name" : "Copy Branch Name", systemImage: "doc.on.doc") {
             copy(reference.name)
         }
-        Button("Copy Commit Hash", systemImage: "number") {
+        AppMenuItem("Copy Commit Hash", systemImage: "number") {
             copy(reference.commitID)
         }
-        Divider()
+        AppMenuItem.divider
         if reference.kind == .tag {
-            Button("Delete Local Tag…", systemImage: "trash", role: .destructive) { tagToDelete = reference }
-                .disabled(!canMoveBranches || reference.tagObjectID == nil)
-            if !snapshot.remotes.isEmpty { remoteTagDeleteButton(preferredTag: reference.name) }
+            AppMenuItem("Delete Local Tag…", systemImage: "trash", role: .destructive,
+                        isEnabled: canMoveBranches && reference.tagObjectID != nil) { tagToDelete = reference }
+            if !snapshot.remotes.isEmpty {
+                AppMenuItem("Delete Remote Tag…", systemImage: "trash", role: .destructive, isEnabled: canMoveBranches) {
+                    remoteTagReview = RemoteTagReview(root: tab.root, remotes: snapshot.remotes, preferredTag: reference.name)
+                }
+            }
         } else {
             deletionMenu(reference)
         }
-    }
-
-    private func remoteTagDeleteButton(preferredTag: String? = nil) -> some View {
-        Button("Delete Remote Tag…", systemImage: "trash") {
-            remoteTagReview = RemoteTagReview(root: tab.root, remotes: snapshot.remotes, preferredTag: preferredTag)
-        }
-        .disabled(!canMoveBranches)
     }
 
     private func deletionChoices(_ ref: RepositoryReference) -> [BranchDeletion] {
         canMoveBranches ? BranchDeletion.choices(for: ref, in: snapshot) : []
     }
 
-    private func deletionMenu(_ ref: RepositoryReference) -> some View {
+    private func deletionMenu(_ ref: RepositoryReference) -> AppMenuItem {
         let choices = deletionChoices(ref)
-        return Menu("Delete…") {
-            ForEach(choices) { choice in
-                Button(choice.title + "…", role: .destructive) { deleting = choice }
+        return AppMenuItem.submenu("Delete…", systemImage: "trash", isEnabled: !choices.isEmpty) {
+            for choice in choices {
+                AppMenuItem(choice.title + "…", systemImage: "trash", role: .destructive) { deleting = choice }
             }
-        }.disabled(choices.isEmpty)
+        }
     }
 
     private func copy(_ value: String) {
@@ -1716,7 +1709,7 @@ private enum BranchDraft {
     }
 }
 
-private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: View {
+private struct HistoryView<Center: View, Worktree: View>: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1747,7 +1740,7 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
     let openActions: (RevisionPoint, RevisionOperation?) -> Void
     let createTag: (RevisionPoint) -> Void
     let canAct: Bool
-    let referenceMenu: (RepositoryReference) -> ReferenceMenu
+    let referenceMenu: (RepositoryReference) -> [AppMenuItem]
     let deletionChoices: (RepositoryReference) -> [BranchDeletion]
     let requestDelete: (BranchDeletion) -> Void
     let selectStash: (GitStash) -> Void
@@ -1952,8 +1945,8 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
                 }
                 alignedHistoryColumns(HistoryColumnHeader(columns: columns, resize: resizeHistoryColumn),
                                       columns: columns, viewportWidth: viewportWidth)
-                    .contextMenu {
-                        Button("Reset History Layout") {
+                    .appContextMenu {
+                        AppMenuItem("Reset History Layout", systemImage: "arrow.counterclockwise") {
                             resetSidebarWidth()
                             savedInspectorWidth = 0
                             for column in HistoryColumn.allCases {
@@ -2072,7 +2065,7 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
                     GraphReferenceRowBackground(badge: badge, tint: tint.opacity(current ? 0.16 : 0.035))
                         .modifier(BranchDragControl(reference: ref, repository: snapshot.repository.root,
                                                     onSelect: onSelectReference, onCheckout: onCheckout, onDrop: onDrop))
-                        .contextMenu { referenceMenu(ref) }
+                        .appContextMenu { referenceMenu(ref) }
                         .accessibilityHidden(true)
                 }
             }
@@ -2376,9 +2369,9 @@ private struct CommitInspector<BranchInfo: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.bottom, zoom(4))
-        .contextMenu {
-            Button("Copy Commit SHA") { copyGitText(commit.id) }
-            Button("Copy Commit Summary") { copyGitText(commit.subject) }
+        .appContextMenu {
+            AppMenuItem("Copy Commit SHA", systemImage: "number") { copyGitText(commit.id) }
+            AppMenuItem("Copy Commit Summary", systemImage: "doc.on.doc") { copyGitText(commit.subject) }
         }
     }
 
@@ -2479,8 +2472,8 @@ private struct CommitInspector<BranchInfo: View>: View {
         .buttonStyle(InspectorFileRowStyle())
         .accessibilityLabel(title + ", " + parent.prefix(7))
         .help("Reveal " + parent + " in history" + (names.isEmpty ? "" : " · " + names))
-        .contextMenu {
-            Button("Copy Commit SHA") { copyGitText(parent) }
+        .appContextMenu {
+            AppMenuItem("Copy Commit SHA", systemImage: "number") { copyGitText(parent) }
         }
     }
 
@@ -2566,13 +2559,15 @@ private struct CommitInspector<BranchInfo: View>: View {
                 .help("Quick Look")
             }
         }
-        .contextMenu {
+        .appContextMenu {
             if let file = row.file {
-                Button(file.unchanged ? "Open File" : "Open Diff") { viewDiff(file) }
-                Button("Quick Look") { quickLook(file) }
+                AppMenuItem(file.unchanged ? "Open File" : "Open Diff",
+                            systemImage: file.unchanged ? "doc" : "rectangle.split.2x1") { viewDiff(file) }
+                AppMenuItem("Quick Look", systemImage: "eye") { quickLook(file) }
+                AppMenuItem.divider
             }
-            FileLocationMenu(root: root, path: row.path)
-            Button("Copy Commit SHA") { copyGitText(commit.id) }
+            fileLocationMenu(root: root, path: row.path)
+            AppMenuItem("Copy Commit SHA", systemImage: "number") { copyGitText(commit.id) }
         }
     }
 
@@ -3084,14 +3079,14 @@ private struct CommitSearch: View {
     }
 }
 
-private struct BranchBadges<Badge: View, Actions: View>: View {
+private struct BranchBadges<Badge: View>: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     let groups: [GraphReferenceBadge]
     let snapshot: RepositorySnapshot
     let promotion: GraphReferencePromotion
     @ViewBuilder let badge: (GraphReferenceBadge) -> Badge
-    @ViewBuilder let actions: (RepositoryReference) -> Actions
+    let actions: (RepositoryReference) -> [AppMenuItem]
     var body: some View {
         GeometryReader { geo in
             let layout = GraphReferenceLayout(groups, available: geo.size.width / zoom.scale,
@@ -3106,16 +3101,16 @@ private struct BranchBadges<Badge: View, Actions: View>: View {
     }
 
     private func overflow(_ hidden: ArraySlice<GraphReferenceBadge>) -> some View {
-        Menu {
-            ForEach(hidden) { group in
-                Menu(group.upstreamStatus ?? group.name) {
-                    Button("Show Label in Graph") { promotion.badgeID = group.id }
-                    Divider()
+        AppMenu {
+            for group in hidden {
+                AppMenuItem.submenu(group.upstreamStatus ?? group.name) {
+                    AppMenuItem("Show Label in Graph", systemImage: "scope") { promotion.badgeID = group.id }
+                    AppMenuItem.divider
                     if group.references.count == 1 {
                         actions(group.reference)
                     } else {
-                        ForEach(group.references) { ref in
-                            Menu(ref.locationLabel + " · " + ref.name) { actions(ref) }
+                        for ref in group.references {
+                            AppMenuItem.submenu(ref.locationLabel + " · " + ref.name) { actions(ref) }
                         }
                     }
                 }
@@ -3128,7 +3123,6 @@ private struct BranchBadges<Badge: View, Actions: View>: View {
                 .foregroundStyle(theme.workspace.secondary)
                 .background(theme.workspace.selection.opacity(0.65), in: RoundedRectangle(cornerRadius: zoom(4)))
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
         .fixedSize().layoutPriority(1)
         .accessibilityLabel("Show \(hidden.count) more labels")
         .help("Show other branches and tags at this commit")
@@ -3279,9 +3273,9 @@ private struct StashInspector: View {
                 Spacer(minLength: zoom(2))
             }.frame(minHeight: zoom(22)).contentShape(Rectangle())
         }.buttonStyle(.plain).font(zoom.font(.caption)).help(path)
-        .contextMenu {
-            Button("Open Diff") { open(.stash(part), file) }
-            FileLocationMenu(root: root, path: file.path)
+        .appContextMenu {
+            AppMenuItem("Open Diff", systemImage: "rectangle.split.2x1") { open(.stash(part), file) }
+            fileLocationMenu(root: root, path: file.path)
         }
     }
 }

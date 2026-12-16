@@ -194,17 +194,17 @@ struct WorktreePanel: View {
             .accessibilityIdentifier("commit-primary-action")
             .help(selectedAction == .commitAndPush ? combinedHelp : selectedAction == .push ? pushHelp : "Save staged changes locally")
             Rectangle().fill(theme.workspace.commitButtonLabel.opacity(0.3)).frame(width: 1, height: zoom(16))
-            Menu {
-                Picker("Default action", selection: $selectedAction) {
-                    ForEach(CommitButtonAction.allCases, id: \.self) { action in
-                        Text(action.title(amending: amending)).tag(action)
+            AppMenu {
+                for action in CommitButtonAction.allCases {
+                    AppMenuItem(action.title(amending: amending), isSelected: action == selectedAction) {
+                        selectedAction = action
                     }
-                }.pickerStyle(.inline)
+                }
             } label: {
                 Image(systemName: "chevron.down").font(zoom.font(.caption).weight(.bold))
                     .frame(width: zoom(30), height: zoom(29)).contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .fixedSize()
             .accessibilityLabel("Choose commit action")
             .help("Choose the default action")
         }
@@ -381,9 +381,8 @@ struct WorktreePanel: View {
                     Text("Change upstream from " + upstream.displayName + " to " + publishRemote + "/" + repository.branch)
                         .foregroundStyle(.secondary)
                 }
-                Picker("Publish to", selection: Binding(get: { publishRemote }, set: { chosenRemote = $0 })) {
-                    ForEach(remotes, id: \.self) { Text($0).tag(Optional($0)) }
-                }
+                AppPicker("Publish to", selection: Binding(get: { publishRemote }, set: { chosenRemote = $0 }),
+                          options: remotes.map(Optional.some), title: { $0 ?? "" })
             }
         }
     }
@@ -582,10 +581,11 @@ private struct FileSection: View {
             .font(.system(size: zoom(11.5), weight: .medium)).padding(.horizontal, zoom(9)).frame(minHeight: zoom(28))
             .background(theme.workspace.panel)
             .overlay(alignment: .bottom) { theme.workspace.divider.frame(height: 1) }
-            .contextMenu {
-                Button(staged ? "Unstage All" : "Stage All Changes") { changeIndex(nil) }
-                    .disabled(!available || files.isEmpty)
-                Button(collapsed ? "Expand Section" : "Collapse Section") { collapsed.toggle() }
+            .appContextMenu {
+                AppMenuItem(staged ? "Unstage All" : "Stage All Changes", systemImage: staged ? "minus" : "plus",
+                            isEnabled: available && !files.isEmpty) { changeIndex(nil) }
+                AppMenuItem(collapsed ? "Expand Section" : "Collapse Section",
+                            systemImage: collapsed ? "chevron.down" : "chevron.up") { collapsed.toggle() }
             }
             if showsList {
                 WorkspaceScrollView {
@@ -678,22 +678,22 @@ private struct FileSection: View {
             .foregroundStyle(staged ? theme.pull.amber : theme.patch.addition)
             .accessibilityLabel("\(verb) \(row.path)").help("\(verb) \(row.path)").disabled(!available)
         }
-        .contextMenu {
+        .appContextMenu {
             if let file = row.file {
-                Button("Open Diff") { openChange(file, source(for: file)) }
+                AppMenuItem("Open Diff", systemImage: "rectangle.split.2x1") { openChange(file, source(for: file)) }
             } else {
-                Button(expanded.contains(row.path) ? "Collapse Folder" : "Expand Folder") {
+                AppMenuItem(expanded.contains(row.path) ? "Collapse Folder" : "Expand Folder", systemImage: "folder") {
                     toggleFolder(row.path)
                 }
             }
-            Button("\(verb) \(row.file == nil ? "Folder" : "File")") { changeIndex(row.files) }
-                .disabled(!available)
+            AppMenuItem("\(verb) \(row.file == nil ? "Folder" : "File")", systemImage: staged ? "minus" : "plus",
+                        isEnabled: available) { changeIndex(row.files) }
             if !staged {
-                Button("Discard Unstaged Changes…", role: .destructive) { discard(row.files) }
-                    .disabled(!available)
+                AppMenuItem("Discard Unstaged Changes…", systemImage: "trash", role: .destructive,
+                            isEnabled: available) { discard(row.files) }
             }
-            Divider()
-            FileLocationMenu(root: root, path: row.path)
+            AppMenuItem.divider
+            fileLocationMenu(root: root, path: row.path)
         }
     }
 }
@@ -744,14 +744,12 @@ func copyGitText(_ value: String) {
     NSPasteboard.general.setString(value, forType: .string)
 }
 
-struct FileLocationMenu: View {
-    let root: URL
-    let path: String
-
-    var body: some View {
-        let url = root.appendingPathComponent(path)
-        Button("Copy Relative Path") { copyGitText(path) }
-        Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
-            .disabled(!FileManager.default.fileExists(atPath: url.path))
+@MainActor @AppMenuBuilder
+func fileLocationMenu(root: URL, path: String) -> [AppMenuItem] {
+    let url = root.appendingPathComponent(path)
+    AppMenuItem("Copy Relative Path", systemImage: "doc.on.doc") { copyGitText(path) }
+    AppMenuItem("Reveal in Finder", systemImage: "folder",
+                isEnabled: FileManager.default.fileExists(atPath: url.path)) {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
     }
 }

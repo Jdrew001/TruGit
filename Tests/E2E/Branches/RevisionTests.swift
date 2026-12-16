@@ -14,9 +14,9 @@ final class RevisionTests: TruGitUITestCase {
         let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", branch + ", ")).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.rightClick()
-        let item = app.menuItems[option].firstMatch
+        let item = appMenuItems[option].firstMatch
         XCTAssertTrue(item.waitForExistence(timeout: 5))
-        item.click()
+        clickVisible(item)
     }
 
     private func confirm(_ title: String) {
@@ -63,9 +63,9 @@ final class RevisionTests: TruGitUITestCase {
         let row = app.tables.firstMatch.descendants(matching: .tableRow).firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5)).rightClick()
-        let item = app.menuItems["Switch to peer/topic"]
+        let item = appMenuItems["Switch to peer/topic"]
         XCTAssertTrue(item.waitForExistence(timeout: 5))
-        item.click()
+        clickVisible(item)
         expectGit("peer-topic", ["branch", "--show-current"])
         XCTAssertEqual(try repository.git("rev-parse", "--abbrev-ref", "@{upstream}"), "peer/topic")
         XCTAssertEqual(try repository.git("rev-parse", "--abbrev-ref", "topic@{upstream}"), "origin/topic")
@@ -187,7 +187,7 @@ final class RevisionTests: TruGitUITestCase {
         let localRow = graph.tableRows.containing(.button, identifier: "main, checked-out local branch").firstMatch
         XCTAssertTrue(localRow.waitForExistence(timeout: 10))
         localRow.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5)).rightClick()
-        clickVisible(app.menuItems["Force push “main” with lease…"])
+        clickVisible(appMenuItems["Force push “main” with lease…"])
         XCTAssertTrue(app.sheets.buttons["Choose target, origin/release"].waitForExistence(timeout: 5))
         confirm("Force push with lease")
         expectSuccess("Force push with lease succeeded")
@@ -203,8 +203,10 @@ final class RevisionTests: TruGitUITestCase {
             let row = app.buttons["topic, Local"].firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 5))
             row.rightClick()
-            app.menuItems["Delete…"].hover()
-            app.menuItems["Delete Local Branch…"].click()
+            appMenuItems["Delete…"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
+            XCTAssertTrue(appMenuItems["Delete Local Branch…"].waitForExistence(timeout: 3))
+            captureTheme("Branch actions and deletion choices")
+            clickVisible(appMenuItems["Delete Local Branch…"])
         }
         openDeletion()
         clickVisible(app.sheets.buttons["Cancel"])
@@ -228,8 +230,8 @@ final class RevisionTests: TruGitUITestCase {
         let row = app.buttons["topic, Local"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.rightClick()
-        app.menuItems["Delete…"].hover()
-        app.menuItems["Delete Remote Branch…"].click()
+        appMenuItems["Delete…"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
+        clickVisible(appMenuItems["Delete Remote Branch…"])
         let submit = app.sheets.buttons["Delete"]
         XCTAssertTrue(submit.waitForExistence(timeout: 5))
         // Another client moves the remote after the deletion review was opened.

@@ -63,6 +63,7 @@ struct TruGitApp: App {
             .environment(\.hangMonitor, hangs)
             .environment(\.appZoom, $zoom)
             .environment(\.appTheme, theme)
+            .background { WindowMenuEvents().accessibilityHidden(true) }
             .background(theme.workspace.window.ignoresSafeArea())
             .tint(theme.workspace.accent)
             .preferredColorScheme(theme.colorScheme)

@@ -42,7 +42,7 @@ final class PersonalReviewTests: TruGitUITestCase {
         let reviewed = app.buttons["Sources/Bravo.swift"]
         XCTAssertEqual(reviewed.value as? String, "Added, Reviewed")
         reviewed.rightClick()
-        app.menuItems["Mark as unreviewed"].click()
+        clickVisible(appMenuItems["Mark as unreviewed"])
         expectText("0 of 3 reviewed")
     }
 

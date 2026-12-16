@@ -53,6 +53,9 @@ class TruGitUITestCase: XCTestCase {
         XCTAssertTrue(!preview.exists || preview.waitForNonExistence(timeout: 5))
     }
 
+    // App-owned panels and the macOS menu bar can contain identically named commands.
+    var appMenuItems: XCUIElementQuery { app.menuItems.matching(identifier: "menu-row") }
+
     func captureTheme(_ name: String, window: XCUIElement? = nil) {
         let image = XCTAttachment(screenshot: (window ?? app.windows.firstMatch).screenshot())
         image.name = name

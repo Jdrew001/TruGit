@@ -330,7 +330,7 @@ final class HostedReviewTests: TruGitUITestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: receipt.path))
 
         app.buttons["pull-request-42"].rightClick()
-        app.menuItems["Close pull request…"].click()
+        clickVisible(appMenuItems["Close pull request…"])
         clickVisible(app.buttons["Close Pull Request"])
         try checkRequest("pulls/42", method: "PATCH", fields: ["state": "closed"])
         expectText("No open pull requests")
@@ -589,8 +589,8 @@ final class HostedReviewTests: TruGitUITestCase {
         XCTAssertTrue(pull.waitForExistence(timeout: 5))
         captureTheme("Pull request author avatar")
         pull.rightClick()
-        XCTAssertTrue(app.menuItems["Close pull request…"].waitForExistence(timeout: 3))
-        XCTAssertFalse(app.menuItems["Assign avatar…"].exists)
+        XCTAssertTrue(appMenuItems["Close pull request…"].waitForExistence(timeout: 3))
+        XCTAssertFalse(appMenuItems["Assign avatar…"].exists)
         app.typeKey(.escape, modifierFlags: [])
     }
 
@@ -681,7 +681,7 @@ final class HostedReviewTests: TruGitUITestCase {
     private func chooseReviewFilter(_ title: String) {
         let menu = app.descendants(matching: .any).matching(identifier: "My review").firstMatch
         clickVisible(menu)
-        app.menuItems[title].click()
+        clickVisible(appMenuItems[title])
     }
 
     func testExpandedInboxShowsMetadataAndFindsAPullOutsideTheList() throws {

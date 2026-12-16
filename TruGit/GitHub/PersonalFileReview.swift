@@ -344,8 +344,10 @@ struct PersonalFileReview: View {
         .buttonStyle(PullControlStyle(.plain)).help(item.id)
         .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: selected)
         .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: reviewed)
-        .contextMenu {
-            if reviewed { Button("Mark as unreviewed") { markUnreviewed(item) } }
+        .appContextMenu {
+            if reviewed {
+                AppMenuItem("Mark as unreviewed", systemImage: "square") { markUnreviewed(item) }
+            }
         }
         .accessibilityLabel(item.id)
         .accessibilityValue("\(item.statusTitle), \(reviewed ? "Reviewed" : "Unreviewed")")

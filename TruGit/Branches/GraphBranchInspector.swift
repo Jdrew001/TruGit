@@ -187,17 +187,16 @@ struct GraphBranchInspector: View {
                 if actions.count > 1 {
                     Rectangle().fill(theme.workspace.divider)
                         .frame(width: 1, height: zoom(15))
-                    Menu {
-                        ForEach(actions.dropFirst(), id: \.title) { action in
-                            Button(zoomed: action.title, action: action.perform)
+                    AppMenu {
+                        for action in actions.dropFirst() {
+                            AppMenuItem(action.title, action: action.perform)
                         }
                     } label: {
                         Text(verbatim: "⋮").font(.system(size: zoom(16), weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: zoom(23), height: zoom(24))
+                            .contentShape(Rectangle())
                     }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .tint(Color.secondary)
-                    .frame(width: zoom(23), height: zoom(24))
                     .accessibilityLabel("More Branch Actions")
                     .help("More branch actions")
                 }

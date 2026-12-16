@@ -316,9 +316,9 @@ final class WorkspaceTests: TruGitUITestCase {
 
         for (action, heading, label) in [("Report a Bug", "Bug report", "bug"),
                                          ("Request a Feature", "Feature request", "enhancement")] {
-            let menu = app.menuButtons["Feedback"]
+            let menu = app.buttons["Feedback"]
             clickVisible(menu)
-            menu.menuItems[action + "…"].click()
+            clickVisible(appMenuItems[action + "…"])
 
             let submit = app.buttons["Submit Issue"]
             XCTAssertTrue(submit.waitForExistence(timeout: 5))

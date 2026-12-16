@@ -24,20 +24,67 @@ final class RepositoryLifecycleTests: TruGitUITestCase {
         expectRepository(named: repository.root.lastPathComponent)
     }
 
+    func testTextFieldMenuPreservesEditingAndDismissesOutside() {
+        launch()
+        let filter = app.textFields["Filter branches and tags"]
+        enter("main", in: filter)
+        filter.typeKey("a", modifierFlags: .command)
+        filter.rightClick()
+        let copy = appMenuItems["Copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 3))
+        XCTAssertTrue(copy.isEnabled)
+        captureTheme("Editor context menu")
+        clickVisible(app.buttons["workspace-breadcrumb"])
+        XCTAssertTrue(copy.waitForNonExistence(timeout: 3))
+        let switcher = app.textFields["repository-switcher-search"]
+        XCTAssertTrue(switcher.waitForExistence(timeout: 3))
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(switcher.waitForNonExistence(timeout: 3))
+        XCTAssertEqual(filter.value as? String, "main")
+    }
+
+    func testContextMenuKeyboardNavigationAndDismissal() {
+        app.launchArguments += ["-appTheme", "sonoma-daylight"]
+        launch(at: 125)
+        let tab = app.buttons["workspace-breadcrumb"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 5))
+        XCUIElement.perform(withKeyModifiers: .control) { clickVisible(tab) }
+        let menu = appMenuItems["Switch Branch"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 3))
+        app.typeKey(.downArrow, modifierFlags: [])
+        app.typeKey(.rightArrow, modifierFlags: [])
+        let branch = appMenuItems["Show Checked-Out Branch in Graph"]
+        XCTAssertTrue(branch.waitForExistence(timeout: 3))
+        captureTheme("Branch submenu at 125 percent")
+        app.typeKey(.leftArrow, modifierFlags: [])
+        XCTAssertTrue(branch.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(menu.exists)
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 3))
+
+        tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
+        XCTAssertTrue(menu.waitForExistence(timeout: 3))
+        app.typeKey("e", modifierFlags: [])
+        app.typeKey(.return, modifierFlags: [])
+        XCTAssertTrue(app.sheets.textFields.firstMatch.waitForExistence(timeout: 5))
+        clickVisible(app.buttons["Cancel"])
+        XCTAssertFalse(menu.exists)
+    }
+
     func testAliasGroupRenameCollapseAndUngroup() {
         launch()
         let tab = app.buttons["workspace-breadcrumb"]
         tab.coordinate(withNormalizedOffset: CGVector(dx: 0.84, dy: 0.5)).click()
         XCTAssertTrue(app.textFields["repository-switcher-search"].waitForExistence(timeout: 5))
         app.typeKey(.escape, modifierFlags: [])
-        tab.rightClick()
-        app.menuItems["Edit Tab Alias…"].click()
+        tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
+        clickVisible(appMenuItems["Edit Tab Alias…"])
         enter("My project", in: app.sheets.textFields.firstMatch)
         clickVisible(app.buttons["Save"])
         expectRepository(named: "My project")
-        tab.rightClick()
-        app.menuItems["Move Tab to Group"].hover()
-        app.menuItems["New Group…"].click()
+        tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
+        appMenuItems["Move Tab to Group"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).hover()
+        clickVisible(appMenuItems["New Group…"])
         enter("QA group", in: app.textFields["Group name"])
         clickVisible(app.buttons["Save"])
         let manager = openTabManager()
@@ -48,15 +95,15 @@ final class RepositoryLifecycleTests: TruGitUITestCase {
         clickVisible(group)
         XCTAssertTrue(alias.exists)
         group.rightClick()
-        app.menuItems["Rename Group…"].click()
+        clickVisible(appMenuItems["Rename Group…"])
         enter("Renamed", in: app.textFields["Group name"])
         clickVisible(app.buttons["Save"])
         openTabManager().buttons["Renamed"].rightClick()
-        app.menuItems["Ungroup Tabs"].click()
+        clickVisible(appMenuItems["Ungroup Tabs"])
         app.typeKey(.escape, modifierFlags: [])
         expectRepository(named: "My project")
-        tab.rightClick()
-        app.menuItems["Remove Alias"].click()
+        tab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
+        clickVisible(appMenuItems["Remove Alias"])
         expectRepository(named: repository.root.lastPathComponent)
     }
 

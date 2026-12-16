@@ -102,13 +102,10 @@ struct MergeBranchesSheet: View {
                               branches: [RepositoryReference]) -> some View {
         GridRow {
             Text(title).font(zoom.font(.callout).weight(.semibold))
-            Picker(title, selection: selection) {
-                Text("Choose a branch…").tag(nil as RepositoryReference?)
-                ForEach(branches) { branch in
-                    let isCurrent = branch.kind == .local && branch.name == current
-                    Label(isCurrent ? branch.name + " (checked out)" : branch.name, systemImage: branch.kind.icon)
-                        .tag(Optional(branch))
-                }
+            AppPicker(title, selection: selection, options: [nil] + branches.map(Optional.some)) { branch in
+                guard let branch else { return "Choose a branch…" }
+                let isCurrent = branch.kind == .local && branch.name == current
+                return isCurrent ? branch.name + " (checked out)" : branch.name
             }
             .labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
         }

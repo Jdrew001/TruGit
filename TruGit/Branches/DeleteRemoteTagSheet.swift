@@ -46,9 +46,8 @@ struct DeleteRemoteTagSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: zoom(14)) {
             WorkspaceModalHeading(title: "Delete Remote Tag", icon: "tag", destructive: true)
-            Picker("Remote", selection: $remote) {
-                if review.remotes.count > 1 { Text("Choose a remote").tag("") }
-                ForEach(review.remotes, id: \.self) { Text(verbatim: $0).tag($0) }
+            AppPicker("Remote", selection: $remote, options: review.remotes.count > 1 ? [""] + review.remotes : review.remotes) {
+                $0.isEmpty ? "Choose a remote" : $0
             }
             destinationContent
 
@@ -74,11 +73,8 @@ struct DeleteRemoteTagSheet: View {
             GitErrorDetails(title: "Couldn’t review the remote", message: destinationError)
         } else if !remote.isEmpty {
             if destinations.count > 1 {
-                Picker("Push destination", selection: $destination) {
-                    Text("Choose a destination").tag(nil as RemoteTagDestination?)
-                    ForEach(destinations, id: \.self) { target in
-                        Text(verbatim: target.displayAddress).tag(Optional(target))
-                    }
+                AppPicker("Push destination", selection: $destination, options: [nil] + destinations.map(Optional.some)) {
+                    $0?.displayAddress ?? "Choose a destination"
                 }
             } else if let activeDestination {
                 Text(verbatim: activeDestination.displayAddress)

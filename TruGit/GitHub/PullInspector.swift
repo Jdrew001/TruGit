@@ -289,16 +289,14 @@ struct PullInspector: View {
                         }
                         .buttonStyle(PullControlStyle(.plain))
                         theme.pullActionLabel.opacity(0.2).frame(width: zoom(1), height: zoom(34))
-                        Menu {
-                            ForEach(methods, id: \.self) { choice in
-                                Button { method = choice } label: {
-                                    if choice == selected { Label(choice.title, systemImage: "checkmark") }
-                                    else { Text(choice.title) }
-                                }
+                        AppMenu {
+                            for choice in methods {
+                                AppMenuItem(choice.title, isSelected: choice == selected) { method = choice }
                             }
                         } label: {
                             ConversationIcon(name: "ChevronDown").frame(width: zoom(34), height: zoom(34))
-                        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Merge method")
+                        }
+                        .fixedSize().accessibilityLabel("Merge method").accessibilityValue(selected.title)
                     }
                     .font(.conversation(size: zoom(12), weight: .medium)).foregroundStyle(theme.pullActionLabel)
                     .background(colors.accent, in: RoundedRectangle(cornerRadius: zoom(12)))

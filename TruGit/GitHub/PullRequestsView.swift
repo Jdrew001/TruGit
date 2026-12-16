@@ -94,8 +94,8 @@ struct PullRequestsView: View {
                 .labelStyle(.iconOnly)
                 .help("Back to graph")
             if availableRepos.count > 1 {
-                Picker("GitHub repository", selection: repositorySelection) {
-                    ForEach(availableRepos) { Text($0.id).tag(Optional($0)) }
+                AppPicker("GitHub repository", selection: repositorySelection, options: availableRepos.map(Optional.some)) {
+                    $0?.id ?? "Choose repository"
                 }
                 .labelsHidden()
                 .fixedSize()
@@ -491,12 +491,12 @@ private struct PullBrowser: View {
             openPull(pull.number)
             return .handled
         }
-        .contextMenu {
+        .appContextMenu {
             if pull.state == "open" {
-                Button(role: .destructive) { requestClosing(pull.number) } label: {
-                    Label("Close pull request…", systemImage: "xmark.circle")
+                AppMenuItem("Close pull request…", systemImage: "xmark.circle", role: .destructive,
+                            isEnabled: closingNumber == nil) {
+                    requestClosing(pull.number)
                 }
-                .disabled(closingNumber != nil)
             }
         }
     }
@@ -555,21 +555,21 @@ private struct PullBrowser: View {
     }
 
     private var reviewMenu: some View {
-        Menu {
-            ForEach(PullReviewFilter.allCases, id: \.self) { filter in
-                Button {
+        AppMenu {
+            for filter in PullReviewFilter.allCases {
+                AppMenuItem(filter.title, isSelected: filter == reviewFilter) {
                     changeScope { reviewFilter = filter }
-                } label: {
-                    if filter == reviewFilter { Label(filter.title, systemImage: "checkmark") }
-                    else { Text(filter.title) }
                 }
             }
         } label: {
-            Label(reviewFilter == .any ? "My review" : reviewFilter.title, systemImage: "line.3.horizontal.decrease")
-                .lineLimit(1).font(zoom.font(.caption).weight(.medium))
-                .foregroundStyle(reviewFilter == .any ? Color.primary : theme.pull.blue)
+            HStack(spacing: zoom(4)) {
+                Label(reviewFilter == .any ? "My review" : reviewFilter.title, systemImage: "line.3.horizontal.decrease")
+                    .lineLimit(1)
+                Image(systemName: "chevron.down").font(.system(size: zoom(9)))
+            }
+            .font(zoom.font(.caption).weight(.medium))
+            .foregroundStyle(reviewFilter == .any ? Color.primary : theme.pull.blue)
         }
-        .menuStyle(.borderlessButton)
         .accessibilityLabel("My review")
         .accessibilityValue(reviewFilter.title)
         .help("Filter by your GitHub reviews")
@@ -601,17 +601,17 @@ private struct PullBrowser: View {
     }
 
     private var sortMenu: some View {
-        Menu {
-            Picker("Sort pull requests", selection: Binding(get: { order }, set: { value in changeScope { order = value } })) {
-                ForEach(PullRequestOrder.allCases, id: \.self) { Text($0.title).tag($0) }
+        AppMenu {
+            for value in PullRequestOrder.allCases {
+                AppMenuItem(value.title, isSelected: order == value) { changeScope { order = value } }
             }
-            .pickerStyle(.inline)
         } label: {
             Image(systemName: "arrow.up.arrow.down")
                 .font(.system(size: zoom(11), weight: .semibold))
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .fixedSize()
         .accessibilityLabel("Sort pull requests")
+        .accessibilityValue(order.title)
         .help("Sort · \(order.title)")
     }
 

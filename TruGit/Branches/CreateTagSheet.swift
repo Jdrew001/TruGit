@@ -39,9 +39,8 @@ struct CreateTagSheet: View {
                 TextField("Optional tag message", text: $message, axis: .vertical).lineLimit(2...4)
             }
             if !remotes.isEmpty {
-                Picker("Destination", selection: $remote) {
-                    Text("Local repository only").tag("")
-                    ForEach(remotes, id: \.self) { Text("Push to " + $0).tag($0) }
+                AppPicker("Destination", selection: $remote, options: [""] + remotes) {
+                    $0.isEmpty ? "Local repository only" : "Push to " + $0
                 }
             }
             Divider()

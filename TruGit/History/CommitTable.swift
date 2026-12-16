@@ -260,6 +260,18 @@ struct StashMenuItem {
     let isEnabled: Bool
     var isDestructive = false
     let perform: () -> Void
+
+    @MainActor @AppMenuBuilder
+    static func appMenuItems(_ items: [Self], dismiss: @escaping () -> Void = {}) -> [AppMenuItem] {
+        for item in items {
+            if item.isDestructive { AppMenuItem.divider }
+            AppMenuItem(item.title, systemImage: item.systemImage, role: item.isDestructive ? .destructive : nil,
+                        isEnabled: item.isEnabled) {
+                dismiss()
+                item.perform()
+            }
+        }
+    }
 }
 
 struct CommitTable<Badges: View>: NSViewRepresentable {
@@ -296,7 +308,9 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSScrollView {
         let table = HistoryTableView()
-        table.contextMenuForRow = { [weak coordinator = context.coordinator] index, ref in coordinator?.contextMenu(at: index, clicked: ref) }
+        table.menuItemsForRow = { [weak coordinator = context.coordinator] index, ref, stashes in
+            coordinator?.menuItems(at: index, clicked: ref, stashes: stashes) ?? []
+        }
         table.hoverReferences = { [weak coordinator = context.coordinator] row, dragging in
             coordinator?.referencePreview(at: row, dragging: dragging)
         }
@@ -560,9 +574,9 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                             .environment(\.appTheme, parent.theme)
                             .environment(\.colorScheme, parent.theme.colorScheme)
                             .id(item.id)))
-            cell.configureStashBadge(graph.stashesByBase[item.id] ?? [], selectedID: selectedStashID,
-                                     open: { [weak self] badge in self?.openStashes(for: item.commit, from: badge) },
-                                     menu: { [weak self] stashes in self?.stashBadgeMenu(for: stashes) })
+            cell.configureStashBadge(graph.stashesByBase[item.id] ?? [], selectedID: selectedStashID) { [weak self] badge in
+                self?.openStashes(for: item.commit, from: badge)
+            }
             return cell
         }
 
@@ -644,8 +658,17 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             return parent.onDrop(drop.drag, drop.target)
         }
 
-        func contextMenu(at row: Int, clicked: RepositoryReference?) -> NSMenu? {
-            return branchMenu(at: row, clicked: clicked)
+        func menuItems(at row: Int, clicked: RepositoryReference?, stashes: [GitStash]) -> [AppMenuItem] {
+            if let first = stashes.first {
+                if stashes.count == 1 { return stashMenu(for: first) }
+                return stashes.map { stash in
+                    AppMenuItem.submenu(stash.displayName + " · " + stash.selector, systemImage: "tray") {
+                        stashMenu(for: stash)
+                    }
+                }
+            }
+            guard let revision = clicked.map(RevisionPoint.init) ?? point(at: row) else { return [] }
+            return branchMenu(for: revision, clicked: clicked)
         }
 
         private func openStashes(for commit: GitCommit, from badge: CommitStashBadge) {
@@ -675,169 +698,105 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             stashPopover.show(relativeTo: badge.bounds, of: badge, preferredEdge: .maxY)
         }
 
-        private func stashBadgeMenu(for stashes: [GitStash]) -> NSMenu {
-            if stashes.count == 1, let stash = stashes.first { return stashMenu(for: stash) }
-            let menu = NSMenu()
-            for stash in stashes {
-                let item = NSMenuItem(title: stash.displayName + " · " + stash.selector, action: nil, keyEquivalent: "")
-                item.submenu = stashMenu(for: stash)
-                menu.addItem(item)
-            }
-            return menu
-        }
-
-        private func stashMenu(for stash: GitStash) -> NSMenu {
-            let menu = NSMenu()
-            menu.autoenablesItems = false
-            let inspect = StashMenuItem(title: "Inspect Stash", systemImage: "tray", isEnabled: true) { [weak self] in
+        @AppMenuBuilder
+        private func stashMenu(for stash: GitStash) -> [AppMenuItem] {
+            AppMenuItem("Inspect Stash", systemImage: "tray") { [weak self] in
                 self?.parent.selectStash(stash)
             }
-            for action in [inspect] + parent.stashMenuItems(stash) {
-                if action.isDestructive { menu.addItem(.separator()) }
-                let item = NSMenuItem(title: action.title, action: #selector(performStashAction(_:)), keyEquivalent: "")
-                item.image = NSImage(systemSymbolName: action.systemImage, accessibilityDescription: nil)
-                item.target = self
-                item.representedObject = action
-                item.isEnabled = action.isEnabled
-                menu.addItem(item)
-            }
-            return menu
+            StashMenuItem.appMenuItems(parent.stashMenuItems(stash))
         }
 
-        @objc private func performStashAction(_ sender: NSMenuItem) {
-            guard let action = sender.representedObject as? StashMenuItem, action.isEnabled else { return }
-            action.perform()
-        }
-
-        private func branchMenu(at row: Int, clicked: RepositoryReference?) -> NSMenu? {
-            guard let revision = clicked.map(RevisionPoint.init) ?? point(at: row) else { return nil }
+        @AppMenuBuilder
+        private func branchMenu(for revision: RevisionPoint, clicked: RepositoryReference?) -> [AppMenuItem] {
             let point = RevisionPoint(commit: revision.oid)
             let branches = clicked.map { [$0] } ?? refs[point.oid] ?? []
-            let menu = NSMenu()
-            menu.autoenablesItems = false
-            func addAction(_ label: String, _ point: RevisionPoint, _ operation: RevisionOperation?, to menu: NSMenu) {
-                let item = NSMenuItem(title: label, action: #selector(openRevision(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = (point, operation)
-                item.isEnabled = parent.canAct
-                menu.addItem(item)
-            }
-            let locals = parent.snapshot.references.filter { $0.kind == .local }
-            let current = parent.snapshot.checkedOutBranch
-            let destination = current ?? locals.first
-            func addBranchShortcuts(_ ref: RepositoryReference) {
-                let branch = RevisionPoint(ref)
-                if let title = parent.snapshot.switchTitle(for: ref) {
-                    let item = NSMenuItem(title: title, action: #selector(switchBranch(_:)), keyEquivalent: "")
-                    item.target = self
-                    item.representedObject = ref
-                    item.isEnabled = parent.canAct && parent.snapshot.checkoutBranch(for: ref).map(parent.snapshot.isCheckedOut) != true
-                    menu.addItem(item)
-                }
-                if parent.snapshot.canMergeBranches(from: ref) {
-                    addAction("Merge “" + ref.name + "” into…", branch, .merge, to: menu)
-                }
-            }
+            let destination = parent.snapshot.checkedOutBranch ?? parent.snapshot.references.first { $0.kind == .local }
             if let clicked, clicked.kind != .tag {
-                menu.addItem(pinMenuItem(clicked, includeName: false))
-                addBranchShortcuts(clicked)
-                if !menu.items.isEmpty { menu.addItem(.separator()) }
+                pinMenuItem(clicked, includeName: false)
+                branchShortcuts(clicked)
+                AppMenuItem.divider
             }
             if case .commits(let ids) = parent.selection, ids.contains(point.oid) {
                 for operation in CommitBatchOperation.allCases {
                     let label = operation.rawValue + " " + String(ids.count) + " selected commits…"
-                    let item = NSMenuItem(title: label, action: #selector(reviewSelectedCommits(_:)), keyEquivalent: "")
-                    item.target = self
-                    item.representedObject = (ids, operation)
-                    item.isEnabled = parent.canAct && destination != nil
-                    menu.addItem(item)
+                    AppMenuItem(label, systemImage: operation.revisionOperation.icon,
+                                isEnabled: parent.canAct && destination != nil) { [weak self] in
+                        self?.reviewSelectedCommits(ids, operation: operation)
+                    }
                 }
             } else {
-                let tag = NSMenuItem(title: "Create Tag Here…", action: #selector(createTag(_:)), keyEquivalent: "")
-                tag.target = self
-                tag.representedObject = revision
-                tag.isEnabled = parent.canAct
-                menu.addItem(tag)
-                addAction("Cherry-pick commit " + point.shortID + "…", point, .cherryPick, to: menu)
+                AppMenuItem("Create Tag Here…", systemImage: "tag", isEnabled: parent.canAct) { [weak self] in
+                    guard let self, parent.canAct else { return }
+                    parent.createTag(revision)
+                }
+                revisionAction("Cherry-pick commit " + point.shortID + "…", point, .cherryPick)
                 if let destination {
-                    addAction("Revert this commit on “" + destination.name + "”…", revision, .revert, to: menu)
+                    revisionAction("Revert this commit on “" + destination.name + "”…", revision, .revert)
                 }
             }
             if let destination {
-                addAction("Reset “" + destination.name + "” to this commit…", revision, .reset, to: menu)
+                revisionAction("Reset “" + destination.name + "” to this commit…", revision, .reset)
             }
-            if !branches.isEmpty { menu.addItem(.separator()) }
+            if !branches.isEmpty { AppMenuItem.divider }
             for ref in branches {
                 let branch = RevisionPoint(ref)
                 if clicked == nil {
-                    if ref.kind != .tag { menu.addItem(pinMenuItem(ref, includeName: true)) }
-                    addBranchShortcuts(ref)
+                    if ref.kind != .tag { pinMenuItem(ref, includeName: true) }
+                    branchShortcuts(ref)
                 }
-                addAction("Actions for “" + ref.name + "”…", branch, nil, to: menu)
+                revisionAction("Actions for “" + ref.name + "”…", branch, nil)
                 if parent.snapshot.forcePushTarget(for: ref) != nil {
-                    addAction("Force push “" + ref.name + "” with lease…", branch, .forcePush, to: menu)
+                    revisionAction("Force push “" + ref.name + "” with lease…", branch, .forcePush)
                 }
                 let choices = parent.deletionChoices(ref)
-                guard !choices.isEmpty else { continue }
-                let item = NSMenuItem(title: "Delete “" + ref.name + "”", action: nil, keyEquivalent: "")
-                let scopes = NSMenu()
-                scopes.autoenablesItems = false
-                for choice in choices {
-                    let option = NSMenuItem(title: choice.title + "…", action: #selector(deleteSelectedBranch(_:)), keyEquivalent: "")
-                    option.target = self
-                    option.representedObject = choice
-                    scopes.addItem(option)
+                if !choices.isEmpty {
+                    AppMenuItem.submenu("Delete “" + ref.name + "”", systemImage: "trash") {
+                        for choice in choices {
+                            AppMenuItem(choice.title + "…", systemImage: "trash", role: .destructive) { [weak self] in
+                                self?.parent.requestDelete(choice)
+                            }
+                        }
+                    }
                 }
-                item.submenu = scopes
-                item.isEnabled = !choices.isEmpty
-                menu.addItem(item)
             }
-            return menu
         }
 
-        private func pinMenuItem(_ branch: RepositoryReference, includeName: Bool) -> NSMenuItem {
+        private func revisionAction(_ title: String, _ point: RevisionPoint, _ operation: RevisionOperation?) -> AppMenuItem {
+            AppMenuItem(title, systemImage: operation?.icon ?? point.icon, isEnabled: parent.canAct) { [weak self] in
+                guard let self, parent.canAct else { return }
+                parent.openActions(point, operation)
+            }
+        }
+
+        @AppMenuBuilder
+        private func branchShortcuts(_ ref: RepositoryReference) -> [AppMenuItem] {
+            if let title = parent.snapshot.switchTitle(for: ref) {
+                let canSwitch = parent.canAct && parent.snapshot.checkoutBranch(for: ref).map(parent.snapshot.isCheckedOut) != true
+                AppMenuItem(title, systemImage: RevisionOperation.checkout.icon, isEnabled: canSwitch) { [weak self] in
+                    guard let self, parent.canAct else { return }
+                    parent.checkout(ref)
+                }
+            }
+            if parent.snapshot.canMergeBranches(from: ref) {
+                revisionAction("Merge “" + ref.name + "” into…", RevisionPoint(ref), .merge)
+            }
+        }
+
+        private func pinMenuItem(_ branch: RepositoryReference, includeName: Bool) -> AppMenuItem {
             let pinned = parent.pinnedIDs.contains(branch.id)
             let name = includeName ? "“" + branch.name + "”" : "Branch"
-            let item = NSMenuItem(title: (pinned ? "Unpin " : "Pin ") + name,
-                                  action: #selector(toggleBranchPin(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = branch
-            item.image = NSImage(systemSymbolName: pinned ? "pin.slash" : "pin", accessibilityDescription: nil)
-            return item
+            return AppMenuItem((pinned ? "Unpin " : "Pin ") + name, systemImage: pinned ? "pin.slash" : "pin") { [weak self] in
+                self?.parent.togglePin(branch)
+            }
         }
 
-        @objc private func toggleBranchPin(_ item: NSMenuItem) {
-            guard let branch = item.representedObject as? RepositoryReference else { return }
-            parent.togglePin(branch)
-        }
-
-        @objc private func switchBranch(_ item: NSMenuItem) {
-            guard let ref = item.representedObject as? RepositoryReference else { return }
-            parent.checkout(ref)
-        }
-
-        @objc private func createTag(_ item: NSMenuItem) {
-            guard parent.canAct, let point = item.representedObject as? RevisionPoint else { return }
-            parent.createTag(point)
-        }
-
-        @objc private func reviewSelectedCommits(_ item: NSMenuItem) {
-            guard parent.canAct, let (ids, operation) = item.representedObject as? ([String], CommitBatchOperation) else { return }
+        private func reviewSelectedCommits(_ ids: [String], operation: CommitBatchOperation) {
+            guard parent.canAct else { return }
             let commits = ids.compactMap { id in parent.graph.indexByID[id].map { parent.graph.rows[$0].commit } }
             let locals = parent.snapshot.references.filter { $0.kind == .local }.map(RevisionPoint.init)
             guard let target = locals.first(where: { $0.name == parent.snapshot.repository.branch }) ?? locals.first,
                   commits.count == ids.count else { return }
             parent.openBatch(CommitBatch(operation: operation, commits: commits, target: target, localBranches: locals))
-        }
-
-        @objc private func openRevision(_ item: NSMenuItem) {
-            guard let (point, preferred) = item.representedObject as? (RevisionPoint, RevisionOperation?) else { return }
-            parent.openActions(point, preferred)
-        }
-
-        @objc private func deleteSelectedBranch(_ item: NSMenuItem) {
-            guard let choice = item.representedObject as? BranchDeletion else { return }
-            parent.requestDelete(choice)
         }
 
         func tableViewSelectionDidChange(_ notification: Notification) {
@@ -940,12 +899,14 @@ final class HistoryTableView: NSTableView {
         super.mouseExited(with: event)
         if event.trackingArea === hoverArea { highlightRow(-1) }
         if NSEvent.pressedMouseButtons == 0, event.trackingArea === hoverArea, let window,
+           !AppMenuPresenter.shared.isPresented(in: window),
            !referencePreview.contains(event.locationInWindow, in: window) {
             referencePreview.dismiss()
         }
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
+        AppMenuPresenter.shared.dismiss(from: self)
         if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor); self.mouseMonitor = nil }
         NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: window)
         NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: enclosingScrollView?.contentView)
@@ -970,6 +931,9 @@ final class HistoryTableView: NSTableView {
     }
 
     private func updatePreview(for event: NSEvent) {
+        // A menu can be anchored to a reference inside this transient preview.
+        // Keep its source mounted while the pointer moves into the menu panel.
+        guard !AppMenuPresenter.shared.isPresented(in: window) else { return }
         if event.type == .keyDown {
             highlightRow(-1)
             referencePreview.dismiss()
@@ -1029,6 +993,7 @@ final class HistoryTableView: NSTableView {
             NotificationCenter.default.addObserver(self, selector: #selector(dismissPreview(_:)), name: NSView.boundsDidChangeNotification, object: clip)
         }
         mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel, .keyDown]) { [weak self] event in
+            if self?.showContextMenu(for: event) == true { return nil }
             self?.updatePreview(for: event)
             return event
         }
@@ -1051,11 +1016,25 @@ final class HistoryTableView: NSTableView {
         }
     }
 
-    var contextMenuForRow: ((Int, RepositoryReference?) -> NSMenu?)?
+    var menuItemsForRow: ((Int, RepositoryReference?, [GitStash]) -> [AppMenuItem])?
 
-    override func menu(for event: NSEvent) -> NSMenu? {
-        let index = row(at: convert(event.locationInWindow, from: nil))
-        return contextMenuForRow?(index, BranchMouseView.reference(at: event)) ?? super.menu(for: event)
+    // Handle secondary clicks before NSTableView can change a multi-commit selection.
+    // Only accept hits inside this table, leaving overlays and other tabs alone.
+    private func showContextMenu(for event: NSEvent) -> Bool {
+        guard event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control)),
+              let window, event.window === window, let content = window.contentView else { return false }
+        let location = event.locationInWindow
+        let point = convert(location, from: nil)
+        guard visibleRect.contains(point), !referencePreview.contains(location, in: window),
+              let hit = content.hitTest(content.superview?.convert(location, from: nil) ?? location),
+              hit.isDescendant(of: self) else { return false }
+        let stashes = (hit as? CommitStashBadge)?.stashes ?? []
+        let clicked = BranchMouseView.reference(at: event)
+        guard let items = menuItemsForRow?(row(at: point), clicked, stashes), !items.isEmpty else { return false }
+        referencePreview.dismiss()
+        AppMenuPresenter.shared.show(items: items, at: window.convertPoint(toScreen: location),
+                                     in: window, theme: theme, zoom: zoom, source: self)
+        return true
     }
 }
 
@@ -1152,7 +1131,7 @@ private final class CommitCell: NSTableCellView {
     }
 
     func configureStashBadge(_ stashes: [GitStash], selectedID: String?,
-                             open: @escaping (CommitStashBadge) -> Void, menu: @escaping ([GitStash]) -> NSMenu?) {
+                             open: @escaping (CommitStashBadge) -> Void) {
         guard !stashes.isEmpty else {
             stashBadge?.removeFromSuperview()
             stashBadge = nil
@@ -1163,7 +1142,7 @@ private final class CommitCell: NSTableCellView {
             stashBadge = badge
             addSubview(badge)
         }
-        badge.configure(stashes, zoom: zoom, open: open, menu: menu)
+        badge.configure(stashes, zoom: zoom, open: open)
         updateStashSelection(selectedID)
     }
 
@@ -1320,7 +1299,6 @@ private final class CommitCell: NSTableCellView {
 private final class CommitStashBadge: NSButton {
     private(set) var stashes: [GitStash] = []
     private var open: ((CommitStashBadge) -> Void)?
-    private var makeMenu: (([GitStash]) -> NSMenu?)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -1333,11 +1311,9 @@ private final class CommitStashBadge: NSButton {
 
     required init?(coder: NSCoder) { nil }
 
-    func configure(_ stashes: [GitStash], zoom: AppZoom, open: @escaping (CommitStashBadge) -> Void,
-                   menu: @escaping ([GitStash]) -> NSMenu?) {
+    func configure(_ stashes: [GitStash], zoom: AppZoom, open: @escaping (CommitStashBadge) -> Void) {
         self.stashes = stashes
         self.open = open
-        makeMenu = menu
         let count = stashes.count
         title = count > 99 ? "99+" : count > 1 ? String(count) : ""
         font = .monospacedDigitSystemFont(ofSize: zoom(10), weight: .semibold)
@@ -1365,25 +1341,7 @@ private final class CommitStashBadge: NSButton {
         setAccessibilityValue(selected ? "Selected" : nil)
     }
 
-    override func menu(for event: NSEvent) -> NSMenu? { makeMenu?(stashes) ?? super.menu(for: event) }
-
     @objc private func openBadge() { open?(self) }
-}
-
-struct StashMenuButtons: View {
-    let items: [StashMenuItem]
-    var dismiss: () -> Void = {}
-
-    var body: some View {
-        ForEach(items, id: \.title) { item in
-            if item.isDestructive { Divider() }
-            Button(item.title, systemImage: item.systemImage, role: item.isDestructive ? .destructive : nil) {
-                dismiss()
-                item.perform()
-            }
-            .disabled(!item.isEnabled)
-        }
-    }
 }
 
 private struct StashPicker: View {
@@ -1441,13 +1399,11 @@ private struct StashPicker: View {
             .buttonStyle(.plain)
             .accessibilityLabel(stash.displayName + ", " + stash.metadataLabel)
             .accessibilityAddTraits(selected ? .isSelected : [])
-            Menu {
-                StashMenuButtons(items: items(stash), dismiss: dismiss)
+            AppMenu {
+                StashMenuItem.appMenuItems(items(stash), dismiss: dismiss)
             } label: {
                 Image(systemName: "ellipsis").frame(width: zoom(24), height: zoom(24))
             }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
             .fixedSize()
             .accessibilityLabel("Actions for " + stash.selector)
         }
@@ -1458,7 +1414,7 @@ private struct StashPicker: View {
             if inside { hovered = stash.selector }
             else if hovered == stash.selector { hovered = nil }
         }
-        .contextMenu { StashMenuButtons(items: items(stash), dismiss: dismiss) }
+        .appContextMenu { StashMenuItem.appMenuItems(items(stash), dismiss: dismiss) }
     }
 }
 

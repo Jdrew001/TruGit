@@ -132,13 +132,12 @@ private struct PatchEditor: View {
                 Text("Split").tag(true)
             }
             .pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize()
-            Menu("Diff layout", systemImage: "rectangle.split.2x1") {
-                Picker("Diff layout", selection: $split) {
-                    Text("Unified").tag(false)
-                    Text("Split").tag(true)
-                }
+            AppMenu("Diff layout", systemImage: "rectangle.split.2x1") {
+                AppMenuItem("Unified", isSelected: !split) { split = false }
+                AppMenuItem("Split", isSelected: split) { split = true }
             }
-            .labelStyle(.iconOnly).menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .labelStyle(.iconOnly).fixedSize()
+            .accessibilityLabel("Diff layout")
             .help("Diff layout")
         }
     }

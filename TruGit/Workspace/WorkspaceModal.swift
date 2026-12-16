@@ -42,6 +42,7 @@ private struct WorkspaceModalSurface: ViewModifier {
             }
             .clipShape(shape)
             .overlay { shape.strokeBorder(theme.workspace.divider).allowsHitTesting(false) }
+            .background { WindowMenuEvents().accessibilityHidden(true) }
             .presentationBackground(.clear)
             .presentationCornerRadius(zoom(14))
     }

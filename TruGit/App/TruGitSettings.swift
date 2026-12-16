@@ -469,25 +469,10 @@ private struct CommitSettings: View {
         }
         SettingsGroup(title: "Commit Behavior") {
             SettingsRow(title: "Commit Button Action", detail: "Default action for staged changes") {
-                Menu {
-                    Picker("Commit button action", selection: $action) {
-                        ForEach(CommitButtonAction.allCases, id: \.self) { action in
-                            Text(action.title(amending: false)).tag(action)
-                        }
-                    }
-                } label: {
-                    HStack(spacing: zoom(12)) {
-                        Text(action.title(amending: false))
-                        Image(systemName: "chevron.up.chevron.down").font(.system(size: zoom(10)))
-                    }
-                    .font(.system(size: zoom(12)))
-                    .padding(.horizontal, zoom(10)).padding(.vertical, zoom(5))
-                    .background(theme.workspace.input, in: RoundedRectangle(cornerRadius: zoom(8)))
-                    .overlay { RoundedRectangle(cornerRadius: zoom(8)).strokeBorder(theme.workspace.divider) }
+                AppPicker("Commit button action", selection: $action, options: CommitButtonAction.allCases) {
+                    $0.title(amending: false)
                 }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-                .accessibilityLabel("Commit button action")
-                .accessibilityValue(action.title(amending: false))
+                .labelsHidden()
             }
         }
         .task(id: repositoryRoot) {

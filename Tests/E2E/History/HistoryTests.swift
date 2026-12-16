@@ -38,7 +38,7 @@ final class HistoryTests: TruGitUITestCase {
         handle.click(forDuration: 0.15, thenDragTo: handle.withOffset(CGVector(dx: 40, dy: 0)))
         graph.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .withOffset(CGVector(dx: -25, dy: 0)).rightClick()
-        clickVisible(app.menuItems["Reset History Layout"])
+        clickVisible(appMenuItems["Reset History Layout"])
         XCTAssertEqual((sidebar.value as? NSNumber)?.intValue, 228)
         XCTAssertEqual((graph.value as? NSNumber)?.intValue, 76)
         clickVisible(app.tables["Commit history"].staticTexts["Document branch activity in the audit view"].firstMatch)
@@ -97,7 +97,7 @@ final class HistoryTests: TruGitUITestCase {
         let table = app.tables["Commit history"]
         let inline = table.buttons["v1.2.3, Tag"]
         XCTAssertTrue(inline.waitForExistence(timeout: 5))
-        XCTAssertTrue(table.menuButtons["Show 1 more labels"].exists)
+        XCTAssertTrue(table.buttons["Show 1 more labels"].exists)
         let hidden = app.buttons.matching(identifier: "zzz-secondary-release, Tag")
         let hiddenCopies = hidden.count
         let visible = app.buttons.matching(identifier: "v1.2.3, Tag")
@@ -225,9 +225,9 @@ final class HistoryTests: TruGitUITestCase {
         XCTAssertEqual(heading.frame.midX, messageX, accuracy: 1)
 
         stash.rightClick()
-        XCTAssertTrue(app.menuItems["Apply Stash"].exists)
-        XCTAssertTrue(app.menuItems["Pop Stash"].exists)
-        clickVisible(app.menuItems["Delete Stash…"])
+        XCTAssertTrue(appMenuItems["Apply Stash"].exists)
+        XCTAssertTrue(appMenuItems["Pop Stash"].exists)
+        clickVisible(appMenuItems["Delete Stash…"])
         clickVisible(app.buttons["Cancel"])
         XCTAssertEqual(try repository.git("stash", "list", "--format=%gd"), "stash@{0}")
     }
@@ -329,7 +329,7 @@ final class HistoryTests: TruGitUITestCase {
         let alphaSidebar = app.buttons["alpha, Local"].firstMatch
         XCTAssertTrue(alphaSidebar.waitForExistence(timeout: 10))
         alphaSidebar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).rightClick()
-        clickVisible(app.menuItems["Pin Branch"])
+        clickVisible(appMenuItems["Pin Branch"])
         XCTAssertTrue(zuluChip.waitForExistence(timeout: 5))
         XCTAssertTrue(alphaChip.waitForExistence(timeout: 5))
         XCTAssertTrue(pinnedSidebar.waitForExistence(timeout: 5))
@@ -342,10 +342,10 @@ final class HistoryTests: TruGitUITestCase {
         let sort = app.descendants(matching: .any).matching(identifier: "Sort branches").firstMatch
         let zuluSidebar = app.buttons["zulu, Local"].firstMatch
         clickVisible(sort)
-        clickVisible(app.menuItems["Name A–Z"])
+        clickVisible(appMenuItems["Name A–Z"])
         XCTAssertLessThan(alphaSidebar.frame.minY, zuluSidebar.frame.minY)
         clickVisible(sort)
-        clickVisible(app.menuItems["Name Z–A"])
+        clickVisible(appMenuItems["Name Z–A"])
         XCTAssertLessThan(zuluSidebar.frame.minY, alphaSidebar.frame.minY)
         let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
         screenshot.name = "Pinned branches in the sidebar and graph"
@@ -366,7 +366,7 @@ final class HistoryTests: TruGitUITestCase {
         XCTAssertEqual(try repository.git("status", "--porcelain"), "")
 
         clickVisible(sort)
-        clickVisible(app.menuItems["Name A–Z"])
+        clickVisible(appMenuItems["Name A–Z"])
     }
 
     func testDevinAuthorsAppearInCommitGraphAndInspector() throws {
@@ -443,8 +443,8 @@ final class HistoryTests: TruGitUITestCase {
         let row = app.tables["Commit history"].descendants(matching: .tableRow)
             .containing(.staticText, identifier: "Changes by Jamie Ellis").firstMatch
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5)).rightClick()
-        XCTAssertTrue(app.menuItems["Create Tag Here…"].waitForExistence(timeout: 3))
-        XCTAssertFalse(app.menuItems["Assign avatar…"].exists)
+        XCTAssertTrue(appMenuItems["Create Tag Here…"].waitForExistence(timeout: 3))
+        XCTAssertFalse(appMenuItems["Assign avatar…"].exists)
         app.typeKey(.escape, modifierFlags: [])
         app.buttons["Settings"].click()
         app.buttons["Accounts"].click()
@@ -507,7 +507,7 @@ final class HistoryTests: TruGitUITestCase {
             .matching(NSPredicate(format: "label == %@", "Changed files")).firstMatch
         let changedFile = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "checklist.md")).firstMatch
         let primaryAction = app.buttons["Switch to feature/staging-checklist"].firstMatch
-        let more = app.menuButtons["More Branch Actions"].firstMatch
+        let more = app.buttons["More Branch Actions"].firstMatch
         let refs = app.buttons["References at this commit, 2"].firstMatch
         let branchTitle = app.staticTexts
             .matching(NSPredicate(format: "value == %@", "feature/staging-checklist")).firstMatch
@@ -537,8 +537,8 @@ final class HistoryTests: TruGitUITestCase {
         XCTAssertFalse(app.buttons["Publish Branch"].exists)
         XCTAssertFalse(app.buttons["Merge into…"].exists)
         clickVisible(more)
-        XCTAssertTrue(app.menuItems["Publish Branch"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.menuItems["Merge into…"].exists)
+        XCTAssertTrue(appMenuItems["Publish Branch"].waitForExistence(timeout: 5))
+        XCTAssertTrue(appMenuItems["Merge into…"].exists)
         app.typeKey(.escape, modifierFlags: [])
 
         let screenshot = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
@@ -547,8 +547,8 @@ final class HistoryTests: TruGitUITestCase {
         add(screenshot)
 
         hash.rightClick()
-        XCTAssertTrue(app.menuItems["Copy Commit SHA"].firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.menuItems["Copy Commit Summary"].firstMatch.exists)
+        XCTAssertTrue(appMenuItems["Copy Commit SHA"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(appMenuItems["Copy Commit Summary"].firstMatch.exists)
         app.typeKey(.escape, modifierFlags: [])
         clickVisible(changedFile)
         expectText("Staging checklist")

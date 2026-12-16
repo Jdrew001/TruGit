@@ -35,20 +35,20 @@ struct NewPullRequestView: View {
             Divider()
             VStack(alignment: .leading, spacing: zoom(15)) {
                 if repos.count > 1 {
-                    Picker("Source repository", selection: $source) { ForEach(repos) { Text($0.id).tag($0) } }
+                    AppPicker("Source repository", selection: $source, options: repos, title: \.id)
                 }
                 HStack(spacing: zoom(10)) {
                     VStack(alignment: .leading, spacing: zoom(5)) {
                         Label("Merge from", systemImage: "arrow.triangle.branch").font(zoom.font(.caption)).foregroundStyle(theme.pull.blue)
-                        Picker("Compare branch", selection: $head) {
-                            Text("Choose branch").tag("")
-                            ForEach(heads, id: \.self) { Text($0) }
-                        }.labelsHidden()
+                        AppPicker("Compare branch", selection: $head, options: [""] + heads) {
+                            $0.isEmpty ? "Choose branch" : $0
+                        }
+                        .labelsHidden()
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "arrow.right").foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: zoom(5)) {
                         Label("Into branch", systemImage: "arrow.triangle.merge").font(zoom.font(.caption)).foregroundStyle(theme.pull.mint)
-                        Picker("Base branch", selection: $base) { ForEach(bases, id: \.self) { Text($0) } }.labelsHidden()
+                        AppPicker("Base branch", selection: $base, options: bases, title: { $0 }).labelsHidden()
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.padding(zoom(12)).pullCard().disabled(loading)
                 if loading { ProgressView("Loading published branches…").controlSize(.small) }

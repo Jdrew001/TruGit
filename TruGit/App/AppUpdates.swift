@@ -224,14 +224,17 @@ struct AppStatusBar: View {
 
     var body: some View {
         HStack(spacing: zoom(12)) {
-            Menu {
-                ForEach(FeedbackKind.allCases) { kind in
-                    Button(kind.title + "…") { openFeedback(kind) }
+            AppMenu {
+                for kind in FeedbackKind.allCases {
+                    AppMenuItem(kind.title + "…", systemImage: kind == .bug ? "ladybug" : "lightbulb") {
+                        openFeedback(kind)
+                    }
                 }
             } label: {
                 Label("Feedback", systemImage: "bubble.left")
+                    .foregroundStyle(theme.workspace.accentText)
             }
-            .menuStyle(.borderlessButton)
+            .accessibilityLabel("Feedback")
             .fixedSize()
 
             if let fetchStatus {

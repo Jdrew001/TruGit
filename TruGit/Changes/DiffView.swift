@@ -167,15 +167,17 @@ struct DiffView: View {
     }
 
     private var compactControls: some View {
-        Menu {
-            layoutPicker
-            Toggle("Wrap lines", isOn: $wrapsLines)
-            Button("Copy file path") { copyGitText(request.path) }
-            if quickLook { Button("Close Quick Look", action: close) }
+        AppMenu {
+            for choice in DiffLayout.allCases {
+                AppMenuItem(choice.rawValue, isSelected: layout.wrappedValue == choice) { layout.wrappedValue = choice }
+            }
+            AppMenuItem.divider
+            AppMenuItem("Wrap lines", systemImage: "text.alignleft", isSelected: wrapsLines) { wrapsLines.toggle() }
+            AppMenuItem("Copy file path", systemImage: "doc.on.doc") { copyGitText(request.path) }
+            if quickLook { AppMenuItem("Close Quick Look", systemImage: "xmark", action: close) }
         } label: {
             Image(systemName: "ellipsis.circle")
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel("Diff options")
         .help("Diff options")

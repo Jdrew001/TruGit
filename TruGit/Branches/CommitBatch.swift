@@ -77,13 +77,8 @@ struct CommitBatchSheet: View {
                 HStack {
                     Text("Onto branch").font(zoom.font(.callout).weight(.medium))
                     Spacer()
-                    Picker("Destination branch", selection: $batch.target) {
-                        ForEach(batch.localBranches) { point in
-                            Label(point.name, systemImage: "arrow.triangle.branch").tag(point)
-                        }
-                    }
-                    .labelsHidden().fixedSize().frame(maxWidth: zoom(330), alignment: .trailing).clipped()
-                    .accessibilityLabel("Destination branch")
+                    AppPicker("Destination branch", selection: $batch.target, options: batch.localBranches, title: \.name)
+                        .labelsHidden().frame(maxWidth: zoom(330), alignment: .trailing)
                 }
                 if let owner = otherWorktree(batch.target.name) { WorktreeLocation(owner: owner) }
                 VStack(alignment: .leading, spacing: zoom(5)) {
@@ -129,8 +124,8 @@ struct CommitBatchSheet: View {
                 }
                 if batch.hasMerge {
                     if batch.commonParentCount > 1 {
-                        Picker("Mainline for merge commits", selection: $batch.mainline) {
-                            ForEach(1...batch.commonParentCount, id: \.self) { Text("Parent \($0)").tag($0) }
+                        AppPicker("Mainline for merge commits", selection: $batch.mainline, options: Array(1...batch.commonParentCount)) {
+                            "Parent \($0)"
                         }
                     } else {
                         Text("Merge commits use their first parent as the mainline.").font(zoom.font(.callout)).foregroundStyle(.secondary)

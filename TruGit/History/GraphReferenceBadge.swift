@@ -145,7 +145,7 @@ final class GraphReferencePromotion {
 }
 
 /// The branch name opens the local tip when available. Each location opens its own tip.
-struct BranchLocationLabel<MenuItems: View>: View {
+struct BranchLocationLabel: View {
     @Environment(\.appZoomLevel) private var zoom
     let badge: GraphReferenceBadge
     let repository: URL
@@ -153,7 +153,7 @@ struct BranchLocationLabel<MenuItems: View>: View {
     let select: (RepositoryReference) -> Void
     let checkout: (RepositoryReference) -> Void
     let drop: (BranchDrag, RevisionPoint) -> Bool
-    @ViewBuilder let menu: (RepositoryReference) -> MenuItems
+    @AppMenuBuilder let menu: (RepositoryReference) -> [AppMenuItem]
 
     var body: some View {
         let gap = zoom(GraphReferenceBadge.iconSpacing)
@@ -176,10 +176,10 @@ struct BranchLocationLabel<MenuItems: View>: View {
                 }
             }
             if badge.remotes.count > 1 {
-                Menu {
-                    ForEach(badge.remotes) { remote in
-                        Menu(remote.name) {
-                            Button("Show in Graph") { select(remote) }
+                AppMenu {
+                    for remote in badge.remotes {
+                        AppMenuItem.submenu(remote.name, systemImage: "globe") {
+                            AppMenuItem("Show in Graph", systemImage: "scope") { select(remote) }
                             menu(remote)
                         }
                     }
@@ -190,7 +190,7 @@ struct BranchLocationLabel<MenuItems: View>: View {
                         Image(systemName: "globe").frame(width: zoom(19))
                     }
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .fixedSize()
                 .accessibilityLabel("Remotes for " + badge.name)
                 .help(badge.remotes.map(\.name).joined(separator: ", "))
             } else if badge.reference.kind != .remote, let remote = badge.remotes.first {
@@ -213,7 +213,7 @@ struct BranchLocationLabel<MenuItems: View>: View {
         return content()
             .contentShape(Rectangle())
             .modifier(BranchDragControl(reference: ref, repository: repository, onSelect: select, onCheckout: checkout, onDrop: drop))
-            .contextMenu { menu(ref) }
+            .appContextMenu { menu(ref) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(upstreamStatus ?? (ref.name + ", " + location))
             .accessibilityValue(behind ?? "")

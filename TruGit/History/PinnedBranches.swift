@@ -106,9 +106,9 @@ struct PinnedBranchesBar: View {
         .accessibilityValue(behind > 0 ? "\(behind) behind its upstream" : "")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help("Jump to " + branch.name + " · " + branch.locationLabel)
-        .contextMenu {
-            Button("Show in Graph", systemImage: "scope") { select(branch) }
-            Button("Unpin Branch", systemImage: "pin.slash") { toggle(branch) }
+        .appContextMenu {
+            AppMenuItem("Show in Graph", systemImage: "scope") { select(branch) }
+            AppMenuItem("Unpin Branch", systemImage: "pin.slash") { toggle(branch) }
         }
     }
 }
