@@ -386,6 +386,51 @@ final class HistoryTests: TruGitUITestCase {
         add(screenshot)
     }
 
+    func testAvatarAssignmentsPersistForUserAndAgent() throws {
+        try repository.git("config", "user.name", "Drew Atkison")
+        for name in ["Drew Atkison", "Devin", "Copilot", "Codex", "github-actions[bot]"] {
+            try repository.git("-c", "user.name=" + name, "commit", "--allow-empty", "-m", "By " + name)
+        }
+        app.launchEnvironment["TRUGIT_FIXTURE_LOGIN"] = "Jdrew001"
+        launch()
+        let toolbar = app.buttons["Customize Avatar & Theme"]
+        clickVisible(toolbar)
+        XCTAssertTrue(app.buttons["Themes & Avatars"].isSelected)
+        let person = app.buttons["Drew (You)"]
+        XCTAssertTrue(person.waitForExistence(timeout: 6))
+        let original = try XCTUnwrap(person.value as? String)
+        captureTheme("Theme and avatar settings")
+        let alternate = original == "Snowy Owl" ? "Swift Fox" : "Snowy Owl"
+        clickVisible(app.buttons[alternate])
+        XCTAssertTrue(app.buttons[alternate].isSelected)
+        clickVisible(app.buttons["Devin"])
+        let agent = app.buttons["Devin"]
+        let previousAgentIcon = try XCTUnwrap(agent.value as? String)
+        let replacement = previousAgentIcon == "Red Panda" ? "Swift Fox" : "Red Panda"
+        clickVisible(app.buttons[replacement])
+        XCTAssertEqual(agent.value as? String, replacement)
+        XCTAssertEqual(person.value as? String, alternate)
+        captureTheme("Agent avatar selection")
+        clickVisible(app.buttons["Done"])
+        XCTAssertEqual(toolbar.value as? String, alternate)
+        app.terminate()
+        launch()
+        XCTAssertEqual(toolbar.value as? String, alternate)
+        clickVisible(toolbar)
+        clickVisible(app.buttons[original])
+        clickVisible(agent)
+        XCTAssertEqual(agent.value as? String, replacement)
+        let originalAgent = app.buttons[previousAgentIcon]
+        if !originalAgent.isHittable {
+            app.buttons["Swift Fox"].scroll(byDeltaX: 0, deltaY: -250)
+        }
+        clickVisible(originalAgent)
+        captureTheme("Full avatar collection")
+        clickVisible(app.buttons["Done"])
+        XCTAssertEqual(toolbar.value as? String, original)
+        captureTheme("Prototype avatars in history")
+    }
+
     func testDefaultAuthorAvatarsInHistoryAndSettings() throws {
         for name in ["Robin", "Jamie Ellis"] {
             try repository.git("-c", "user.name=" + name, "-c", "user.email=" + UUID().uuidString + "@example.invalid",
@@ -394,7 +439,7 @@ final class HistoryTests: TruGitUITestCase {
         app.launchEnvironment["TRUGIT_FIXTURE_LOGIN"] = "reviewer"
         launch()
         expectText("Changes by Jamie Ellis")
-        captureTheme("History default author initials")
+        captureTheme("History author icons")
         let row = app.tables["Commit history"].descendants(matching: .tableRow)
             .containing(.staticText, identifier: "Changes by Jamie Ellis").firstMatch
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.65, dy: 0.5)).rightClick()
@@ -404,7 +449,7 @@ final class HistoryTests: TruGitUITestCase {
         app.buttons["Settings"].click()
         app.buttons["Accounts"].click()
         expectText("reviewer")
-        captureTheme("Settings account initials")
+        captureTheme("Settings account icon")
         app.buttons["Git & Commits"].click()
         expectText("Full Name")
         expectText("Email Address")

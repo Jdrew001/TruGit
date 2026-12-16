@@ -10,6 +10,7 @@
 		A10000000000000000000001 /* TruGitApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* TruGitApp.swift */; };
 		74683CD637B14F3B99103C44 /* AppZoom.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74683CD637B14F3B99103C45 /* AppZoom.swift */; };
 		5D0EC540654A4F9897E77048 /* AuthorAvatar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D0EC540654A4F9897E77049 /* AuthorAvatar.swift */; };
+		5D0EC540654A4F9897E770A8 /* AvatarIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D0EC540654A4F9897E770A9 /* AvatarIcon.swift */; };
 		74683CD637B14F3B99103C46 /* AppTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74683CD637B14F3B99103C47 /* AppTheme.swift */; };
 		A10000000000000000000010 /* GitRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011 /* GitRepository.swift */; };
 		A00000000000000000000012 /* GitHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = A00000000000000000000013 /* GitHistory.swift */; };
@@ -139,6 +140,7 @@
 		A10000000000000000000002 /* TruGitApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TruGitApp.swift; sourceTree = "<group>"; };
 		74683CD637B14F3B99103C45 /* AppZoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppZoom.swift; sourceTree = "<group>"; };
 		5D0EC540654A4F9897E77049 /* AuthorAvatar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthorAvatar.swift; sourceTree = "<group>"; };
+		5D0EC540654A4F9897E770A9 /* AvatarIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvatarIcon.swift; sourceTree = "<group>"; };
 		74683CD637B14F3B99103C47 /* AppTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppTheme.swift; sourceTree = "<group>"; };
 		A10000000000000000000003 /* TruGit.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TruGit.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000011 /* GitRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GitRepository.swift; sourceTree = "<group>"; };
@@ -345,6 +347,7 @@
 				74683CD637B14F3B99103C45 /* AppZoom.swift */,
 				74683CD637B14F3B99103C47 /* AppTheme.swift */,
 				5D0EC540654A4F9897E77049 /* AuthorAvatar.swift */,
+				5D0EC540654A4F9897E770A9 /* AvatarIcon.swift */,
 				000000000000000000000051 /* LaunchSplash.swift */,
 				AB43EF100000000000000002 /* TruGitSettings.swift */,
 				FB15DEC00000000000000022 /* CrashReportStore.swift */,
@@ -698,6 +701,7 @@
 				74683CD637B14F3B99103C44 /* AppZoom.swift in Sources */,
 				74683CD637B14F3B99103C46 /* AppTheme.swift in Sources */,
 				5D0EC540654A4F9897E77048 /* AuthorAvatar.swift in Sources */,
+				5D0EC540654A4F9897E770A8 /* AvatarIcon.swift in Sources */,
 				A10000000000000000000010 /* GitRepository.swift in Sources */,
 				A00000000000000000000124 /* BranchDrag.swift in Sources */,
 				000000000000000000000068 /* RevisionAction.swift in Sources */,

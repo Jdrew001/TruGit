@@ -264,6 +264,7 @@ struct StashMenuItem {
 
 struct CommitTable<Badges: View>: NSViewRepresentable {
     @Environment(\.appTheme) private var theme
+    @Environment(\.avatarProfile) private var avatars
     private var zoom: AppZoom { columns.zoom }
     let graph: CommitGraph
     let columns: HistoryColumns
@@ -341,6 +342,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         guard let table = scroll.documentView as? HistoryTableView else { return }
         let coordinator = context.coordinator
         let themeChanged = table.theme != theme
+        let avatarsChanged = coordinator.parent.avatars != avatars
         let layoutChanged = coordinator.parent.columns != columns
         let previousZoom = coordinator.parent.zoom
         let zoomChanged = previousZoom != zoom
@@ -386,7 +388,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                 coordinator.badgesByCommit[commit]?.contains { $0.id == promotion.badgeID } == true
             }
             table.reloadData()
-        } else if actionsChanged || themeChanged || zoomChanged || focusedReferenceChanged {
+        } else if actionsChanged || themeChanged || avatarsChanged || zoomChanged || focusedReferenceChanged {
             // Hosted badges capture their colors and actions when their row is configured.
             table.reloadData()
         } else if layoutChanged || offsetChanged || stashSelectionChanged {
@@ -552,6 +554,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             cell.configure(item, columns: parent.columns,
                            head: item.id == parent.snapshot.repository.headID, theme: parent.theme,
                            unpublished: parent.unpublishedCommits.contains(item.id),
+                           avatar: parent.avatars.icon(for: item.commit.author),
                            badges: badges.isEmpty ? nil : AnyView(parent.badges(badges, referencePromotion(at: item.id))
                             .environment(\.appZoom, .constant(parent.zoom))
                             .environment(\.appTheme, parent.theme)
@@ -1068,7 +1071,7 @@ private final class CommitCell: NSTableCellView {
     private var row: CommitGraph.Row?
     private var head = false
     private var unpublished = false
-    private var authorInitials: NSAttributedString?
+    private var avatarImage: NSImage?
     private var theme = AppTheme.defaultTheme
     var graphSelected = false {
         didSet {
@@ -1097,16 +1100,13 @@ private final class CommitCell: NSTableCellView {
     required init?(coder: NSCoder) { nil }
 
     func configure(_ row: CommitGraph.Row, columns: HistoryColumns, head: Bool, theme: AppTheme, unpublished: Bool,
-                   badges: AnyView?) {
+                   avatar: AvatarIcon, badges: AnyView?) {
         self.columns = columns
         self.row = row
         self.head = head
         self.theme = theme
         self.unpublished = unpublished
-        authorInitials = NSAttributedString(string: AuthorAvatar.initials(for: row.commit.author), attributes: [
-            .font: NSFont.systemFont(ofSize: zoom(8.5), weight: .semibold),
-            .foregroundColor: NSColor(theme.workspace.primary).withAlphaComponent(0.8)
-        ])
+        avatarImage = avatar.image(in: theme)
         subject.font = .systemFont(ofSize: zoom(12.5), weight: .regular)
         publication.font = .monospacedSystemFont(ofSize: zoom(10.5), weight: .regular)
         subject.textColor = NSColor(theme.workspace.primary)
@@ -1181,7 +1181,7 @@ private final class CommitCell: NSTableCellView {
         let messageX = c.graphRange.upperBound
         host?.frame = CGRect(x: c.referenceInset, y: zoom(3), width: c.referenceLabelWidth, height: bounds.height - zoom(6))
         layoutMessage(from: messageX + zoom(5), to: messageX + c.message - zoom(5), y: y, height: textHeight)
-        let authorInset = zoom(29)
+        let authorInset = zoom(31)
         let authorX = messageX + c.message + authorInset
         author.frame = CGRect(x: authorX, y: y, width: max(0, c.author - authorInset - zoom(6)), height: textHeight)
         date.frame = CGRect(x: messageX + c.message + c.author + zoom(4), y: y,
@@ -1239,7 +1239,7 @@ private final class CommitCell: NSTableCellView {
         super.draw(dirtyRect)
         guard let row, let cg = NSGraphicsContext.current?.cgContext else { return }
         drawGraph(of: row, in: cg)
-        drawAuthorAvatar(at: CGPoint(x: author.frame.minX - zoom(16), y: bounds.midY), in: cg)
+        drawAuthorAvatar(at: CGPoint(x: author.frame.minX - zoom(17), y: bounds.midY), in: cg)
     }
 
     private func drawGraph(of row: CommitGraph.Row, in cg: CGContext) {
@@ -1305,19 +1305,15 @@ private final class CommitCell: NSTableCellView {
     }
 
     private func drawAuthorAvatar(at center: CGPoint, in cg: CGContext) {
-        let radius = zoom(8)
-        let background = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
-        cg.setFillColor(NSColor(theme.workspace.primary).withAlphaComponent(0.1).cgColor)
-        cg.fillEllipse(in: background)
-        if let authorInitials {
-            let size = authorInitials.size()
-            let scale = min(1, zoom(14) / max(1, size.width))
-            cg.saveGState()
-            cg.translateBy(x: center.x, y: center.y)
-            cg.scaleBy(x: scale, y: scale)
-            authorInitials.draw(at: NSPoint(x: -size.width / 2, y: -size.height / 2))
-            cg.restoreGState()
-        }
+        let radius = zoom(9)
+        let frame = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+        cg.setFillColor(NSColor(theme.workspace.selection).cgColor)
+        cg.fillEllipse(in: frame)
+        cg.setStrokeColor(NSColor(theme.workspace.divider).cgColor)
+        cg.setLineWidth(zoom(1))
+        cg.strokeEllipse(in: frame.insetBy(dx: zoom(0.5), dy: zoom(0.5)))
+        avatarImage?.draw(in: frame.insetBy(dx: zoom(1), dy: zoom(1)), from: .zero,
+                          operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 }
 

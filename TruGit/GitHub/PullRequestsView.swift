@@ -941,6 +941,7 @@ private struct PullInboxRow: View {
                     number.fixedSize()
                 }
                 HStack(spacing: zoom(8)) {
+                    AuthorAvatar(name: pull.author, size: 16)
                     Text(AuthorAvatar.displayName(for: pull.author))
                         .font(zoom.font(.caption)).foregroundStyle(.secondary)
                         .lineLimit(1)

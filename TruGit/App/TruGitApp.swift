@@ -53,6 +53,7 @@ struct TruGitApp: App {
             }
             .modifier(PullMonitoring(model: model))
             .environmentObject(updates)
+            .modifier(AvatarProvider(root: model.activeTab?.root))
             .environment(github)
             .environment(pullMonitor)
             .environment(\.appZoom, $zoom)

@@ -13,10 +13,10 @@ enum PreferenceKey {
 }
 
 enum SettingsSection: String, CaseIterable {
+    case appearance = "Themes & Avatars"
     case general = "General"
     case git = "Git & Commits"
     case accounts = "Accounts"
-    case appearance = "Appearance"
     case shortcuts = "Shortcuts"
 
     var icon: String {
@@ -40,7 +40,7 @@ final class SettingsPresentation {
     init() {
         let saved = UserDefaults.standard.string(forKey: PreferenceKey.settingsSection)
         switch saved {
-        case "Avatars": section = .git
+        case nil, "Avatars", "Appearance": section = .appearance
         case "GitHub": section = .accounts
         default: section = SettingsSection(rawValue: saved ?? "") ?? .general
         }
@@ -141,7 +141,7 @@ private struct TruGitSettings: View {
         }
         .font(.system(size: zoom(12.5)))
         .foregroundStyle(theme.workspace.primary)
-        .frame(maxWidth: zoom(680), maxHeight: zoom(500))
+        .frame(maxWidth: zoom(760), maxHeight: zoom(580))
         .background(reduceTransparency ? theme.workspace.panel : theme.workspace.elevated)
         .clipShape(shape)
         .overlay { shape.strokeBorder(theme.workspace.primary.opacity(0.14)).allowsHitTesting(false) }
@@ -437,7 +437,7 @@ private struct FileListSettings: View {
     }
 }
 
-private struct GitAuthor {
+struct GitAuthor {
     let name: String
     let email: String
 
@@ -546,9 +546,8 @@ private struct AppearanceSettings: View {
     @AppStorage(PreferenceKey.diffWrapLines) private var wrapsLines = true
 
     var body: some View {
-        SettingsGroup(title: "Color Theme") {
-            ThemePreviews(selection: $theme)
-        }
+        ThemePreviews(selection: $theme)
+        AvatarPicker().padding(.top, 8)
         SettingsGroup(title: "Code Diff") {
             SettingsRow(title: "Default Diff Layout") {
                 SettingsSegments(label: "Default diff layout", selection: $diffLayout,
@@ -569,92 +568,177 @@ private struct ThemePreviews: View {
     @State private var hovered: AppTheme?
 
     var body: some View {
-        let columns = [GridItem(.adaptive(minimum: zoom(108)), spacing: zoom(10))]
-        LazyVGrid(columns: columns, alignment: .leading, spacing: zoom(10)) {
-            ForEach(AppTheme.allCases, id: \.self) { theme in
-                let selected = selection == theme
-                Button { selection = theme } label: {
-                    VStack(spacing: zoom(4)) {
-                        ThemeWindowPreview(theme: theme)
-                            .overlay {
-                                RoundedRectangle(cornerRadius: zoom(8))
-                                    .strokeBorder(selected ? selection.workspace.accent : selection.workspace.secondary.opacity(
-                                        hovered == theme ? 0.8 : 0.3), lineWidth: selected ? zoom(2) : 1)
-                            }
-                            .overlay(alignment: .topTrailing) {
-                                if selected {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: zoom(9), weight: .bold))
-                                        .foregroundStyle(selection.workspace.commitButtonLabel)
-                                        .frame(width: zoom(16), height: zoom(16))
-                                        .background(selection.workspace.accent, in: Circle())
-                                        .padding(zoom(4))
+        VStack(spacing: zoom(8)) {
+            HStack {
+                Text("Window & Graph Themes (\(AppTheme.allCases.count))")
+                    .textCase(.uppercase).tracking(zoom(0.65))
+                    .font(.system(size: zoom(11), weight: .semibold))
+                    .foregroundStyle(selection.workspace.muted)
+                Spacer()
+                Text(selection.title).font(.system(size: zoom(11.5), weight: .medium))
+                    .foregroundStyle(selection.workspace.accentText)
+            }.padding(.horizontal, zoom(4))
+            let columns = [GridItem(.adaptive(minimum: zoom(118)), spacing: zoom(10))]
+            LazyVGrid(columns: columns, spacing: zoom(10)) {
+                ForEach(AppTheme.allCases, id: \.self) { theme in
+                    let active = selection == theme
+                    let shape = RoundedRectangle(cornerRadius: zoom(12))
+                    Button { selection = theme } label: {
+                        VStack(spacing: zoom(8)) {
+                            VStack(alignment: .leading, spacing: zoom(12)) {
+                                HStack(spacing: zoom(4)) {
+                                    ForEach([Color.red, .yellow, .green], id: \.self) { color in
+                                        Circle().fill(color).frame(width: zoom(6), height: zoom(6))
+                                    }
+                                }
+                                HStack(spacing: zoom(4)) {
+                                    Capsule().fill(theme.workspace.accent).frame(width: zoom(24), height: zoom(6))
+                                    Capsule().fill(theme.patch.addition).frame(width: zoom(12), height: zoom(6))
                                 }
                             }
-                        Text(theme.title)
-                            .font(.system(size: zoom(10.5), weight: selected ? .semibold : .regular))
-                            .foregroundStyle(selected ? selection.workspace.primary : selection.workspace.secondary)
-                            .lineLimit(2).multilineTextAlignment(.center)
-                            .frame(height: zoom(26), alignment: .top)
+                            .padding(zoom(6))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(theme.workspace.panel, in: RoundedRectangle(cornerRadius: zoom(8)))
+                            HStack(spacing: zoom(4)) {
+                                Text(theme.title).lineLimit(1).font(.system(size: zoom(10.5), weight: .medium))
+                                    .foregroundStyle(theme.workspace.primary)
+                                Spacer(minLength: 0)
+                                if active {
+                                    Image(systemName: "checkmark").font(.system(size: zoom(11), weight: .semibold))
+                                        .foregroundStyle(theme.workspace.accent)
+                                }
+                            }.frame(height: zoom(16))
+                        }
+                        .padding(zoom(9))
+                        .background(theme.workspace.history, in: shape)
+                        .overlay { shape.strokeBorder(active ? selection.workspace.accent : theme.workspace.divider) }
+                        .background { if active { shape.stroke(selection.workspace.accent.opacity(0.4), lineWidth: zoom(4)) } }
+                        .contentShape(shape)
                     }
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .scaleEffect(hovered == theme ? 1.02 : 1)
+                    .onHover { inside in
+                        if inside { hovered = theme } else if hovered == theme { hovered = nil }
+                    }
+                    .help(theme.title)
+                    .accessibilityLabel(theme.title)
+                    .accessibilityAddTraits(active ? .isSelected : [])
                 }
-                .buttonStyle(.plain)
-                .onHover { inside in
-                    if inside { hovered = theme } else if hovered == theme { hovered = nil }
-                }
-                .accessibilityLabel(theme.title)
-                .accessibilityAddTraits(selected ? .isSelected : [])
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("color-theme-picker")
         }
-        .padding(.horizontal, zoom(12))
-        .padding(.vertical, zoom(8))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("color-theme-picker")
     }
 }
 
-private struct ThemeWindowPreview: View {
+private struct AvatarPicker: View {
     @Environment(\.appZoomLevel) private var zoom
-    let theme: AppTheme
+    @Environment(\.appTheme) private var theme
+    @Environment(\.avatarProfile) private var profile
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(AvatarProfile.preference) private var assignments = Data()
+    @State private var target = AvatarPerson.user
+    @State private var hovered: AvatarIcon?
+    @State private var confirmation: String?
 
     var body: some View {
-        let colors = theme.workspace
-        VStack(spacing: 0) {
-            HStack(spacing: zoom(2)) {
-                ForEach([Color.red, .yellow, .green], id: \.self) { color in
-                    Circle().fill(color).frame(width: zoom(3.5), height: zoom(3.5))
+        VStack(alignment: .leading, spacing: zoom(12)) {
+            VStack(alignment: .leading, spacing: zoom(8)) {
+                Text("Non-Human Developer & AI Agent Avatars (\(AvatarIcon.allCases.count))")
+                    .textCase(.uppercase).tracking(zoom(0.65))
+                    .font(.system(size: zoom(11), weight: .semibold))
+                    .foregroundStyle(theme.workspace.muted)
+                    .accessibilityAddTraits(.isHeader)
+                ViewThatFits(in: .horizontal) {
+                    people.fixedSize()
+                    ScrollView(.horizontal) { people }
                 }
-                Spacer()
             }
-            .padding(.horizontal, zoom(6)).frame(height: zoom(13))
-            .background(colors.titlebar)
-            HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: zoom(4)) {
-                    Capsule().fill(colors.accent).frame(width: zoom(21), height: zoom(5))
-                    Capsule().fill(colors.muted).frame(width: zoom(16), height: zoom(3))
-                    Capsule().fill(colors.muted).frame(width: zoom(19), height: zoom(3))
+            .padding(.horizontal, zoom(4))
+            let columns = [GridItem(.adaptive(minimum: zoom(118)), spacing: zoom(10))]
+            LazyVGrid(columns: columns, spacing: zoom(10)) {
+                ForEach(AvatarIcon.allCases) { icon in
+                    tile(icon)
                 }
-                .frame(width: zoom(31), height: zoom(40)).background(colors.sidebar)
-                VStack(alignment: .leading, spacing: zoom(5)) {
-                    ForEach(0..<3) { index in
-                        HStack(spacing: zoom(5)) {
-                            Circle().fill(index == 0 ? theme.patch.addition : colors.accent)
-                                .frame(width: zoom(5), height: zoom(5))
-                            Capsule().fill(index == 0 ? colors.primary : colors.muted)
-                                .frame(width: zoom([29, 42, 34][index]), height: zoom(3))
-                        }
-                    }
-                }
-                .padding(.leading, zoom(7))
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                .background(colors.history)
             }
         }
-        .frame(height: zoom(53))
-        .background(colors.window)
-        .clipShape(RoundedRectangle(cornerRadius: zoom(8)))
-        .accessibilityHidden(true)
+        .overlay(alignment: .topTrailing) {
+            if let confirmation {
+                Text(confirmation).font(.system(size: zoom(11), weight: .medium))
+                    .padding(.horizontal, zoom(10)).padding(.vertical, zoom(5))
+                    .background(theme.workspace.panel, in: Capsule())
+                    .allowsHitTesting(false)
+            }
+        }
+        .task(id: confirmation) {
+            guard confirmation != nil else { return }
+            try? await Task.sleep(for: .seconds(2))
+            if !Task.isCancelled { confirmation = nil }
+        }
+    }
+
+    private var people: some View {
+        HStack(spacing: zoom(6)) {
+            ForEach(AvatarPerson.allCases, id: \.self) { person in
+                let selected = target == person
+                let icon = profile.icon(for: person)
+                let title = label(person)
+                Button { target = person } label: {
+                    HStack(spacing: zoom(6)) {
+                        AvatarBadge(icon: icon, size: 15)
+                        Text(title).font(.system(size: zoom(11), weight: .medium)).lineLimit(1)
+                    }
+                    .padding(.horizontal, zoom(10)).padding(.vertical, zoom(4))
+                    .foregroundStyle(selected ? Color.white : theme.workspace.secondary)
+                    .background(selected ? theme.workspace.accent : theme.workspace.card, in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(title)
+                .accessibilityValue(icon.name)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+    }
+
+    private func label(_ person: AvatarPerson) -> String {
+        guard person == .user else { return person.rawValue }
+        return profile.firstName == "You" ? "You" : "\(profile.firstName) (You)"
+    }
+
+    private func tile(_ icon: AvatarIcon) -> some View {
+        let active = profile.icon(for: target) == icon
+        let shape = RoundedRectangle(cornerRadius: zoom(12))
+        return Button {
+            var choices = profile.choices
+            choices[target.rawValue] = icon.rawValue
+            if let data = try? JSONEncoder().encode(choices) {
+                assignments = data
+                confirmation = "Assigned \(icon.name) to \(label(target))"
+            }
+        } label: {
+            VStack(spacing: zoom(6)) {
+                AvatarBadge(icon: icon, size: 40)
+                VStack(spacing: 0) {
+                    Text(icon.name).font(.system(size: zoom(11), weight: .medium)).frame(height: zoom(16.5))
+                    Text(icon.category).font(.system(size: zoom(9.5))).foregroundStyle(theme.workspace.muted)
+                        .frame(height: zoom(14))
+                }.lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(zoom(11))
+            .background(active ? theme.workspace.selection : theme.workspace.card, in: shape)
+            .overlay { shape.strokeBorder(active ? theme.workspace.accent : theme.workspace.divider) }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .scaleEffect(hovered == icon && !reduceMotion ? 1.02 : 1)
+        .onHover { inside in
+            if inside { hovered = icon } else if hovered == icon { hovered = nil }
+        }
+        .accessibilityLabel(icon.name)
+        .accessibilityHint("Assign to \(label(target))")
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 

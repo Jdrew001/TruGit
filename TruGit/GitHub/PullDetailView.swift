@@ -198,7 +198,7 @@ struct PullDetailView: View {
         let author = pull.user?.login ?? "GitHub"
         return VStack(alignment: .leading, spacing: zoom(9)) {
             HStack(spacing: zoom(7)) {
-                AuthorAvatar(name: author, size: 19)
+                AuthorAvatar(name: author, size: 20)
                 Text(AuthorAvatar.displayName(for: author)).font(zoom.font(.callout).weight(.semibold))
                 Text("Description").font(zoom.font(.caption)).foregroundStyle(.secondary)
                 Spacer(minLength: zoom(4))
@@ -653,7 +653,7 @@ private struct PullActivityCard: View {
         let author = entry.user?.login ?? "GitHub"
         VStack(alignment: .leading, spacing: zoom(9)) {
             HStack(spacing: zoom(7)) {
-                AuthorAvatar(name: author, size: 19)
+                AuthorAvatar(name: author, size: 20)
                 Text(AuthorAvatar.displayName(for: author)).font(zoom.font(.callout).weight(.semibold))
                 Text(entry.title).foregroundStyle(accent).font(zoom.font(.caption))
                 Spacer(minLength: zoom(4))

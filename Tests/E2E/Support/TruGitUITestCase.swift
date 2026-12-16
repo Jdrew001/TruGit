@@ -36,7 +36,7 @@ class TruGitUITestCase: XCTestCase {
 
     func openAppearance() {
         app.typeKey(",", modifierFlags: .command)
-        let appearance = app.buttons["Appearance"]
+        let appearance = app.buttons["Themes & Avatars"]
         XCTAssertTrue(appearance.exists || appearance.waitForExistence(timeout: 5))
         if !appearance.isSelected { appearance.click() }
         let firstTheme = app.buttons[themeNames[0]]

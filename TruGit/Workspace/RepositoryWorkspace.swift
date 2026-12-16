@@ -280,6 +280,7 @@ struct RepositoryWorkspace: View {
             syncControls
             actionsMenu
             commandPaletteButton
+            ToolbarAvatar()
             Button { settings.open() } label: {
                 Image(systemName: "gearshape")
                     .font(.system(size: zoom(14), weight: .regular))
@@ -587,7 +588,7 @@ struct RepositoryWorkspace: View {
         let head = snapshot.repository.headID
         return conflictCommands + [
             WorkspaceCommand("Open TruGit Settings…", icon: "gearshape", trailingText: "⌘,",
-                             keywords: "preferences appearance accounts") { settings.open() },
+                             keywords: "preferences appearance accounts themes avatars") { settings.open() },
             WorkspaceCommand("Show Changes", icon: "square.and.pencil", trailingText: "⌘1",
                              keywords: "status WIP uncommitted working tree") { navigate(to: .changes) },
             WorkspaceCommand("Show History", icon: "clock.arrow.circlepath", trailingText: "⌘2",
@@ -2411,7 +2412,7 @@ private struct CommitInspector<BranchInfo: View>: View {
 
     private var metadata: some View {
         HStack(spacing: zoom(8)) {
-            AuthorAvatar(name: commit.author, size: 16)
+            AuthorAvatar(name: commit.author, size: 20)
             Text(commit.author).help(commit.author)
             if let date = commit.date {
                 metadataSeparator

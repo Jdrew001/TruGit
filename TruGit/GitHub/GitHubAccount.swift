@@ -222,7 +222,7 @@ struct GitHubAccountView: View {
 
     private var providerIdentity: some View {
         HStack(spacing: zoom(12)) {
-            AuthorAvatar(name: account.login, size: 36, account: true)
+            AuthorAvatar(name: account.login, size: 38)
             VStack(alignment: .leading, spacing: zoom(3)) {
                 HStack(spacing: zoom(8)) {
                     Text(account.login).font(.system(size: zoom(13), weight: .semibold)).lineLimit(1)
@@ -240,7 +240,7 @@ struct GitHubAccountView: View {
     private var accountHeader: some View {
         HStack(spacing: zoom(12)) {
             if account.client != nil {
-                AuthorAvatar(name: account.login, size: 42, account: true)
+                AuthorAvatar(name: account.login, size: 38)
             } else {
                 Image(systemName: "key.fill")
                     .font(.system(size: zoom(21))).foregroundStyle(theme.pull.mint).frame(width: zoom(42), height: zoom(42))

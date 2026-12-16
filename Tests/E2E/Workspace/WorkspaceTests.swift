@@ -220,7 +220,7 @@ final class WorkspaceTests: TruGitUITestCase {
 
     func testSettingsTabsAtEveryZoom() {
         let sections = [("General", "Uncommitted Changes"), ("Git & Commits", "Commit Button Action"),
-                        ("Accounts", "Connected"), ("Appearance", "Default Diff Layout"),
+                        ("Accounts", "Connected"), ("Themes & Avatars", themeNames[0]),
                         ("Shortcuts", "Quick Open / Command Palette")]
         for zoom in [75, 100, 125, 150, 175] {
             launch(at: zoom)
@@ -230,7 +230,8 @@ final class WorkspaceTests: TruGitUITestCase {
             for (name, label) in sections {
                 let button = app.buttons[name]
                 button.click()
-                XCTAssertTrue(app.staticTexts[label].firstMatch.exists || app.staticTexts[label].firstMatch.waitForExistence(timeout: 3))
+                let content = name == "Themes & Avatars" ? app.buttons[label] : app.staticTexts[label].firstMatch
+                XCTAssertTrue(content.exists || content.waitForExistence(timeout: 3))
                 XCTAssertTrue(button.isSelected)
                 XCTAssertTrue(app.buttons["Done"].isHittable)
                 captureTheme("Settings \(zoom) \(name)")
@@ -243,7 +244,7 @@ final class WorkspaceTests: TruGitUITestCase {
     func testSettingsMigratesLastSection() {
         let arguments = app.launchArguments
         for (old, new) in [("Updates", "General"), ("Workspace", "General"), ("GitHub", "Accounts"),
-                           ("Avatars", "Git & Commits"), ("Appearance", "Appearance"), ("Shortcuts", "Shortcuts")] {
+                           ("Avatars", "Themes & Avatars"), ("Appearance", "Themes & Avatars"), ("Shortcuts", "Shortcuts")] {
             app.launchArguments = arguments + ["-settingsSection", old]
             launch()
             clickVisible(app.buttons["Settings"])

@@ -444,7 +444,7 @@ final class HostedReviewTests: TruGitUITestCase {
         openPR()
         let pull = app.buttons["pull-request-42"]
         XCTAssertTrue(pull.waitForExistence(timeout: 5))
-        captureTheme("Pull request author initials")
+        captureTheme("Pull request author avatar")
         pull.rightClick()
         XCTAssertTrue(app.menuItems["Close pull request…"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.menuItems["Assign avatar…"].exists)
