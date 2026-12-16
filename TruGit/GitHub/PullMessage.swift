@@ -5,21 +5,25 @@ struct PullMessage: View {
 
     init(_ source: String) { self.source = source }
 
-    var body: some View {
-        MarkdownMessage(source: source).id(source)
+    // Compare the input when rendering changes, without making the entire
+    // Markdown body part of the lazy stack's view identity.
+    private struct RenderRequest: Equatable {
+        let source: String
+        let theme: AppTheme
     }
-}
 
-private struct MarkdownMessage: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
-    let source: String
+    @State private var rendered: RenderRequest?
     @State private var pages: [[MarkdownBlock]]?
     @State private var visiblePages = 1
 
     var body: some View {
-        LazyVStack(alignment: .leading, spacing: zoom(8)) {
-            if let pages {
+        let request = RenderRequest(source: source, theme: theme)
+        // The conversation already virtualizes threads. Measure the bounded
+        // message pages directly so expanding code doesn't re-estimate nested stacks.
+        return VStack(alignment: .leading, spacing: zoom(8)) {
+            if rendered?.source == source, let pages {
                 ForEach(pages.prefix(visiblePages).indices, id: \.self) { page in
                     ForEach(pages[page].indices, id: \.self) { index in
                         row(pages[page][index])
@@ -33,9 +37,13 @@ private struct MarkdownMessage: View {
                 Color.clear.frame(height: zoom(17)).accessibilityHidden(true)
             }
         }
-        .task(id: theme) {
-            let rendered = await MarkdownBlock.render(source, theme: theme)
-            if !Task.isCancelled { pages = rendered }
+        .task(id: request) {
+            guard request != rendered else { return }
+            let result = await MarkdownBlock.render(request.source, theme: request.theme)
+            guard !Task.isCancelled else { return }
+            if rendered?.source != request.source { visiblePages = 1 }
+            pages = result
+            rendered = request
         }
     }
 

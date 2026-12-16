@@ -57,7 +57,8 @@ private struct PatchEditor: View {
         }
         .background(theme.patch.editor)
         .task(id: RenderRequest(cursor: cursor, theme: theme)) {
-            let result = await PatchPage.render(text, path: path, from: cursor ?? .init(startOf: text), theme: theme)
+            let result = await PatchPage.render(text, path: path, from: cursor ?? .init(startOf: text),
+                                                theme: theme, compact: compact)
             if !Task.isCancelled { page = result }
         }
     }
@@ -500,13 +501,18 @@ struct PatchPage: Sendable {
     let lines: [Line]
 
     // Preserve both line counters if a generated line spans more than one page.
-    nonisolated static func render(_ text: String, path: String, from start: Cursor, theme: AppTheme) async -> Self {
+    nonisolated static func render(_ text: String, path: String, from start: Cursor,
+                                   theme: AppTheme, compact: Bool) async -> Self {
         let syntax = CodeHighlighting(path: path, theme: theme)
         var cursor = start
         var lines: [Line] = []
-        var bytesRemaining = 32_768
+        // Inline code shares the conversation's vertical scroll view. Keep each
+        // expanded comment from measuring a full editor page of selectable text.
+        let lineLimit = compact ? 32 : 180
+        var bytesRemaining = compact ? 8_192 : 32_768
         // Start the next page before a short remaining budget could split a hunk range.
-        while cursor.index < text.endIndex && lines.count < 180 && bytesRemaining >= 128 {
+        while cursor.index < text.endIndex && lines.count < lineLimit && bytesRemaining >= 128 {
+            if Task.isCancelled { break }
             let segment = readSegment(text, at: cursor.index, budget: bytesRemaining)
             let kind = cursor.continuing ?? classify(segment.text)
             if kind == .hunk, cursor.continuing == nil {

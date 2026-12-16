@@ -173,8 +173,8 @@ struct GitHubConnectionStatus: View {
 }
 
 struct GitHubAccountView: View {
+    var inSettings = false
     @Environment(\.appZoomLevel) private var zoom
-    @Environment(AvatarPreferences.self) private var avatars
     @Environment(\.appTheme) private var theme
     @Environment(GitHubAccount.self) private var account
     @State private var token = ""
@@ -185,26 +185,64 @@ struct GitHubAccountView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: zoom(16)) {
+        Group {
+            if inSettings {
+                SettingsGroup(title: "Connected Git Providers") {
+                    accountBody.padding(zoom(14)).buttonStyle(SettingsSecondaryButtonStyle())
+                }
+            } else {
+                accountBody.padding(zoom(22)).frame(width: zoom(440))
+                    .background(theme.pull.rail, in: RoundedRectangle(cornerRadius: zoom(10)))
+            }
+        }
+        .preferredColorScheme(theme.colorScheme)
+        .task { account.restore() }
+    }
+
+    private var accountBody: some View {
+        VStack(alignment: .leading, spacing: zoom(inSettings ? 12 : 16)) {
             if account.restoration == .checking {
                 GitHubConnectionStatus().frame(maxWidth: .infinity)
+            } else if inSettings && account.client != nil && !showsTokenEditor {
+                HStack(spacing: zoom(12)) {
+                    providerIdentity
+                    Spacer(minLength: 0)
+                    accountActions.fixedSize()
+                }
+                if let error = account.error {
+                    Text(error).foregroundStyle(theme.pull.amber).textSelection(.enabled)
+                }
             } else {
                 accountHeader
                 Divider()
                 accountControls
             }
         }
-        .padding(zoom(22)).frame(width: zoom(440)).background(theme.pull.rail, in: RoundedRectangle(cornerRadius: zoom(10)))
-        .preferredColorScheme(theme.colorScheme)
-        .task { account.restore() }
+    }
+
+    private var providerIdentity: some View {
+        HStack(spacing: zoom(12)) {
+            AuthorAvatar(name: account.login, size: 36, account: true)
+            VStack(alignment: .leading, spacing: zoom(3)) {
+                HStack(spacing: zoom(8)) {
+                    Text(account.login).font(.system(size: zoom(13), weight: .semibold)).lineLimit(1)
+                    HStack(spacing: zoom(4)) {
+                        Circle().frame(width: zoom(6), height: zoom(6))
+                        Text("Connected").font(.system(size: zoom(11)))
+                    }.foregroundStyle(theme.pull.mint).fixedSize()
+                }
+                Text("GitHub.com · Token saved in your macOS Keychain")
+                    .font(.system(size: zoom(11.5))).foregroundStyle(theme.workspace.secondary)
+            }
+        }
     }
 
     private var accountHeader: some View {
         HStack(spacing: zoom(12)) {
-            if account.client != nil, let preset = avatars.appearance.preset(for: .github(account.login)) {
-                AvatarArtwork(preset: preset, size: 42)
+            if account.client != nil {
+                AuthorAvatar(name: account.login, size: 42, account: true)
             } else {
-                Image(systemName: account.client == nil ? "key.fill" : "person.crop.circle.badge.checkmark")
+                Image(systemName: "key.fill")
                     .font(.system(size: zoom(21))).foregroundStyle(theme.pull.mint).frame(width: zoom(42), height: zoom(42))
                     .background(theme.pull.mint.opacity(0.12), in: RoundedRectangle(cornerRadius: zoom(10)))
             }
@@ -230,6 +268,11 @@ struct GitHubAccountView: View {
         if let error = account.error, showsTokenEditor || account.restoration == .resolved {
             Text(error).foregroundStyle(theme.pull.amber).textSelection(.enabled)
         }
+        accountActions
+        if inSettings && showsTokenEditor { tokenGuidance }
+    }
+
+    private var accountActions: some View {
         HStack {
             if account.hasStoredToken {
                 Button(zoomed: "Disconnect", progress: account.busy && !showsTokenEditor ? "Disconnecting…" : nil) {
@@ -237,7 +280,7 @@ struct GitHubAccountView: View {
                     Task { await account.disconnect() }
                 }
             }
-            Spacer()
+            if !inSettings || showsTokenEditor || account.client == nil { Spacer() }
             if showsTokenEditor {
                 if editingToken { Button("Cancel", action: clearEditor) }
                 Button(account.busy ? "Connecting…" : account.hasStoredToken ? "Save token" : "Connect") {
@@ -267,15 +310,19 @@ struct GitHubAccountView: View {
                     .textFieldStyle(.plain).padding(zoom(10)).pullCard().accessibilityLabel("Personal access token")
                 Label("Saved in your macOS Keychain", systemImage: "lock").font(zoom.font(.caption)).foregroundStyle(.secondary)
             }
-            VStack(alignment: .leading, spacing: zoom(7)) {
-                Text("Fine-grained token access").font(zoom.font(.callout).weight(.semibold))
-                Text("Select the repositories you want to use.").font(zoom.font(.caption)).foregroundStyle(.secondary)
-                HStack { Text("Pull requests"); Spacer(); Text("Read and write").foregroundStyle(.secondary) }
-                HStack { Text("Contents"); Spacer(); Text("Read for reviews").foregroundStyle(.secondary) }
-                Text("To merge pull requests, set Contents to Read and write.")
-                    .font(zoom.font(.caption)).foregroundStyle(.secondary)
-            }.font(zoom.font(.callout)).padding(zoom(12)).pullCard()
+            if !inSettings { tokenGuidance }
         }
+    }
+
+    private var tokenGuidance: some View {
+        VStack(alignment: .leading, spacing: zoom(7)) {
+            Text("Fine-grained token access").font(zoom.font(.callout).weight(.semibold))
+            Text("Select the repositories you want to use.").font(zoom.font(.caption)).foregroundStyle(.secondary)
+            HStack { Text("Pull requests"); Spacer(); Text("Read and write").foregroundStyle(.secondary) }
+            HStack { Text("Contents"); Spacer(); Text("Read for reviews").foregroundStyle(.secondary) }
+            Text("To merge pull requests, set Contents to Read and write.")
+                .font(zoom.font(.caption)).foregroundStyle(.secondary)
+        }.font(zoom.font(.callout)).padding(zoom(12)).pullCard()
     }
 
     private func clearEditor() {

@@ -1,9 +1,9 @@
 import SwiftUI
 
 struct PullRequestsView: View {
+    @Environment(SettingsPresentation.self) private var settings
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
-    @Environment(AvatarPreferences.self) private var avatars
     let root: URL
     let remotes: [String]
     let branch: String
@@ -12,8 +12,6 @@ struct PullRequestsView: View {
     @Binding var selectedRepo: GitHubRepository?
     let back: () -> Void
     @AppStorage("pullRequestSidebarExpanded") private var showsInbox = true
-    @Environment(\.openSettings) private var openSettings
-    @AppStorage(PreferenceKey.settingsSection) private var settingsSection = SettingsSection.workspace
     @Environment(GitHubAccount.self) private var account
     @State private var repos: [GitHubRepository] = []
     @State private var discovering = true
@@ -119,16 +117,15 @@ struct PullRequestsView: View {
 
     private var accountButton: some View {
         Button {
-            settingsSection = .github
-            openSettings()
+            settings.open(.accounts)
         } label: {
-            if !account.login.isEmpty, let preset = avatars.appearance.preset(for: .github(account.login)) {
+            if !account.login.isEmpty {
                 HStack(spacing: zoom(5)) {
-                    AvatarArtwork(preset: preset, size: 18)
+                    AuthorAvatar(name: account.login, size: 18)
                     Text(account.login).lineLimit(1)
                 }
             } else {
-                Label(account.login.isEmpty ? "Account" : account.login, systemImage: "person.crop.circle")
+                Label("Account", systemImage: "person.crop.circle")
                     .lineLimit(1)
             }
         }
@@ -196,7 +193,6 @@ private struct PullBrowser: View {
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(AvatarPreferences.self) private var avatars
     @Environment(GitHubAccount.self) private var account
     let api: GitHubAPI
     let login: String
@@ -488,11 +484,6 @@ private struct PullBrowser: View {
             return .handled
         }
         .contextMenu {
-            if let login = pull.user?.login {
-                Button("Assign avatar…", systemImage: "person.crop.circle") {
-                    avatars.editing = avatars.target(for: .github(login))
-                }
-            }
             if pull.state == "open" {
                 Button(role: .destructive) { requestClosing(pull.number) } label: {
                     Label("Close pull request…", systemImage: "xmark.circle")

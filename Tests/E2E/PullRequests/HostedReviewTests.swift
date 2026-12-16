@@ -78,7 +78,7 @@ final class HostedReviewTests: TruGitUITestCase {
         screenshot.lifetime = .keepAlways
         add(screenshot)
         clickVisible(app.buttons["Settings"])
-        clickVisible(app.buttons["GitHub"])
+        clickVisible(app.buttons["Accounts"])
         expectText("To receive alerts, allow TruGit in System Settings → Notifications.")
     }
 
@@ -140,11 +140,13 @@ final class HostedReviewTests: TruGitUITestCase {
 
     private func checkReadOnlyActions() {
         openActions()
-        XCTAssertTrue(app.buttons["Open on GitHub"].exists)
+        let openOnGitHub = app.buttons["Open on GitHub"]
+        XCTAssertTrue(openOnGitHub.waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["Approve…"].exists)
         XCTAssertFalse(app.buttons["Merge pull request…"].exists)
         XCTAssertFalse(app.buttons["Close pull request…"].exists)
         app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(openOnGitHub.waitForNonExistence(timeout: 3))
     }
 
     func testMergeConfirmsMethodAndHeadThenRefreshesInbox() throws {
@@ -438,26 +440,15 @@ final class HostedReviewTests: TruGitUITestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [started], timeout: 6), .completed)
     }
 
-    func testAssigningGitHubAuthorAvatarIsLocal() {
+    func testPullRequestMenuOmitsAvatarAssignment() {
         openPR()
         let pull = app.buttons["pull-request-42"]
         XCTAssertTrue(pull.waitForExistence(timeout: 5))
+        captureTheme("Pull request author initials")
         pull.rightClick()
-        app.menuItems["Assign avatar…"].click()
-        expectText("Avatar for author")
-        clickVisible(app.buttons["Nightshift"])
-        clickVisible(app.buttons["Save avatar"])
-        let dismissed = NSPredicate(format: "exists == false")
-        expectation(for: dismissed, evaluatedWith: app.buttons["Save avatar"])
-        waitForExpectations(timeout: 5)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: receipt.path))
-
-        clickVisible(app.buttons["Settings"])
-        clickVisible(app.buttons["Avatars"])
-        clickVisible(app.buttons["Change avatar for author"])
-        clickVisible(app.buttons["Use default"])
-        clickVisible(app.buttons["Save avatar"])
-        XCTAssertFalse(app.buttons["Change avatar for author"].exists)
+        XCTAssertTrue(app.menuItems["Close pull request…"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.menuItems["Assign avatar…"].exists)
+        app.typeKey(.escape, modifierFlags: [])
     }
 
     func testMyReviewFiltersAcrossPagesAndShowsDevin() throws {
@@ -795,6 +786,83 @@ final class HostedReviewTests: TruGitUITestCase {
         expectText("Thread for large review")
     }
 
+    func testExpandedCodePagesWhileReadingReviewComments() throws {
+        let root = repository.root.appendingPathComponent(".git/diagnostics")
+        app.launchEnvironment["TRUGIT_CRASH_TEST_ROOT"] = root.path
+        try writePages { _ in
+            let lines = (1...60).map { "+let value\($0) = \($0)" }.joined(separator: "\n")
+            let comment: [String: Any] = [
+                "id": 3, "user": ["login": "author"], "path": "Sources/Alpha.swift", "line": 60,
+                "body": "Check the last assignment.", "diff_hunk": "@@ -0,0 +1,60 @@\n" + lines
+            ]
+            return ["/repos/example/review/pulls/42/comments||1": ["body": [comment]]]
+        }
+        openPR()
+        clickVisible(app.buttons["Conversation"])
+        expectText("Check the last assignment.")
+        let conversation = app.scrollViews["pull-request-conversation"]
+        let disclosure = conversation.buttons["Code context"]
+        clickVisible(disclosure)
+        expectText("let value1 = 1")
+        XCTAssertFalse(app.staticTexts["let value32 = 32"].exists)
+        clickVisible(app.buttons["Next patch page"])
+        expectText("let value32 = 32")
+        conversation.scroll(byDeltaX: 0, deltaY: -900)
+        expectText("let value60 = 60")
+        expectText("Check the last assignment.")
+        conversation.scroll(byDeltaX: 0, deltaY: 900)
+        clickVisible(app.buttons["Previous patch page"])
+        expectText("let value31 = 31")
+        clickVisible(disclosure)
+        XCTAssertTrue(app.buttons["Next patch page"].waitForNonExistence(timeout: 5))
+        expectText("Check the last assignment.")
+        let reports = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("CrashReports").path)
+        XCTAssertFalse(reports.contains { $0.hasPrefix("Hang-") })
+    }
+
+    func testPullWithManyFolders() throws {
+        let root = repository.root.appendingPathComponent(".git/diagnostics")
+        app.launchEnvironment["TRUGIT_CRASH_TEST_ROOT"] = root.path
+        try writePages { data in
+            let files = try XCTUnwrap(data["files"] as? [[String: Any]])
+            let generated = (0..<3_000).map { index in
+                var file = files[1]
+                file["filename"] = "Sources/Module\(index)/Generated/Output.swift"
+                return file
+            }
+            return ["/repos/example/review/pulls/42/files||1": ["body": generated]]
+        }
+        launch()
+        openPullRequestsWithList()
+        expectText("Sources/Module0/Generated/Output.swift")
+        clickVisible(app.buttons["Next unreviewed"])
+        expectText("Sources/Module1/Generated/Output.swift")
+        let reports = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("CrashReports").path)
+        XCTAssertFalse(reports.contains { $0.hasPrefix("Hang-") })
+    }
+
+    func testLargePullDescriptionWhenOpeningFiles() throws {
+        let root = repository.root.appendingPathComponent(".git/diagnostics")
+        app.launchEnvironment["TRUGIT_CRASH_TEST_ROOT"] = root.path
+        try writePages { data in
+            var pull = try XCTUnwrap(data["pull"] as? [String: Any])
+            let row = "| Dependency | Current | Target | Status | Source | Owner |\n"
+            let rule = "| --- | --- | --- | --- | --- | --- |\n"
+            let details = "| **Library** | 11.1 | 11.2 | Passing | Framework | Team |\n"
+            pull["body"] = "## Release checklist\n\n" + row + rule + String(repeating: details, count: 500)
+            return ["/repos/example/review/pulls/42||1": ["body": pull]]
+        }
+        openPR()
+        clickVisible(app.buttons["Sources/Bravo.swift"])
+        expectText("struct Bravo {}")
+        clickVisible(app.buttons["Conversation"])
+        expectText("Release checklist")
+        clickVisible(app.buttons["Files changed"])
+        expectText("struct Bravo {}")
+        let reports = try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("CrashReports").path)
+        XCTAssertFalse(reports.contains { $0.hasPrefix("Hang-") })
+    }
+
     func testLargePatchAndMissingPatchAreBothNavigable() throws {
         try writePages { data in
             var files = try XCTUnwrap(data["files"] as? [[String: Any]])
@@ -1020,7 +1088,8 @@ final class HostedReviewTests: TruGitUITestCase {
         clickVisible(app.buttons["Replace token…"])
         enter("test-account-token", in: app.secureTextFields["Personal access token"])
         clickVisible(app.buttons["Save token"])
-        expectText("Connected as @new-reviewer")
+        expectText("new-reviewer")
+        clickVisible(app.buttons["Done"])
         let staleResponse = try delayedResponseDeadline(delay)
         XCTAssertGreaterThan(staleResponse.timeIntervalSinceNow, 0, "Switch accounts while the first request is still pending")
         let workspace = app.windows["main"]

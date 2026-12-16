@@ -190,29 +190,30 @@ struct UpdateSettings: View {
     @EnvironmentObject private var updates: AppUpdates
 
     var body: some View {
-        VStack(alignment: .leading, spacing: zoom(16)) {
-            Text("Updates").font(zoom.font(.title2).bold())
-            Text(AppVersion.display).foregroundStyle(.secondary)
-            if updates.configured {
-                VStack(alignment: .leading, spacing: zoom(12)) {
-                    Toggle("Check for updates while TruGit is open", isOn: Binding(get: { updates.checksAutomatically }, set: updates.setChecks))
-                    Toggle("Download and install updates automatically", isOn: Binding(get: { updates.installsAutomatically }, set: updates.setInstalls))
-                        .disabled(!updates.checksAutomatically)
-                }.toggleStyle(.checkbox).padding(zoom(14)).pullCard()
-                HStack(spacing: zoom(12)) {
-                    Button(zoomed: "Check for Updates…", action: updates.check).disabled(!updates.canCheck)
-                    if updates.status != .idle {
-                        Text(updates.status.title).font(zoom.font(.callout)).foregroundStyle(.secondary)
-                    }
+        SettingsGroup(title: "Updates") {
+            SettingsRow(title: AppVersion.display, detail: updates.configured ? nil :
+                "This is a development build. Automatic updates are available in signed distribution builds.") {
+                if updates.configured {
+                    Button(zoomed: "Check for Updates…", action: updates.check)
+                        .buttonStyle(SettingsSecondaryButtonStyle()).disabled(!updates.canCheck)
                 }
-            } else {
-                Text("This is a development build. Automatic updates are available in signed distribution builds.")
-                    .font(zoom.font(.callout)).foregroundStyle(.secondary)
             }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(zoom(22))
+            if updates.configured {
+                if updates.status != .idle {
+                    Text(updates.status.title).font(zoom.font(.callout)).foregroundStyle(.secondary)
+                        .padding(.bottom, zoom(10))
+                }
+                SettingsDivider()
+                SettingsSwitch(title: "Check for updates while TruGit is open",
+                               isOn: Binding(get: { updates.checksAutomatically }, set: updates.setChecks))
+                SettingsDivider()
+                SettingsSwitch(title: "Download and install updates automatically",
+                               isOn: Binding(get: { updates.installsAutomatically }, set: updates.setInstalls))
+                    .disabled(!updates.checksAutomatically)
+            }
+        }
     }
 }
-
 
 struct AppStatusBar: View {
     @Environment(\.appZoomLevel) private var zoom

@@ -34,23 +34,23 @@ class TruGitUITestCase: XCTestCase {
         "Monterey Deep Frost", "Cupertino OLED Pitch", "Sage Botanical", "Rose Quartz Dusk", "High-Contrast Accessibility"
     ]
 
-    func openAppearance() -> XCUIElement {
+    func openAppearance() {
         app.typeKey(",", modifierFlags: .command)
-        if !app.popUpButtons["color-theme-picker"].exists { clickVisible(app.buttons["Appearance"]) }
-        let picker = app.popUpButtons["color-theme-picker"]
-        XCTAssertTrue(picker.waitForExistence(timeout: 5))
-        return picker
+        let appearance = app.buttons["Appearance"]
+        XCTAssertTrue(appearance.exists || appearance.waitForExistence(timeout: 5))
+        if !appearance.isSelected { appearance.click() }
+        let firstTheme = app.buttons[themeNames[0]]
+        XCTAssertTrue(firstTheme.exists || firstTheme.waitForExistence(timeout: 5))
     }
 
     func switchTheme(to name: String, captureSettings: Bool = false) {
-        let picker = openAppearance()
-        clickVisible(picker)
-        app.menuItems[name].click()
-        XCTAssertEqual(picker.value as? String, name)
-        let settings = app.windows.containing(.popUpButton, identifier: "color-theme-picker").firstMatch
-        if captureSettings { captureTheme("Settings " + name, window: settings) }
-        settings.buttons[XCUIIdentifierCloseWindow].click()
-        XCTAssertFalse(picker.exists)
+        openAppearance()
+        let preview = app.buttons[name]
+        preview.click()
+        XCTAssertTrue(preview.isSelected)
+        if captureSettings { captureTheme("Settings " + name) }
+        app.buttons["Done"].click()
+        XCTAssertTrue(!preview.exists || preview.waitForNonExistence(timeout: 5))
     }
 
     func captureTheme(_ name: String, window: XCUIElement? = nil) {

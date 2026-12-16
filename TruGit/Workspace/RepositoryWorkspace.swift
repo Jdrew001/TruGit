@@ -3,6 +3,7 @@ import SwiftUI
 
 struct RepositoryWorkspace: View {
     @Environment(PullMonitor.self) private var pullMonitor
+    @Environment(SettingsPresentation.self) private var settings
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -122,6 +123,13 @@ struct RepositoryWorkspace: View {
             }
         }
         .overlay { if showingCommands { commandPalette } }
+        .onChange(of: settings.isPresented) { _, presented in
+            if presented {
+                activeDropdown = nil
+                showingCommands = false
+                filteringReferences = false
+            }
+        }
         .onExitCommand {
             if showingCommands { setCommandPalette(false) }
             else if activeDropdown != nil { closeDropdown() }
@@ -272,7 +280,7 @@ struct RepositoryWorkspace: View {
             syncControls
             actionsMenu
             commandPaletteButton
-            SettingsLink {
+            Button { settings.open() } label: {
                 Image(systemName: "gearshape")
                     .font(.system(size: zoom(14), weight: .regular))
                     .foregroundStyle(.secondary)
@@ -578,6 +586,8 @@ struct RepositoryWorkspace: View {
     private var workspaceCommands: [WorkspaceCommand] {
         let head = snapshot.repository.headID
         return conflictCommands + [
+            WorkspaceCommand("Open TruGit Settings…", icon: "gearshape", trailingText: "⌘,",
+                             keywords: "preferences appearance accounts") { settings.open() },
             WorkspaceCommand("Show Changes", icon: "square.and.pencil", trailingText: "⌘1",
                              keywords: "status WIP uncommitted working tree") { navigate(to: .changes) },
             WorkspaceCommand("Show History", icon: "clock.arrow.circlepath", trailingText: "⌘2",
@@ -1709,7 +1719,6 @@ private enum BranchDraft {
 
 private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: View {
     @Environment(\.appZoomLevel) private var zoom
-    @Environment(AvatarPreferences.self) private var avatars
     @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private struct LoadRequest: Equatable {
@@ -1995,7 +2004,6 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
 
     private func historyTable(_ graph: CommitGraph, columns: HistoryColumns, viewportWidth: CGFloat) -> some View {
         CommitTable(graph: graph, columns: columns, viewportWidth: viewportWidth, graphOffset: scaledGraphOffset,
-                    avatarAppearance: avatars.appearance, assignAvatar: { avatars.editing = avatars.target(for: $0) },
                     historyScrolled: { historyOffset = $0 }, loadOlderCommits: loadOlderCommits,
                     snapshot: snapshot, unpublishedCommits: unpublishedCommits,
                     selection: $selection, jump: scrollRequest,
@@ -2077,10 +2085,10 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
         let focusedGhost = badge.isUpstreamGhost && selectedReference?.id == badge.reference.id
         let color = snapshot.colors.graphColor(for: badge.ghostOf ?? badge.reference, using: theme)
         let shape = RoundedRectangle(cornerRadius: zoom(5))
-        let background = current ? theme.workspace.commitButton : Color.primary.opacity(0.075)
+        let background = current ? theme.workspace.commitButton : theme.workspace.primary.opacity(0.075)
         return locationLabel(badge)
             .font(.system(size: zoom(11), weight: current ? .medium : .regular, design: .monospaced))
-            .foregroundStyle(current ? theme.workspace.commitButtonLabel : Color.primary.opacity(0.76))
+            .foregroundStyle(current ? theme.workspace.commitButtonLabel : theme.workspace.primary.opacity(0.76))
             .padding(.horizontal, zoom(5))
             .padding(.vertical, zoom(2))
             .background(badge.isUpstreamGhost ? color.opacity(focusedGhost ? 0.15 : 0.04) : background, in: shape)
@@ -2137,7 +2145,6 @@ private struct HistoryView<ReferenceMenu: View, Center: View, Worktree: View>: V
 }
 
 private struct CommitInspector<BranchInfo: View>: View {
-    @Environment(AvatarPreferences.self) private var avatars
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -2303,16 +2310,19 @@ private struct CommitInspector<BranchInfo: View>: View {
     }
 
     private var filesHeading: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: zoom(6)) {
-                filesTitle
-                Spacer(minLength: 0)
-                layoutControls
+        VStack(alignment: .leading, spacing: zoom(8)) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: zoom(6)) {
+                    filesTitle
+                    Spacer(minLength: 0)
+                    fileListOptions
+                }
+                VStack(alignment: .leading, spacing: zoom(6)) {
+                    filesTitle
+                    fileListOptions
+                }
             }
-            VStack(alignment: .leading, spacing: zoom(6)) {
-                filesTitle
-                layoutControls
-            }
+            layoutControls
         }
         .padding(.vertical, zoom(10))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -2400,10 +2410,8 @@ private struct CommitInspector<BranchInfo: View>: View {
     }
 
     private var metadata: some View {
-        HStack(spacing: zoom(5)) {
-            if avatars.appearance.preset(for: commit.avatarIdentity) != nil || AuthorBrand.isDevin(commit.author) {
-                AuthorAvatar(name: commit.author, size: 16, identity: commit.avatarIdentity)
-            }
+        HStack(spacing: zoom(8)) {
+            AuthorAvatar(name: commit.author, size: 16)
             Text(commit.author).help(commit.author)
             if let date = commit.date {
                 metadataSeparator
@@ -2480,20 +2488,9 @@ private struct CommitInspector<BranchInfo: View>: View {
     @ViewBuilder
     private var changedFiles: some View {
         if let displayed {
-            HStack(spacing: zoom(6)) {
-                Button { descending.toggle() } label: {
-                    Image(systemName: descending ? "arrow.up" : "arrow.down")
-                        .frame(width: zoom(18), height: zoom(20))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain).accessibilityLabel("Reverse file order")
-                .help("Reverse file order")
-                if files.isEmpty && !all { Text("No changed files") }
-                Spacer(minLength: 0)
-                Toggle("View all files", isOn: $all).toggleStyle(.checkbox).controlSize(.small)
+            if files.isEmpty && !all {
+                Text("No changed files").font(zoom.font(.caption)).foregroundStyle(theme.workspace.secondary)
             }
-            .font(zoom.font(.caption))
-            .foregroundStyle(.secondary)
             if tree && !displayed.folders.isEmpty {
                 let folders = Set(displayed.folders.keys)
                 let allExpanded = folders.isSubset(of: expanded)
@@ -2510,25 +2507,44 @@ private struct CommitInspector<BranchInfo: View>: View {
         }
     }
 
+    @ViewBuilder
+    private var fileListOptions: some View {
+        if displayed != nil {
+            HStack(spacing: zoom(6)) {
+                Button { descending.toggle() } label: {
+                    Image(systemName: descending ? "arrow.up" : "arrow.down")
+                        .frame(width: zoom(20), height: zoom(22))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).accessibilityLabel("Reverse file order")
+                .help("Reverse file order")
+                Toggle("View all", isOn: $all)
+                    .toggleStyle(.checkbox).controlSize(.small)
+                    .accessibilityLabel("View all files")
+            }
+            .font(.system(size: zoom(11)))
+            .foregroundStyle(theme.workspace.secondary)
+        }
+    }
+
     private var layoutControls: some View {
         HStack(spacing: 0) {
             layoutButton("Path", isTree: false)
             layoutButton("Tree", isTree: true)
         }
         .padding(zoom(2))
-        .background(theme.workspace.history, in: RoundedRectangle(cornerRadius: zoom(6)))
-        .overlay { RoundedRectangle(cornerRadius: zoom(6)).strokeBorder(theme.workspace.divider).allowsHitTesting(false) }
-        .fixedSize()
+        .background(theme.workspace.input, in: RoundedRectangle(cornerRadius: zoom(7)))
+        .overlay { RoundedRectangle(cornerRadius: zoom(7)).strokeBorder(theme.workspace.divider).allowsHitTesting(false) }
     }
 
     private func layoutButton(_ title: String, isTree: Bool) -> some View {
         let selected = tree == isTree
         return Button { tree = isTree } label: {
             Text(title)
-                .font(.system(size: zoom(10.5), weight: .medium))
-                .foregroundStyle(selected ? .primary : .secondary)
-                .frame(width: zoom(40), height: zoom(21))
-                .background(Color.primary.opacity(selected ? 0.12 : 0), in: RoundedRectangle(cornerRadius: zoom(4)))
+                .font(.system(size: zoom(11), weight: .medium))
+                .foregroundStyle(selected ? theme.workspace.primary : theme.workspace.secondary)
+                .frame(maxWidth: .infinity, minHeight: zoom(24))
+                .background(selected ? theme.workspace.segmentActive : .clear, in: RoundedRectangle(cornerRadius: zoom(5)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -2969,10 +2985,10 @@ private struct BranchBadges<Badge: View, Actions: View>: View {
                 .monospacedDigit()
                 .padding(.horizontal, zoom(4))
                 .padding(.vertical, zoom(2))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(theme.workspace.secondary)
                 .background(theme.workspace.selection.opacity(0.65), in: RoundedRectangle(cornerRadius: zoom(4)))
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden)
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
         .fixedSize().layoutPriority(1)
         .accessibilityLabel("Show \(hidden.count) more labels")
         .help("Show other branches and tags at this commit")

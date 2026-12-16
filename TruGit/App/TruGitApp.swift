@@ -7,8 +7,8 @@ struct TruGitApp: App {
     @State private var pullMonitor = PullMonitor()
     @State private var crashes = CrashReports()
     @State private var hangs = HangMonitor()
-    @State private var avatars = AvatarPreferences()
     @State private var model = RepositoryModel()
+    @State private var settings = SettingsPresentation()
     @State private var feedback: FeedbackKind?
     @AppStorage("appZoom") private var zoom = AppZoom.initialValue
     @AppStorage(AppTheme.preferenceKey) private var theme = AppTheme.defaultTheme
@@ -25,6 +25,10 @@ struct TruGitApp: App {
                 CrashNotice(reports: crashes)
                 AppStatusBar(fetchStatus: model.activeFetchStatus) { feedback = $0 }
             }
+            .modifier(SettingsOverlay(settings: settings, theme: $theme, repositoryRoot: model.activeTab?.root) {
+                model.success = .init(message: "Saved TruGit settings")
+            })
+            .environment(settings)
             .onAppear {
                 hangs.start { [crashes] in await crashes.scan() }
             }
@@ -51,10 +55,6 @@ struct TruGitApp: App {
             .environmentObject(updates)
             .environment(github)
             .environment(pullMonitor)
-            .environment(avatars)
-            .onChange(of: github.login, initial: true) { _, login in
-                avatars.githubAuthor = login.isEmpty ? nil : .github(login)
-            }
             .environment(\.appZoom, $zoom)
             .environment(\.appTheme, theme)
             .background(theme.workspace.window.ignoresSafeArea())
@@ -64,45 +64,56 @@ struct TruGitApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1340, height: 800)
         .commands {
+            SettingsCommands(settings: settings)
             CommandGroup(after: .appInfo) {
                 if updates.configured {
                     Button("Check for Updates…", action: updates.check).disabled(!updates.canCheck)
                 }
             }
             CommandGroup(after: .help) {
-                Button("Crash & Hang Reports…") { crashes.showingReports = true }
+                Button("Crash & Hang Reports…") { crashes.showingReports = true }.disabled(settings.isPresented)
                 ForEach(FeedbackKind.allCases) { kind in
-                    Button(kind.title + "…") { feedback = kind }
+                    Button(kind.title + "…") { feedback = kind }.disabled(settings.isPresented)
                 }
             }
-            CommitCommands()
+            CommitCommands(blocked: settings.isPresented)
             AppZoomCommands(zoom: $zoom)
-            ReferenceFilterCommands()
+            ReferenceFilterCommands(blocked: settings.isPresented)
             CommandGroup(replacing: .newItem) {
                 Button("Add Repository…", action: model.openRepository)
                     .keyboardShortcut("o")
-                    .disabled(model.isLoading)
+                    .disabled(settings.isPresented || model.isLoading)
                 Button("Clone Repository…", action: model.showCloneSheet)
-                    .disabled(model.isLoading)
+                    .disabled(settings.isPresented || model.isLoading)
                 Button("Initialize Repository…") { model.chooseFolder(for: .initialize) }
-                    .disabled(model.isLoading)
+                    .disabled(settings.isPresented || model.isLoading)
                 Button("Close Repository Tab", action: model.closeActiveTab)
                     .keyboardShortcut("w")
-                    .disabled(model.activeTab == nil)
+                    .disabled(settings.isPresented || model.activeTab == nil)
                 Button("Refresh", action: model.refresh)
                     .keyboardShortcut("r")
-                    .disabled(model.activeTab == nil || model.isLoading)
+                    .disabled(settings.isPresented || model.activeTab == nil || model.isLoading)
             }
         }
-        Settings {
-            TruGitSettings(selectedTheme: $theme)
-                .appZoomTypography()
-                .environment(\.appZoom, $zoom)
-                .environment(\.appTheme, theme)
-                .environment(github)
-                .environment(pullMonitor)
-                .environment(avatars)
-                .environmentObject(updates)
+    }
+}
+
+private struct SettingsCommands: Commands {
+    @Environment(\.openWindow) private var openWindow
+    let settings: SettingsPresentation
+
+    var body: some Commands {
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") {
+                guard NSApp.keyWindow?.sheetParent == nil, NSApp.keyWindow?.attachedSheet == nil else { return }
+                if settings.isPresented {
+                    settings.close()
+                } else {
+                    openWindow(id: "main")
+                    settings.open()
+                }
+            }
+            .keyboardShortcut(",")
         }
     }
 }
@@ -191,13 +202,14 @@ extension FocusedValues {
 }
 
 private struct ReferenceFilterCommands: Commands {
+    let blocked: Bool
     @FocusedValue(\.filterReferences) private var focus
 
     var body: some Commands {
         CommandGroup(after: .toolbar) {
             Button("Filter References") { focus?() }
                 .keyboardShortcut("f")
-                .disabled(focus == nil)
+                .disabled(blocked || focus == nil)
         }
     }
 }
@@ -214,13 +226,14 @@ extension FocusedValues {
 }
 
 private struct CommitCommands: Commands {
+    let blocked: Bool
     @FocusedValue(\.commitStagedChanges) private var commit
 
     var body: some Commands {
         CommandGroup(after: .saveItem) {
             Button("Commit Staged Changes") { commit?() }
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(commit == nil)
+                .disabled(blocked || commit == nil)
         }
     }
 }

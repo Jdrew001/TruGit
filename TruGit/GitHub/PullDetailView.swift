@@ -18,6 +18,7 @@ struct PullDetailView: View {
     let didMerge: (GitHubPull) -> Void
     @Environment(\.openURL) private var openURL
     @State private var showingActions = false
+    @FocusState private var actionsFocused: Bool
     @State private var mergeTarget: PullMergeTarget?
     @State private var pull: GitHubPull?
     @State private var permissions: PullActionPermissions?
@@ -91,15 +92,19 @@ struct PullDetailView: View {
                 .accessibilityHidden(!showFiles)
                 .disabled(!showFiles)
                 .allowsHitTesting(showFiles)
-            VStack(spacing: 0) {
-                conversationPanel
-                Divider()
-                commentComposer
+            // Delay description layout until Conversation opens. Once loaded, keep
+            // its scroll position and expanded replies when returning to Files.
+            if !showFiles || hasLoadedConversation {
+                VStack(spacing: 0) {
+                    conversationPanel
+                    Divider()
+                    commentComposer
+                }
+                .opacity(showFiles ? 0 : 1)
+                .accessibilityHidden(showFiles)
+                .disabled(showFiles)
+                .allowsHitTesting(!showFiles)
             }
-            .opacity(showFiles ? 0 : 1)
-            .accessibilityHidden(showFiles)
-            .disabled(showFiles)
-            .allowsHitTesting(!showFiles)
         }
         .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: showFiles)
     }
@@ -484,6 +489,11 @@ struct PullDetailView: View {
         .padding(zoom(6))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Pull Request Actions")
+        .focusable()
+        .focusEffectDisabled()
+        .focused($actionsFocused)
+        .onAppear { actionsFocused = true }
+        .onExitCommand { setActions(false) }
     }
 
     private func detailTab(_ name: String, fileTab: Bool, count: Int?) -> some View {
@@ -658,10 +668,21 @@ private struct PullActivityCard: View {
                           systemImage: "chevron.left.forwardslash.chevron.right")
                         .font(zoom.font(.caption).monospaced()).foregroundStyle(theme.pull.blue).textSelection(.enabled)
                     if let hunk = entry.diffHunk, !hunk.isEmpty {
-                        DisclosureGroup("Code context", isExpanded: $expanded) {
-                            if expanded { PatchText(text: hunk, path: path, compact: true) }
+                        Button {
+                            expanded.toggle()
+                        } label: {
+                            HStack(spacing: zoom(4)) {
+                                Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                                    .frame(width: zoom(10))
+                                Text("Code context")
+                            }
+                            .contentShape(Rectangle())
                         }
-                            .font(zoom.font(.caption))
+                        .buttonStyle(.plain)
+                        .font(zoom.font(.caption))
+                        .accessibilityLabel("Code context")
+                        .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+                        if expanded { PatchText(text: hunk, path: path, compact: true) }
                     }
                 }
                 if let body = entry.body, !body.isEmpty { PullMessage(body) }

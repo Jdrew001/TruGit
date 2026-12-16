@@ -269,8 +269,6 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
     let columns: HistoryColumns
     let viewportWidth: CGFloat
     @Binding var graphOffset: CGFloat
-    let avatarAppearance: AvatarAppearance
-    let assignAvatar: (AvatarIdentity) -> Void
     let historyScrolled: (CGFloat) -> Void
     let loadOlderCommits: () -> Void
     let snapshot: RepositorySnapshot
@@ -348,7 +346,6 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
         let zoomChanged = previousZoom != zoom
         let scrollOrigin = scroll.contentView.bounds.origin
         let actionsChanged = coordinator.parent.canAct != canAct
-        let avatarsChanged = coordinator.parent.avatarAppearance != avatarAppearance
         let focusedReferenceChanged = coordinator.parent.focusedReferenceID != focusedReferenceID
         let stashSelectionChanged = coordinator.selectedStashID != selection?.stashID
         coordinator.selectedStashID = selection?.stashID
@@ -389,7 +386,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                 coordinator.badgesByCommit[commit]?.contains { $0.id == promotion.badgeID } == true
             }
             table.reloadData()
-        } else if actionsChanged || themeChanged || avatarsChanged || zoomChanged || focusedReferenceChanged {
+        } else if actionsChanged || themeChanged || zoomChanged || focusedReferenceChanged {
             // Hosted badges capture their colors and actions when their row is configured.
             table.reloadData()
         } else if layoutChanged || offsetChanged || stashSelectionChanged {
@@ -555,9 +552,11 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
             cell.configure(item, columns: parent.columns,
                            head: item.id == parent.snapshot.repository.headID, theme: parent.theme,
                            unpublished: parent.unpublishedCommits.contains(item.id),
-                           preset: parent.avatarAppearance.preset(for: item.commit.avatarIdentity),
                            badges: badges.isEmpty ? nil : AnyView(parent.badges(badges, referencePromotion(at: item.id))
-                            .environment(\.appZoom, .constant(parent.zoom)).id(item.id)))
+                            .environment(\.appZoom, .constant(parent.zoom))
+                            .environment(\.appTheme, parent.theme)
+                            .environment(\.colorScheme, parent.theme.colorScheme)
+                            .id(item.id)))
             cell.configureStashBadge(graph.stashesByBase[item.id] ?? [], selectedID: selectedStashID,
                                      open: { [weak self] badge in self?.openStashes(for: item.commit, from: badge) },
                                      menu: { [weak self] stashes in self?.stashBadgeMenu(for: stashes) })
@@ -667,7 +666,8 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                                      }, dismiss: { [weak self] in self?.stashPopover.close() })
             stashPopover.behavior = .transient
             stashPopover.contentViewController = NSHostingController(rootView: picker
-                .environment(\.appZoom, .constant(zoom)).environment(\.appTheme, parent.theme))
+                .environment(\.appZoom, .constant(zoom)).environment(\.appTheme, parent.theme)
+                .environment(\.colorScheme, parent.theme.colorScheme))
             stashPopoverAnchor = badge
             stashPopover.show(relativeTo: badge.bounds, of: badge, preferredEdge: .maxY)
         }
@@ -789,20 +789,7 @@ struct CommitTable<Badges: View>: NSViewRepresentable {
                 item.isEnabled = !choices.isEmpty
                 menu.addItem(item)
             }
-            if clicked == nil, let index = parent.graph.indexByID[point.oid] {
-                let identity = parent.graph.rows[index].commit.avatarIdentity
-                menu.addItem(.separator())
-                let avatar = NSMenuItem(title: "Assign avatar…", action: #selector(openAvatarPicker(_:)), keyEquivalent: "")
-                avatar.target = self
-                avatar.representedObject = identity
-                menu.addItem(avatar)
-            }
             return menu
-        }
-
-        @objc private func openAvatarPicker(_ item: NSMenuItem) {
-            guard let identity = item.representedObject as? AvatarIdentity else { return }
-            parent.assignAvatar(identity)
         }
 
         private func pinMenuItem(_ branch: RepositoryReference, includeName: Bool) -> NSMenuItem {
@@ -871,7 +858,7 @@ private final class HistoryRowView: NSTableRowView {
     override func drawBackground(in dirtyRect: NSRect) {
         super.drawBackground(in: dirtyRect)
         if pointerOver && !isSelected {
-            NSColor.labelColor.withAlphaComponent(0.035).setFill()
+            NSColor(theme.workspace.primary).withAlphaComponent(0.035).setFill()
             bounds.fill()
         }
         NSColor(theme.workspace.subtle).setFill()
@@ -1072,16 +1059,6 @@ final class HistoryTableView: NSTableView {
 // Plain commit rows reuse the same two labels and draw their graph directly.
 // Only rows carrying interactive branch or tag badges need a hosting view.
 private final class CommitCell: NSTableCellView {
-    private static let devinGlyph: NSImage? = {
-        guard let mark = NSImage(named: AuthorBrand.devinMark) else { return nil }
-        return NSImage(size: mark.size, flipped: false) { rect in
-            mark.draw(in: rect)
-            NSColor.white.setFill()
-            rect.fill(using: .sourceIn)
-            return true
-        }
-    }()
-
     private let subject = NSTextField(labelWithString: "")
     private let publication = NSTextField(labelWithString: "Unpushed")
     private let author = NSTextField(labelWithString: "")
@@ -1091,9 +1068,7 @@ private final class CommitCell: NSTableCellView {
     private var row: CommitGraph.Row?
     private var head = false
     private var unpublished = false
-    private var hasAvatar: Bool { customAvatar != nil || authorGlyph != nil }
-    private var authorGlyph: NSImage?
-    private var customAvatar: NSImage?
+    private var authorInitials: NSAttributedString?
     private var theme = AppTheme.defaultTheme
     var graphSelected = false {
         didSet {
@@ -1122,14 +1097,16 @@ private final class CommitCell: NSTableCellView {
     required init?(coder: NSCoder) { nil }
 
     func configure(_ row: CommitGraph.Row, columns: HistoryColumns, head: Bool, theme: AppTheme, unpublished: Bool,
-                   preset: AvatarPreset?, badges: AnyView?) {
+                   badges: AnyView?) {
         self.columns = columns
         self.row = row
         self.head = head
         self.theme = theme
         self.unpublished = unpublished
-        customAvatar = preset.flatMap { NSImage(named: $0.assetName) }
-        authorGlyph = AuthorBrand.isDevin(row.commit.author) ? Self.devinGlyph : nil
+        authorInitials = NSAttributedString(string: AuthorAvatar.initials(for: row.commit.author), attributes: [
+            .font: NSFont.systemFont(ofSize: zoom(8.5), weight: .semibold),
+            .foregroundColor: NSColor(theme.workspace.primary).withAlphaComponent(0.8)
+        ])
         subject.font = .systemFont(ofSize: zoom(12.5), weight: .regular)
         publication.font = .monospacedSystemFont(ofSize: zoom(10.5), weight: .regular)
         subject.textColor = NSColor(theme.workspace.primary)
@@ -1193,7 +1170,7 @@ private final class CommitCell: NSTableCellView {
     func updateStashSelection(_ selectedID: String?) {
         guard let stashBadge else { return }
         let selected = stashBadge.stashes.contains { $0.id == selectedID }
-        stashBadge.setHighlight(selected, accent: NSColor(theme.workspace.accent))
+        stashBadge.setHighlight(selected, theme: theme)
     }
 
     override func layout() {
@@ -1204,7 +1181,7 @@ private final class CommitCell: NSTableCellView {
         let messageX = c.graphRange.upperBound
         host?.frame = CGRect(x: c.referenceInset, y: zoom(3), width: c.referenceLabelWidth, height: bounds.height - zoom(6))
         layoutMessage(from: messageX + zoom(5), to: messageX + c.message - zoom(5), y: y, height: textHeight)
-        let authorInset = zoom(hasAvatar ? 25 : 5)
+        let authorInset = zoom(29)
         let authorX = messageX + c.message + authorInset
         author.frame = CGRect(x: authorX, y: y, width: max(0, c.author - authorInset - zoom(6)), height: textHeight)
         date.frame = CGRect(x: messageX + c.message + c.author + zoom(4), y: y,
@@ -1262,9 +1239,7 @@ private final class CommitCell: NSTableCellView {
         super.draw(dirtyRect)
         guard let row, let cg = NSGraphicsContext.current?.cgContext else { return }
         drawGraph(of: row, in: cg)
-        if hasAvatar {
-            drawAuthorAvatar(at: CGPoint(x: author.frame.minX - zoom(11), y: bounds.midY), in: cg)
-        }
+        drawAuthorAvatar(at: CGPoint(x: author.frame.minX - zoom(16), y: bounds.midY), in: cg)
     }
 
     private func drawGraph(of row: CommitGraph.Row, in cg: CGContext) {
@@ -1332,30 +1307,17 @@ private final class CommitCell: NSTableCellView {
     private func drawAuthorAvatar(at center: CGPoint, in cg: CGContext) {
         let radius = zoom(8)
         let background = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
-        cg.setFillColor(NSColor.labelColor.withAlphaComponent(0.12).cgColor)
+        cg.setFillColor(NSColor(theme.workspace.primary).withAlphaComponent(0.1).cgColor)
         cg.fillEllipse(in: background)
-        if let customAvatar {
-            drawCustomAvatar(customAvatar, at: center, radius: radius, in: cg)
-        } else if let authorGlyph {
-            drawAuthorGlyph(authorGlyph, at: center, size: zoom(10))
+        if let authorInitials {
+            let size = authorInitials.size()
+            let scale = min(1, zoom(14) / max(1, size.width))
+            cg.saveGState()
+            cg.translateBy(x: center.x, y: center.y)
+            cg.scaleBy(x: scale, y: scale)
+            authorInitials.draw(at: NSPoint(x: -size.width / 2, y: -size.height / 2))
+            cg.restoreGState()
         }
-    }
-
-    private func drawCustomAvatar(_ avatar: NSImage, at center: CGPoint, radius: CGFloat, in cg: CGContext) {
-        let rect = NSRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
-        cg.saveGState()
-        cg.addEllipse(in: rect)
-        cg.clip()
-        avatar.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-        cg.restoreGState()
-    }
-
-    private func drawAuthorGlyph(_ glyph: NSImage, at center: CGPoint, size: CGFloat) {
-        let scale = size / max(glyph.size.width, glyph.size.height)
-        let width = glyph.size.width * scale
-        let height = glyph.size.height * scale
-        let rect = NSRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
-        glyph.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
     }
 }
 
@@ -1401,9 +1363,9 @@ private final class CommitStashBadge: NSButton {
         return zoom(stashes.count < 10 ? 36 : 46)
     }
 
-    func setHighlight(_ selected: Bool, accent: NSColor) {
-        contentTintColor = selected ? accent : .secondaryLabelColor
-        layer?.backgroundColor = (selected ? accent.withAlphaComponent(0.17) : NSColor.labelColor.withAlphaComponent(0.075)).cgColor
+    func setHighlight(_ selected: Bool, theme: AppTheme) {
+        contentTintColor = NSColor(selected ? theme.workspace.accentText : theme.workspace.secondary)
+        layer?.backgroundColor = NSColor(selected ? theme.workspace.selection : theme.workspace.primary.opacity(0.075)).cgColor
         setAccessibilityValue(selected ? "Selected" : nil)
     }
 
@@ -1596,6 +1558,7 @@ private struct WorkingTreeRow: View {
             Spacer(minLength: 0)
         }
         .font(.system(size: zoom(11), weight: .medium))
+        .foregroundStyle(theme.workspace.primary)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("WIP, uncommitted changes")

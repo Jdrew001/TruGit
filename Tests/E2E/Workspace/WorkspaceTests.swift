@@ -150,32 +150,122 @@ final class WorkspaceTests: TruGitUITestCase {
     func testSettingsSectionsAndDevelopmentUpdateStatus() {
         launch(at: 150)
         clickVisible(app.buttons["Settings"])
-        clickVisible(app.buttons["Workspace"])
-        expectText("File lists")
-        clickVisible(app.buttons["GitHub"])
-        expectText("GitHub account")
+        clickVisible(app.buttons["General"])
+        expectText("Uncommitted Changes")
+        expectText("This is a development build. Automatic updates are available in signed distribution builds.")
+        clickVisible(app.buttons["Accounts"])
+        expectText("Connected")
         XCTAssertFalse(app.secureTextFields["Personal access token"].exists)
         clickVisible(app.buttons["Replace token…"])
         expectText("Personal access token")
-        clickVisible(app.buttons["Updates"])
-        expectText("This is a development build. Automatic updates are available in signed distribution builds.")
+        clickVisible(app.buttons["Cancel"])
+        XCTAssertTrue(app.secureTextFields["Personal access token"].waitForNonExistence(timeout: 5))
+    }
+
+    func testSettingsPanelPresentationAndDismissal() {
+        launch()
+        let title = app.staticTexts["TruGit Settings"]
+        let window = app.windows.firstMatch
+        let count = app.windows.count
+        app.typeKey(",", modifierFlags: .command)
+        expectText("TruGit Settings")
+        XCTAssertEqual(app.windows.count, count)
+        clickVisible(app.buttons["Shortcuts"])
+        app.typeKey("k", modifierFlags: .command)
+        app.typeKey("w", modifierFlags: .command)
+        XCTAssertFalse(app.textFields["workspace-command-search"].exists)
+        expectText("Open TruGit Settings")
+        app.typeKey(.escape, modifierFlags: [])
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.tables["Commit history"].waitForExistence(timeout: 5))
+
+        app.typeKey("k", modifierFlags: .command)
+        let search = app.textFields["workspace-command-search"]
+        enter("Open TruGit Settings", in: search)
+        search.typeKey(.return, modifierFlags: [])
+        expectText("Open TruGit Settings")
+        window.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).click()
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(search.exists)
+
+        clickVisible(app.buttons["Settings"])
+        clickVisible(app.buttons["Close Settings"])
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        app.typeKey(",", modifierFlags: .command)
+        expectText("TruGit Settings")
+        app.typeKey(",", modifierFlags: .command)
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+        app.menuBars.menuBarItems["TruGit"].click()
+        app.menuItems["Settings…"].click()
+        clickVisible(app.buttons["Done"])
+        expectText("Saved TruGit settings")
+        XCTAssertTrue(title.waitForNonExistence(timeout: 5))
+    }
+
+    func testSettingsGearInScrolledWorkspaceAtMaximumZoom() {
+        launch(at: 175)
+        let gear = app.buttons["Settings"]
+        let window = app.windows.firstMatch
+        XCTAssertTrue(gear.waitForExistence(timeout: 5))
+        if !window.frame.contains(gear.frame) {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05))
+                .scroll(byDeltaX: -1000, deltaY: 0)
+        }
+        XCTAssertTrue(gear.isHittable)
+        gear.click()
+        expectText("TruGit Settings")
+        XCTAssertTrue(window.frame.contains(app.buttons["Done"].frame))
+        app.buttons["Done"].click()
+    }
+
+    func testSettingsTabsAtEveryZoom() {
+        let sections = [("General", "Uncommitted Changes"), ("Git & Commits", "Commit Button Action"),
+                        ("Accounts", "Connected"), ("Appearance", "Default Diff Layout"),
+                        ("Shortcuts", "Quick Open / Command Palette")]
+        for zoom in [75, 100, 125, 150, 175] {
+            launch(at: zoom)
+            // The toolbar may be outside the horizontal viewport at maximum zoom.
+            app.typeKey(",", modifierFlags: .command)
+            expectText("TruGit Settings")
+            for (name, label) in sections {
+                let button = app.buttons[name]
+                button.click()
+                XCTAssertTrue(app.staticTexts[label].firstMatch.exists || app.staticTexts[label].firstMatch.waitForExistence(timeout: 3))
+                XCTAssertTrue(button.isSelected)
+                XCTAssertTrue(app.buttons["Done"].isHittable)
+                captureTheme("Settings \(zoom) \(name)")
+            }
+            clickVisible(app.buttons["Done"])
+            app.terminate()
+        }
+    }
+
+    func testSettingsMigratesLastSection() {
+        let arguments = app.launchArguments
+        for (old, new) in [("Updates", "General"), ("Workspace", "General"), ("GitHub", "Accounts"),
+                           ("Avatars", "Git & Commits"), ("Appearance", "Appearance"), ("Shortcuts", "Shortcuts")] {
+            app.launchArguments = arguments + ["-settingsSection", old]
+            launch()
+            clickVisible(app.buttons["Settings"])
+            expectText("TruGit Settings")
+            XCTAssertTrue(app.buttons[new].isSelected)
+            app.terminate()
+        }
     }
 
     func testColorThemePersistsAndCanBeReverted() {
         launch()
-        let picker = openAppearance()
-        clickVisible(picker)
-        let themes = app.menus.containing(.menuItem, identifier: "Sequoia Obsidian").firstMatch
-        XCTAssertEqual(themes.menuItems.allElementsBoundByIndex.map(\.title), themeNames)
-        app.menuItems["Sonoma Daylight"].click()
-        XCTAssertEqual(picker.value as? String, "Sonoma Daylight")
+        openAppearance()
+        for name in themeNames { XCTAssertTrue(app.buttons[name].isHittable, name) }
+        app.buttons["Sonoma Daylight"].click()
+        XCTAssertTrue(app.buttons["Sonoma Daylight"].isSelected)
         app.terminate()
 
         launch()
-        XCTAssertEqual(openAppearance().value as? String, "Sonoma Daylight")
-        clickVisible(picker)
-        app.menuItems["Sequoia Obsidian"].click()
-        XCTAssertEqual(picker.value as? String, "Sequoia Obsidian")
+        openAppearance()
+        XCTAssertTrue(app.buttons["Sonoma Daylight"].isSelected)
+        app.buttons["Sequoia Obsidian"].click()
+        XCTAssertTrue(app.buttons["Sequoia Obsidian"].isSelected)
     }
 
     func testRetiredAndInvalidThemesFallBackToSequoia() {
@@ -183,12 +273,15 @@ final class WorkspaceTests: TruGitUITestCase {
         for id in ["trugit", "cyberpunk2077", "unknown-theme"] {
             app.launchArguments = arguments + ["-appTheme", id]
             launch()
-            XCTAssertEqual(openAppearance().value as? String, "Sequoia Obsidian")
+            openAppearance()
+            XCTAssertTrue(app.buttons["Sequoia Obsidian"].isSelected)
             app.terminate()
         }
     }
 
     func testEveryThemeKeepsSelectedCommit() throws {
+        // Exercise a secondary reference on the selected row as well as the checked-out badge.
+        try repository.git("branch", "release")
         try repository.git("commit", "--allow-empty", "-m", "Second commit")
         launch()
         clickVisible(app.tables["Commit history"].staticTexts["Baseline"].firstMatch)
@@ -198,6 +291,8 @@ final class WorkspaceTests: TruGitUITestCase {
         for name in themeNames.dropFirst() + ["Sequoia Obsidian"] {
             switchTheme(to: name, captureSettings: true)
             XCTAssertTrue(hash.exists)
+            // The accessibility tree drops the panel before its 300 ms fade finishes.
+            RunLoop.current.run(until: Date().addingTimeInterval(0.4))
             captureTheme("History " + name)
         }
     }
@@ -247,6 +342,10 @@ final class WorkspaceTests: TruGitUITestCase {
     func testCloseLastTabAndCancelEmptyClone() {
         launch()
         app.typeKey("w", modifierFlags: .command)
+        expectText("Add a Git Repository")
+        clickVisible(app.buttons["Settings"])
+        expectText("TruGit Settings")
+        clickVisible(app.buttons["Done"])
         expectText("Add a Git Repository")
         clickVisible(app.buttons["Clone Repository…"])
         XCTAssertFalse(app.buttons["Clone"].isEnabled)

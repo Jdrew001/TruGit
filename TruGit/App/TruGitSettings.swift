@@ -13,78 +13,502 @@ enum PreferenceKey {
 }
 
 enum SettingsSection: String, CaseIterable {
-    case workspace = "Workspace"
+    case general = "General"
+    case git = "Git & Commits"
+    case accounts = "Accounts"
     case appearance = "Appearance"
-    case avatars = "Avatars"
-    case github = "GitHub"
-    case updates = "Updates"
     case shortcuts = "Shortcuts"
 
     var icon: String {
         switch self {
-        case .workspace: "rectangle.split.3x1"
-        case .appearance: "circle.lefthalf.filled"
-        case .avatars: "person.crop.circle"
-        case .github: "key.horizontal"
-        case .updates: "arrow.down.circle"
-        case .shortcuts: "keyboard"
+        case .general: "gearshape"
+        case .git: "circlebadge"
+        case .accounts: "globe"
+        case .appearance: "sparkles"
+        case .shortcuts: "command"
         }
     }
 }
 
-struct TruGitSettings: View {
+@MainActor @Observable
+final class SettingsPresentation {
+    private(set) var isPresented = false
+    var section: SettingsSection {
+        didSet { UserDefaults.standard.set(section.rawValue, forKey: PreferenceKey.settingsSection) }
+    }
+
+    init() {
+        let saved = UserDefaults.standard.string(forKey: PreferenceKey.settingsSection)
+        switch saved {
+        case "Avatars": section = .git
+        case "GitHub": section = .accounts
+        default: section = SettingsSection(rawValue: saved ?? "") ?? .general
+        }
+        if let saved, saved != section.rawValue {
+            UserDefaults.standard.set(section.rawValue, forKey: PreferenceKey.settingsSection)
+        }
+    }
+
+    func open(_ destination: SettingsSection? = nil) {
+        if let destination { section = destination }
+        isPresented = true
+    }
+
+    func close() { isPresented = false }
+}
+
+struct SettingsOverlay: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    let settings: SettingsPresentation
+    @Binding var theme: AppTheme
+    let repositoryRoot: URL?
+    let onDone: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .disabled(settings.isPresented)
+            .allowsHitTesting(!settings.isPresented)
+            .accessibilityHidden(settings.isPresented)
+            .blur(radius: settings.isPresented && !reduceTransparency ? 2 : 0)
+            .overlay {
+                if settings.isPresented {
+                    ZStack {
+                        Color.black.opacity(0.55)
+                            .onTapGesture(perform: settings.close)
+                            .accessibilityHidden(true)
+                        TruGitSettings(selectedTheme: $theme, repositoryRoot: repositoryRoot, onDone: onDone)
+                            .padding(16)
+                            .appZoomTypography()
+                    }
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+                }
+            }
+            .animation(WorkspaceMotion.panel(reduceMotion: reduceMotion), value: settings.isPresented)
+    }
+}
+
+private struct TruGitSettings: View {
+    @Environment(SettingsPresentation.self) private var settings
     @Environment(\.appZoomLevel) private var zoom
     @Environment(\.appTheme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Binding var selectedTheme: AppTheme
-    @AppStorage(PreferenceKey.settingsSection) private var section = SettingsSection.workspace
+    let repositoryRoot: URL?
+    let onDone: () -> Void
+    @State private var hovered: SettingsSection?
+    @FocusState private var focused: Bool
+    @Namespace private var selection
 
     var body: some View {
-        let selection = section
+        let shape = RoundedRectangle(cornerRadius: zoom(16))
         VStack(spacing: 0) {
-            HStack(spacing: zoom(6)) {
-                ForEach(SettingsSection.allCases, id: \.self) { item in
-                    let selected = selection == item
-                    Button { section = item } label: {
-                        VStack(spacing: zoom(4)) {
-                            Image(systemName: item.icon)
-                                .font(.system(size: zoom(16), weight: .medium))
-                                .foregroundStyle(selected ? theme.workspace.accent : .secondary)
-                            Text(item.rawValue)
-                                .font(.system(size: zoom(11), weight: .medium))
-                        }
-                        .frame(width: zoom(86), height: zoom(45))
-                        .foregroundStyle(selected ? .primary : .secondary)
-                        .background(selected ? theme.workspace.segmentActive : Color.clear, in: RoundedRectangle(cornerRadius: zoom(9)))
-                        .contentShape(Rectangle())
-                    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
-                }
+            VStack(spacing: zoom(10)) {
+                titleBar
+                tabs
             }
-            .padding(.vertical, zoom(9)).frame(maxWidth: .infinity).background(theme.pull.rail)
-            .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: selection)
-            theme.workspace.divider.frame(height: 1)
+            .padding(.horizontal, zoom(16))
+            .padding(.top, zoom(12))
+            .padding(.bottom, zoom(10))
+            .background(theme.workspace.primary.opacity(0.025))
+            SettingsDivider()
             ScrollView {
-                switch selection {
-                case .workspace: WorkspaceSettings().padding(zoom(22))
-                case .appearance: AppearanceSettings(theme: $selectedTheme).padding(zoom(22))
-                case .avatars: AvatarSettings().padding(zoom(22))
-                case .github:
-                    VStack(spacing: zoom(16)) {
-                        GitHubAccountView()
+                VStack(alignment: .leading, spacing: zoom(16)) {
+                    switch settings.section {
+                    case .general:
+                        FileListSettings()
+                        UpdateSettings()
+                    case .git:
+                        CommitSettings(repositoryRoot: repositoryRoot)
+                    case .accounts:
+                        GitHubAccountView(inSettings: true)
                         PullRequestSettings()
+                    case .appearance:
+                        AppearanceSettings(theme: $selectedTheme)
+                    case .shortcuts:
+                        ShortcutSettings()
                     }
-                    .padding(zoom(16))
-                case .updates: UpdateSettings()
-                case .shortcuts: ShortcutSettings().padding(zoom(22))
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(zoom(20))
             }
-            .frame(maxWidth: .infinity)
+            .id(settings.section)
+            .scrollBounceBehavior(.basedOnSize)
+            SettingsDivider()
+            footer
         }
         .font(.system(size: zoom(12.5)))
-        .frame(width: zoom(680), height: zoom(500))
-        .background(theme.pull.canvas)
-        .tint(theme.workspace.accent)
-        .preferredColorScheme(theme.colorScheme)
+        .foregroundStyle(theme.workspace.primary)
+        .frame(maxWidth: zoom(680), maxHeight: zoom(500))
+        .background(reduceTransparency ? theme.workspace.panel : theme.workspace.elevated)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(theme.workspace.primary.opacity(0.14)).allowsHitTesting(false) }
+        .shadow(color: .black.opacity(0.65), radius: zoom(45), y: zoom(28))
+        .contentShape(shape)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onAppear { focused = true }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("settings-panel")
+        .accessibilityAddTraits(.isModal)
+    }
+
+    private var titleBar: some View {
+        ZStack {
+            Text("TruGit Settings").font(.system(size: zoom(12.5), weight: .semibold))
+            HStack(spacing: zoom(8)) {
+                Button(action: settings.close) {
+                    trafficLight(Color(red: 1, green: 95/255, blue: 87/255))
+                        .padding(zoom(6)).contentShape(Rectangle())
+                }
+                .padding(-zoom(6))
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityLabel("Close Settings")
+                .help("Close Settings")
+                trafficLight(Color(red: 254/255, green: 188/255, blue: 46/255)).accessibilityHidden(true)
+                trafficLight(Color(red: 40/255, green: 200/255, blue: 64/255)).accessibilityHidden(true)
+                Spacer()
+                SettingsKeycap(keys: "⌘,", compact: true)
+            }
+        }
+        .frame(height: zoom(19))
+    }
+
+    private func trafficLight(_ color: Color) -> some View {
+        Circle().fill(color)
+            .frame(width: zoom(12), height: zoom(12))
+            .overlay { Circle().stroke(.black.opacity(0.3), lineWidth: 1) }
+    }
+
+    private var tabs: some View {
+        HStack(spacing: zoom(6)) {
+            ForEach(SettingsSection.allCases, id: \.self) { item in
+                let active = settings.section == item
+                let shape = RoundedRectangle(cornerRadius: zoom(12))
+                Button { settings.section = item } label: {
+                    VStack(spacing: zoom(4)) {
+                        Image(systemName: item.icon)
+                            .font(.system(size: zoom(16)))
+                            .background {
+                                if item == .git {
+                                    HStack(spacing: zoom(10)) {
+                                        Rectangle()
+                                        Rectangle()
+                                    }.frame(width: zoom(17), height: zoom(1.5))
+                                }
+                            }
+                            .frame(height: zoom(16))
+                            .foregroundStyle(active ? theme.workspace.accentText : theme.workspace.secondary)
+                        Text(item.rawValue)
+                            .font(.system(size: zoom(11), weight: .medium))
+                            .frame(minHeight: zoom(16.5))
+                            .foregroundStyle(active || hovered == item ? theme.workspace.primary : theme.workspace.secondary)
+                    }
+                    .padding(.horizontal, zoom(14)).padding(.vertical, zoom(6))
+                    .background {
+                        if active {
+                            shape.fill(theme.workspace.segmentActive)
+                                .overlay { shape.strokeBorder(theme.workspace.divider) }
+                                .matchedGeometryEffect(id: "selectedTab", in: selection)
+                        } else if hovered == item {
+                            shape.fill(theme.workspace.subtle)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .onHover { inside in
+                    if inside { hovered = item } else if hovered == item { hovered = nil }
+                }
+                .accessibilityLabel(item.rawValue)
+                .accessibilityAddTraits(active ? .isSelected : [])
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: settings.section)
+    }
+
+    private var footer: some View {
+        HStack {
+            Text("Preferences are saved automatically on this Mac.")
+                .font(.system(size: zoom(11))).foregroundStyle(theme.workspace.secondary)
+            Spacer()
+            Button {
+                settings.close()
+                onDone()
+            } label: {
+                Text("Done").font(.system(size: zoom(12), weight: .medium))
+                    .padding(.horizontal, zoom(14)).padding(.vertical, zoom(5))
+                    .foregroundStyle(theme.workspace.commitButtonLabel)
+                    .background(theme.workspace.accent, in: Capsule())
+                    .contentShape(Capsule())
+            }.buttonStyle(.plain)
+        }
+        .padding(.horizontal, zoom(16)).padding(.vertical, zoom(10))
+        .background(theme.workspace.primary.opacity(0.02))
+    }
+}
+
+struct SettingsDivider: View {
+    @Environment(\.appTheme) private var theme
+    var body: some View { theme.workspace.divider.frame(height: 1) }
+}
+
+struct SettingsGroup<Content: View>: View {
+    @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.appTheme) private var theme
+    let title: String
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: zoom(12))
+        VStack(alignment: .leading, spacing: zoom(6)) {
+            Text(title).textCase(.uppercase).tracking(zoom(0.63))
+                .font(.system(size: zoom(10.5), weight: .semibold))
+                .frame(minHeight: zoom(16))
+                .foregroundStyle(theme.workspace.secondary)
+                .padding(.horizontal, zoom(4))
+                .accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0) { content() }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(theme.workspace.card, in: shape)
+                .overlay { shape.strokeBorder(theme.workspace.divider).allowsHitTesting(false) }
+        }
+    }
+}
+
+struct SettingsRow<Control: View>: View {
+    @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.appTheme) private var theme
+    let title: String
+    var detail: String? = nil
+    @ViewBuilder let control: () -> Control
+
+    var body: some View {
+        HStack(spacing: zoom(12)) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title).frame(minHeight: zoom(19))
+                if let detail {
+                    Text(detail).font(.system(size: zoom(11))).foregroundStyle(theme.workspace.secondary)
+                        .frame(minHeight: zoom(16.5))
+                }
+            }.fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            control().fixedSize()
+        }
+        .padding(.horizontal, zoom(14))
+        .padding(.vertical, zoom(10))
+    }
+}
+
+struct SettingsSwitch: View {
+    let title: String
+    var detail: String? = nil
+    @Binding var isOn: Bool
+
+    var body: some View {
+        SettingsRow(title: title, detail: detail) {
+            Toggle(title, isOn: $isOn)
+                .labelsHidden().accessibilityLabel(title)
+                .toggleStyle(SettingsSwitchStyle())
+        }
+    }
+}
+
+private struct SettingsSwitchStyle: ToggleStyle {
+    @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.appTheme) private var theme
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            Circle().fill(.white)
+                .frame(width: zoom(20), height: zoom(20))
+                .shadow(color: .black.opacity(0.15), radius: 1, y: 1)
+                .frame(width: zoom(36), alignment: configuration.isOn ? .trailing : .leading)
+                .padding(zoom(2))
+                .background(configuration.isOn ? Color(red: 48/255, green: 209/255, blue: 88/255)
+                            : theme.workspace.primary.opacity(0.18), in: Capsule())
+                .animation(WorkspaceMotion.selection(reduceMotion: reduceMotion), value: configuration.isOn)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.45)
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch)
+        }
+    }
+}
+
+private struct SettingsSegments<Selection: Hashable>: View {
+    @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.appTheme) private var theme
+    let label: String
+    @Binding var selection: Selection
+    let choices: [(String, Selection)]
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: zoom(7))
+        HStack(spacing: 0) {
+            ForEach(choices, id: \.1) { name, value in
+                let selected = selection == value
+                Button { selection = value } label: {
+                    Text(name)
+                        .font(.system(size: zoom(11.5)))
+                        .foregroundStyle(selected ? theme.workspace.primary : theme.workspace.secondary)
+                        .padding(.horizontal, zoom(12)).padding(.vertical, zoom(3))
+                        .background(selected ? theme.workspace.segmentActive : .clear,
+                                    in: RoundedRectangle(cornerRadius: zoom(5)))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(zoom(2))
+        .background(theme.workspace.input, in: shape)
+        .overlay { shape.strokeBorder(theme.workspace.divider).allowsHitTesting(false) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+    }
+}
+
+struct SettingsSecondaryButtonStyle: ButtonStyle {
+    @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.appTheme) private var theme
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: zoom(11.5)))
+            .foregroundStyle(theme.workspace.primary)
+            .padding(.horizontal, zoom(10))
+            .frame(minHeight: zoom(25))
+            .background(theme.workspace.primary.opacity(configuration.isPressed ? 0.14 : 0.06),
+                        in: RoundedRectangle(cornerRadius: zoom(8)))
+            .contentShape(Rectangle())
+            .opacity(enabled ? 1 : 0.45)
+    }
+}
+
+private struct SettingsKeycap: View {
+    @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.appTheme) private var theme
+    let keys: String
+    var compact = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: zoom(4))
+        Text(keys).font(.system(size: zoom(compact ? 10 : 11), design: .monospaced))
+            .foregroundStyle(theme.workspace.secondary)
+            .padding(.horizontal, zoom(compact ? 6 : 8))
+            .frame(minHeight: zoom(compact ? 19 : 22.5))
+            .background(theme.workspace.primary.opacity(0.06), in: shape)
+            .overlay { if !compact { shape.strokeBorder(theme.workspace.divider) } }
+    }
+}
+
+private struct FileListSettings: View {
+    @AppStorage(PreferenceKey.workingTree) private var workingTree = true
+    @AppStorage(PreferenceKey.workingDescending) private var workingDescending = false
+    @AppStorage(PreferenceKey.historyTree) private var historyTree = false
+    @AppStorage(PreferenceKey.historyDescending) private var historyDescending = false
+
+    var body: some View {
+        SettingsGroup(title: "File Lists") {
+            listOptions("Uncommitted Changes", tree: $workingTree, descending: $workingDescending)
+            SettingsDivider()
+            listOptions("Commit History", tree: $historyTree, descending: $historyDescending)
+        }
+    }
+
+    private func listOptions(_ name: String, tree: Binding<Bool>, descending: Binding<Bool>) -> some View {
+        SettingsRow(title: name, detail: "File layout and sort order") {
+            HStack {
+                SettingsSegments(label: "Layout for " + name, selection: tree, choices: [("Path", false), ("Tree", true)])
+                SettingsSegments(label: "Sort order for " + name, selection: descending, choices: [("A–Z", false), ("Z–A", true)])
+            }
+        }
+    }
+}
+
+private struct GitAuthor {
+    let name: String
+    let email: String
+
+    static func read(in root: URL) async -> Self? {
+        guard let data = try? await GitRepository.git(["var", "GIT_AUTHOR_IDENT"], in: root) else { return nil }
+        let identity = String(decoding: data, as: UTF8.self)
+        guard let opening = identity.lastIndex(of: "<"),
+              let closing = identity[opening...].firstIndex(of: ">") else { return nil }
+        let name = identity[..<opening].trimmingCharacters(in: .whitespacesAndNewlines)
+        let email = String(identity[identity.index(after: opening)..<closing])
+        return Self(name: name, email: email)
+    }
+}
+
+private struct CommitSettings: View {
+    @Environment(\.appZoomLevel) private var zoom
+    @Environment(\.appTheme) private var theme
+    let repositoryRoot: URL?
+    @State private var author: GitAuthor?
+    @AppStorage(PreferenceKey.commitAction) private var action = CommitButtonAction.commitAndPush
+
+    var body: some View {
+        if let author {
+            SettingsGroup(title: "Author Identity") {
+                identityRow("Full Name", value: author.name)
+                SettingsDivider()
+                identityRow("Email Address", value: author.email, monospaced: true)
+            }
+        }
+        SettingsGroup(title: "Commit Behavior") {
+            SettingsRow(title: "Commit Button Action", detail: "Default action for staged changes") {
+                Menu {
+                    Picker("Commit button action", selection: $action) {
+                        ForEach(CommitButtonAction.allCases, id: \.self) { action in
+                            Text(action.title(amending: false)).tag(action)
+                        }
+                    }
+                } label: {
+                    HStack(spacing: zoom(12)) {
+                        Text(action.title(amending: false))
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: zoom(10)))
+                    }
+                    .font(.system(size: zoom(12)))
+                    .padding(.horizontal, zoom(10)).padding(.vertical, zoom(5))
+                    .background(theme.workspace.input, in: RoundedRectangle(cornerRadius: zoom(8)))
+                    .overlay { RoundedRectangle(cornerRadius: zoom(8)).strokeBorder(theme.workspace.divider) }
+                }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                .accessibilityLabel("Commit button action")
+                .accessibilityValue(action.title(amending: false))
+            }
+        }
+        .task(id: repositoryRoot) {
+            author = nil
+            guard let repositoryRoot else { return }
+            let identity = await GitAuthor.read(in: repositoryRoot)
+            if !Task.isCancelled { author = identity }
+        }
+    }
+
+    private func identityRow(_ label: String, value: String, monospaced: Bool = false) -> some View {
+        SettingsRow(title: label) {
+            Text(value)
+                .font(.system(size: zoom(12), design: monospaced ? .monospaced : .default))
+                .textSelection(.enabled)
+                .frame(width: zoom(220), alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, zoom(10)).padding(.vertical, zoom(6))
+                .background(theme.workspace.input, in: RoundedRectangle(cornerRadius: zoom(8)))
+                .overlay { RoundedRectangle(cornerRadius: zoom(8)).strokeBorder(theme.workspace.divider) }
+        }
     }
 }
 
@@ -95,141 +519,167 @@ private struct PullRequestSettings: View {
 
     var body: some View {
         @Bindable var monitor = monitor
-        VStack(alignment: .leading, spacing: zoom(10)) {
-            Text("Pull requests").font(zoom.font(.headline))
-            Toggle("Show open count on the Pull Requests button", isOn: $monitor.showBadge)
-            Divider()
-            Toggle("Notify me when a pull request is assigned to me", isOn: $monitor.notifyAssignments)
-            Toggle("Notify me when someone requests my review", isOn: $monitor.notifyReviews)
+        SettingsGroup(title: "Pull Requests") {
+            SettingsSwitch(title: "Show open count on the Pull Requests button", isOn: $monitor.showBadge)
+            SettingsDivider()
+            SettingsSwitch(title: "Notify me when a pull request is assigned to me", isOn: $monitor.notifyAssignments)
+            SettingsDivider()
+            SettingsSwitch(title: "Notify me when someone requests my review", isOn: $monitor.notifyReviews)
+        }
+        VStack(alignment: .leading, spacing: zoom(4)) {
             Text("TruGit checks open repositories every two minutes while running. Only direct assignments and review requests trigger notifications.")
-                .font(zoom.font(.caption)).foregroundStyle(.secondary)
+                .foregroundStyle(theme.workspace.secondary)
             if monitor.permissionDenied && (monitor.notifyAssignments || monitor.notifyReviews) {
                 Text("To receive alerts, allow TruGit in System Settings → Notifications.")
-                    .font(zoom.font(.caption)).foregroundStyle(theme.pull.amber)
+                    .foregroundStyle(theme.pull.amber)
             }
-            if let error = monitor.error {
-                Text(error).font(zoom.font(.caption)).foregroundStyle(theme.pull.amber)
-            }
+            if let error = monitor.error { Text(error).foregroundStyle(theme.pull.amber) }
         }
-        .toggleStyle(.checkbox)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(zoom(22)).frame(width: zoom(440))
-        .background(theme.pull.rail, in: RoundedRectangle(cornerRadius: zoom(10)))
-    }
-}
-
-private struct WorkspaceSettings: View {
-    @Environment(\.appZoomLevel) private var zoom
-    @AppStorage(PreferenceKey.commitAction) private var action = CommitButtonAction.commitAndPush
-    @AppStorage(PreferenceKey.workingTree) private var workingTree = true
-    @AppStorage(PreferenceKey.workingDescending) private var workingDescending = false
-    @AppStorage(PreferenceKey.historyTree) private var historyTree = false
-    @AppStorage(PreferenceKey.historyDescending) private var historyDescending = false
-    @AppStorage(PreferenceKey.diffLayout) private var diffLayout: DiffLayout = .split
-    @AppStorage(PreferenceKey.diffWrapLines) private var wrapsLines = true
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: zoom(16)) {
-            Text("Workspace").font(zoom.font(.title2).bold())
-            VStack(alignment: .leading, spacing: zoom(12)) {
-                HStack {
-                    Text("Commit button action")
-                    Spacer()
-                    Picker("Commit button action", selection: $action) {
-                        ForEach(CommitButtonAction.allCases, id: \.self) { action in
-                            Text(action.title(amending: false)).tag(action)
-                        }
-                    }.labelsHidden().accessibilityLabel("Commit button action").pickerStyle(.menu).fixedSize()
-                }
-            }.padding(zoom(14)).pullCard()
-
-            Text("Local Diffs").font(.system(size: zoom(13), weight: .semibold))
-            VStack(spacing: zoom(12)) {
-                HStack {
-                    Text("Default layout")
-                    Spacer()
-                    Picker("Default diff layout", selection: $diffLayout) {
-                        Text("Split").tag(DiffLayout.split)
-                        Text("Unified").tag(DiffLayout.unified)
-                    }.labelsHidden().pickerStyle(.segmented).fixedSize()
-                }
-                Divider()
-                Toggle("Wrap long lines", isOn: $wrapsLines).toggleStyle(.switch).controlSize(.small)
-            }.padding(zoom(14)).pullCard()
-
-            Text("File lists").font(zoom.font(.headline))
-            VStack(spacing: zoom(12)) {
-                listOptions("Uncommitted changes", tree: $workingTree, descending: $workingDescending)
-                Divider()
-                listOptions("Commit history", tree: $historyTree, descending: $historyDescending)
-            }.padding(zoom(14)).pullCard()
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func listOptions(_ name: String, tree: Binding<Bool>, descending: Binding<Bool>) -> some View {
-        HStack(spacing: zoom(8)) {
-            Text(name).font(zoom.font(.callout))
-            Spacer(minLength: 0)
-            HStack(spacing: zoom(8)) {
-                Picker("Layout for " + name, selection: tree) {
-                    Text("Path").tag(false)
-                    Text("Tree").tag(true)
-                }
-                Picker("Sort order for " + name, selection: descending) {
-                    Text("A–Z").tag(false)
-                    Text("Z–A").tag(true)
-                }
-            }.pickerStyle(.segmented).labelsHidden().fixedSize()
-        }
+        .font(.system(size: zoom(11))).padding(.horizontal, zoom(4))
     }
 }
 
 private struct AppearanceSettings: View {
-    @Environment(\.appZoomLevel) private var zoom
     @Binding var theme: AppTheme
     @AppStorage(PreferenceKey.launchAnimation) private var launchAnimation = true
+    @AppStorage(PreferenceKey.diffLayout) private var diffLayout: DiffLayout = .split
+    @AppStorage(PreferenceKey.diffWrapLines) private var wrapsLines = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: zoom(16)) {
-            Text("Appearance").font(zoom.font(.title2).bold())
-            VStack(spacing: zoom(12)) {
-                HStack {
-                    Text("Color theme")
-                    Spacer()
-                    Picker("Color theme", selection: $theme) {
-                        ForEach(AppTheme.allCases, id: \.self) { theme in Text(theme.title).tag(theme) }
+        SettingsGroup(title: "Color Theme") {
+            ThemePreviews(selection: $theme)
+        }
+        SettingsGroup(title: "Code Diff") {
+            SettingsRow(title: "Default Diff Layout") {
+                SettingsSegments(label: "Default diff layout", selection: $diffLayout,
+                                 choices: [("Split", .split), ("Unified", .unified)])
+            }
+            SettingsDivider()
+            SettingsSwitch(title: "Wrap Long Lines", isOn: $wrapsLines)
+        }
+        SettingsGroup(title: "Window") {
+            SettingsSwitch(title: "Play the Launch Animation", isOn: $launchAnimation)
+        }
+    }
+}
+
+private struct ThemePreviews: View {
+    @Environment(\.appZoomLevel) private var zoom
+    @Binding var selection: AppTheme
+    @State private var hovered: AppTheme?
+
+    var body: some View {
+        let columns = [GridItem(.adaptive(minimum: zoom(108)), spacing: zoom(10))]
+        LazyVGrid(columns: columns, alignment: .leading, spacing: zoom(10)) {
+            ForEach(AppTheme.allCases, id: \.self) { theme in
+                let selected = selection == theme
+                Button { selection = theme } label: {
+                    VStack(spacing: zoom(4)) {
+                        ThemeWindowPreview(theme: theme)
+                            .overlay {
+                                RoundedRectangle(cornerRadius: zoom(8))
+                                    .strokeBorder(selected ? selection.workspace.accent : selection.workspace.secondary.opacity(
+                                        hovered == theme ? 0.8 : 0.3), lineWidth: selected ? zoom(2) : 1)
+                            }
+                            .overlay(alignment: .topTrailing) {
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .font(.system(size: zoom(9), weight: .bold))
+                                        .foregroundStyle(selection.workspace.commitButtonLabel)
+                                        .frame(width: zoom(16), height: zoom(16))
+                                        .background(selection.workspace.accent, in: Circle())
+                                        .padding(zoom(4))
+                                }
+                            }
+                        Text(theme.title)
+                            .font(.system(size: zoom(10.5), weight: selected ? .semibold : .regular))
+                            .foregroundStyle(selected ? selection.workspace.primary : selection.workspace.secondary)
+                            .lineLimit(2).multilineTextAlignment(.center)
+                            .frame(height: zoom(26), alignment: .top)
                     }
-                    .labelsHidden().pickerStyle(.menu).fixedSize()
-                    .accessibilityLabel("Color theme")
-                    .accessibilityIdentifier("color-theme-picker")
+                    .contentShape(Rectangle())
                 }
-                Divider()
-                Toggle("Play the launch animation", isOn: $launchAnimation).toggleStyle(.switch).controlSize(.small)
-            }.padding(zoom(14)).pullCard()
-        }.frame(maxWidth: .infinity, alignment: .leading)
+                .buttonStyle(.plain)
+                .onHover { inside in
+                    if inside { hovered = theme } else if hovered == theme { hovered = nil }
+                }
+                .accessibilityLabel(theme.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, zoom(12))
+        .padding(.vertical, zoom(8))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("color-theme-picker")
+    }
+}
+
+private struct ThemeWindowPreview: View {
+    @Environment(\.appZoomLevel) private var zoom
+    let theme: AppTheme
+
+    var body: some View {
+        let colors = theme.workspace
+        VStack(spacing: 0) {
+            HStack(spacing: zoom(2)) {
+                ForEach([Color.red, .yellow, .green], id: \.self) { color in
+                    Circle().fill(color).frame(width: zoom(3.5), height: zoom(3.5))
+                }
+                Spacer()
+            }
+            .padding(.horizontal, zoom(6)).frame(height: zoom(13))
+            .background(colors.titlebar)
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: zoom(4)) {
+                    Capsule().fill(colors.accent).frame(width: zoom(21), height: zoom(5))
+                    Capsule().fill(colors.muted).frame(width: zoom(16), height: zoom(3))
+                    Capsule().fill(colors.muted).frame(width: zoom(19), height: zoom(3))
+                }
+                .frame(width: zoom(31), height: zoom(40)).background(colors.sidebar)
+                VStack(alignment: .leading, spacing: zoom(5)) {
+                    ForEach(0..<3) { index in
+                        HStack(spacing: zoom(5)) {
+                            Circle().fill(index == 0 ? theme.patch.addition : colors.accent)
+                                .frame(width: zoom(5), height: zoom(5))
+                            Capsule().fill(index == 0 ? colors.primary : colors.muted)
+                                .frame(width: zoom([29, 42, 34][index]), height: zoom(3))
+                        }
+                    }
+                }
+                .padding(.leading, zoom(7))
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                .background(colors.history)
+            }
+        }
+        .frame(height: zoom(53))
+        .background(colors.window)
+        .clipShape(RoundedRectangle(cornerRadius: zoom(8)))
+        .accessibilityHidden(true)
     }
 }
 
 private struct ShortcutSettings: View {
     @Environment(\.appZoomLevel) private var zoom
     private let shortcuts = [
-        ("Command Palette", "⌘K"), ("Switch Repository", "⌥⌘P"), ("Toggle Sidebar", "⌘\\"),
-        ("Filter References", "⌘F"), ("Changes", "⌘1"), ("Commits", "⌘2"), ("Pull Requests", "⌘3"),
-        ("Add Repository", "⌘O"), ("Refresh Repository", "⌘R"), ("Commit Staged Changes", "⌘↩")
+        ("Quick Open / Command Palette", "⌘ K"), ("Open TruGit Settings", "⌘ ,"),
+        ("Toggle Source List Sidebar", "⌘ \\"), ("Filter References", "⌘ F"),
+        ("Pull Current Branch", "⇧ ⌘ L"), ("Push Selected Branch", "⌘ P"),
+        ("Commit Staged Changes", "⌘ ↩"), ("Switch Repository", "⌥ ⌘ P"),
+        ("Changes", "⌘ 1"), ("Commits", "⌘ 2"), ("Pull Requests", "⌘ 3"),
+        ("Add Repository", "⌘ O"), ("Refresh Repository", "⌘ R")
     ]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: zoom(16)) {
-            Text("Keyboard Shortcuts").font(zoom.font(.title2).bold())
-            VStack(spacing: zoom(8)) {
-                ForEach(shortcuts, id: \.0) { name, keys in
-                    HStack {
-                        Text(name)
-                        Spacer()
-                        Text(keys).monospaced().foregroundStyle(.secondary)
-                    }
+        SettingsGroup(title: "macOS Keyboard Shortcuts") {
+            ForEach(shortcuts, id: \.0) { name, keys in
+                if name != shortcuts.first?.0 { SettingsDivider() }
+                HStack {
+                    Text(name).fontWeight(.regular)
+                    Spacer()
+                    SettingsKeycap(keys: keys)
                 }
-            }.padding(zoom(14)).pullCard()
-        }.frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, zoom(14)).padding(.vertical, zoom(8))
+            }
+        }
     }
 }
